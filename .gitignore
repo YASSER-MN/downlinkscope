@@ -1,0 +1,19 @@
+# Build output
+/build/
+*.o
+*.d
+compile_commands.json
+
+# IDE and editor files
+.idea/
+.vscode/
+*.swp
+
+# Experiment output (raw captures are published only through releases)
+/results/**/raw/
+*.pcap
+*.pcapng
+
+# Python
+__pycache__/
+.venv/
