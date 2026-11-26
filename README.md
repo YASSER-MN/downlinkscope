@@ -50,6 +50,7 @@ src/            tool sources
 include/dls/    public headers
 tests/unit/     unit tests (Unity)
 bench/          test bench: network, ChirpStack, provisioning (bench/README.md)
+docs/           project status (STATUS.md) and lab notebook (JOURNAL.md)
 third_party/    vendored code, each folder with its licence and version
 .github/        continuous integration
 ```
