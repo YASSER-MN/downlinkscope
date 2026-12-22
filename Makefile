@@ -1,5 +1,6 @@
 # DownlinkScope build file.
-# Targets: all, test, asan, lint, format, compdb, bench-up, bench-down, clean, help.
+# Targets: all, test, asan, lint, format, compdb, verify-fast, verify, bench-up,
+# bench-down, clean, help.
 
 CC      ?= cc
 BUILD   := build
@@ -36,7 +37,7 @@ UNITY_CFLAGS := $(CSTD) -O1 -g -Wall
 
 LINT_SRC := $(wildcard src/*.c include/dls/*.h tests/unit/*.c)
 
-.PHONY: all test asan lint format compdb bench-up bench-down clean help
+.PHONY: all test asan lint format compdb verify-fast verify bench-up bench-down clean help
 
 all: $(TARGET)
 
@@ -55,10 +56,10 @@ $(BUILD)/tests/test_%: tests/unit/test_%.c $(LIB_OBJ) $(UNITY_OBJ) | $(BUILD)/te
 test: $(TEST_BIN)
 	@set -e; for t in $(TEST_BIN); do echo "== $$t"; $$t; done
 
-# Rebuild everything with AddressSanitizer and UndefinedBehaviorSanitizer, then run the tests.
+# Build with AddressSanitizer and UndefinedBehaviorSanitizer, then run the tests.
+# A separate folder: objects of the two builds cannot be linked together.
 asan:
-	$(MAKE) clean
-	$(MAKE) test OPT="$(SAN)" LDFLAGS="-fsanitize=address,undefined" HARDEN=""
+	$(MAKE) test BUILD=build/asan OPT="$(SAN)" LDFLAGS="-fsanitize=address,undefined" HARDEN=""
 
 lint:
 	clang-format --dry-run --Werror $(LINT_SRC)
@@ -70,6 +71,17 @@ lint:
 
 format:
 	clang-format -i $(LINT_SRC)
+
+# Quick gate, for each commit: format check, build with -Werror, unit tests.
+verify-fast:
+	clang-format --dry-run --Werror $(LINT_SRC)
+	$(MAKE) all test
+
+# Full gate, for each finished slice: the quick gate, the lint and the sanitizers.
+verify: verify-fast
+	$(MAKE) lint
+	$(MAKE) asan
+	@echo "verify: PASS"
 
 # compile_commands.json for CLion code analysis.
 compdb:
@@ -98,6 +110,8 @@ help:
 	@echo "make asan    run the unit tests with sanitizers"
 	@echo "make lint    clang-format check, cppcheck, clang-tidy"
 	@echo "make format  format the sources in place"
+	@echo "make verify-fast  format check, build and unit tests (each commit)"
+	@echo "make verify       verify-fast, lint and sanitizers (each finished slice)"
 	@echo "make compdb  write compile_commands.json for the IDE"
 	@echo "make bench-up    start the test bench (see bench/README.md)"
 	@echo "make bench-down  stop the test bench"
