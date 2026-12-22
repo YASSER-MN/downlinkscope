@@ -23,6 +23,7 @@
 #   verify                             measure the round trip with ping
 #   status                             show addresses, netem settings, counters
 #   exec   COMMAND [ARG...]            run a command in the gateway namespace
+#   capture FILE SECONDS               capture UDP port 1700 on gw0 with tcpdump
 #   down                               remove the topology
 
 set -euo pipefail
@@ -50,7 +51,7 @@ die() {
 }
 
 usage() {
-    sed -n '3,28p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,29p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 require_root() {
@@ -266,6 +267,20 @@ cmd_exec() {
     exec ip netns exec "${NS_GW}" "$@"
 }
 
+cmd_capture() {
+    require_root
+    topology_exists || die "the topology does not exist. Use 'up' first."
+    [[ $# -eq 2 && $2 =~ ^[1-9][0-9]*$ ]] || die "usage: capture FILE SECONDS"
+    command -v tcpdump >/dev/null || die "tcpdump is not installed"
+    # tcpdump opens the interface as root, then continues as the calling user
+    # (-Z), so the capture file belongs to this user.
+    local rc=0
+    ip netns exec "${NS_GW}" timeout --signal=INT "$2" \
+        tcpdump -i "${IF_GW}" -n -U -Z "${SUDO_USER:-root}" -w "$1" udp port 1700 || rc=$?
+    # 124: the time is over, which is the normal end.
+    [[ ${rc} -eq 0 || ${rc} -eq 124 ]] || die "tcpdump failed (exit ${rc})"
+}
+
 cmd_down() {
     require_root
     # Deleting a namespace deletes its veth interfaces and their peers.
@@ -289,6 +304,7 @@ main() {
     verify) cmd_verify ;;
     status) cmd_status ;;
     exec) cmd_exec "$@" ;;
+    capture) cmd_capture "$@" ;;
     down) cmd_down ;;
     -h | --help | help) usage ;;
     *) die "unknown command: ${cmd} (use --help)" ;;
