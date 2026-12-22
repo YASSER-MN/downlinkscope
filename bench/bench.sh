@@ -20,7 +20,10 @@ readonly BENCH_DIR
 readonly CS_DIR="${BENCH_DIR}/chirpstack"
 readonly ENV_FILE="${CS_DIR}/.env"
 readonly API_KEY_FILE="${BENCH_DIR}/.api_key"
-readonly SERVER_IP="10.10.2.2"
+# DLS_SERVER_IP=127.0.0.1 starts ChirpStack without the bench network, for a
+# functional test on a development computer. No delay experiment is possible then.
+readonly SERVER_IP="${DLS_SERVER_IP:-10.10.2.2}"
+export DLS_SERVER_IP="${SERVER_IP}"
 readonly UI_URL="http://127.0.0.1:8080"
 
 die() {
