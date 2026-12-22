@@ -37,6 +37,11 @@
   # Time between the forward of the uplink to the integrations and the read
   # of the downlink queue.
   get_downlink_data_delay="100ms"
+  # No network commands in the answers. With the default value (false), each
+  # answer to a simulated device contains three NewChannelReq commands for
+  # ever, because the device does not answer them. The frame then has 31 bytes
+  # and not 12, which changes its time on air.
+  mac_commands_disabled=true
 
 [api]
   bind="0.0.0.0:8080"
