@@ -13,6 +13,8 @@ compile_commands.json
 /results/**/raw/
 *.pcap
 *.pcapng
+# Reference captures of the tests are small and stay in the repository
+!/tests/golden/*.pcap
 
 # Python
 __pycache__/

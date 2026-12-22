@@ -1,0 +1,4 @@
+# One LoRaWAN 1.0 uplink with its keys, from the README of the lora-packet
+# project (MIT licence). The MIC was checked with an independent program.
+# Fields: phy_payload nwk_s_key app_s_key dev_addr f_cnt mic
+40f17dbe4900020001954378762b11ff0d 44024241ed4ce9a68c6a8bc055233fd3 ec925802ae430ca77fd3dd73cb2cc588 49be7df1 2 2b11ff0d
