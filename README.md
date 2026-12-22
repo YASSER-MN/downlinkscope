@@ -18,7 +18,7 @@ Academic project, course "Administration réseau", M2 GLIA, ISIMA
 |---|---|---|
 | v0.1 | Project skeleton, build, tests, CI, `tmst` counter arithmetic | done |
 | v0.2 | Test bench: network namespaces with `netem`, ChirpStack v4, provisioning | done |
-| J1 | Simulated gateway and devices accepted by ChirpStack, first downlink | planned |
+| J1 | First answers from ChirpStack in RX1 and RX2, reference captures | planned |
 | J2 | Capture, decoding, linking, timing margin, CSV export, validation | planned |
 | J3 | Experiments with `tc netem` and report | planned |
 
@@ -40,6 +40,7 @@ make            # build build/downlinkscope
 make test       # build and run the unit tests
 make asan       # unit tests with AddressSanitizer and UndefinedBehaviorSanitizer
 make lint       # clang-format check, cppcheck, clang-tidy
+make verify     # all of the above, the gate of each finished step
 make help       # list all targets
 ```
 
@@ -50,7 +51,7 @@ src/            tool sources
 include/dls/    public headers
 tests/unit/     unit tests (Unity)
 bench/          test bench: network, ChirpStack, provisioning (bench/README.md)
-docs/           project status (STATUS.md) and lab notebook (JOURNAL.md)
+docs/           specification (spec/SPEC.md), status (STATUS.md), lab notebook (JOURNAL.md)
 third_party/    vendored code, each folder with its licence and version
 .github/        continuous integration
 ```
