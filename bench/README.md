@@ -43,6 +43,8 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 | `netns.sh` | creates the three namespaces and applies `netem` |
 | `bench.sh` | starts and stops the ChirpStack containers |
 | `probe.py` | sends a Semtech `PULL_DATA` packet and waits for `PULL_ACK` |
+| `refsim.py` | reference gateway and devices in Python: first captures, and check of the C simulator |
+| `run.sh` | runs one scenario and stores its capture, its log and its environment in `results/` |
 | `provision.py` | creates the application, device profile, gateway and devices |
 | `chirpstack/` | Docker Compose file and configuration, see `chirpstack/UPSTREAM.md` |
 
@@ -84,6 +86,44 @@ sudo bench/netns.sh down
 ```
 
 `make bench-up` and `make bench-down` do steps 1 and 2, and the stop.
+
+## First captures
+
+`run.sh` needs `jq` and `tcpdump`. It uses the reference gateway.
+
+```sh
+bench/.venv/bin/python bench/provision.py --devices 8
+bench/run.sh smoke
+```
+
+Expected: ten `RX1` at 0 ms, then ten `RX2` at 380 ms. The folder
+`results/<time>-smoke/` contains the captures, the logs and the environment.
+
+## Runs without a password
+
+A long campaign cannot wait for a password. Install a copy of `netns.sh` that
+only root can change, and allow only this file. Do not allow the file of the
+repository itself: a user who can change it would get root rights.
+
+```sh
+sudo install -o root -g root -m 0755 bench/netns.sh /usr/local/sbin/dls-netns
+echo "$(id -un) ALL=(root) NOPASSWD: /usr/local/sbin/dls-netns" | sudo tee /etc/sudoers.d/dls
+sudo chmod 0440 /etc/sudoers.d/dls
+sudo visudo -c
+```
+
+Do the first command again after each change of `netns.sh`.
+
+## Functional test without the bench network
+
+On a computer with Docker but without the namespaces, start ChirpStack on
+the loopback address. The gateway simulator then connects to
+`127.0.0.1:1700`. No delay experiment is possible in this mode.
+
+```sh
+DLS_SERVER_IP=127.0.0.1 bench/bench.sh up
+python3 bench/probe.py --server 127.0.0.1 --stat
+```
 
 ## Web interface
 
