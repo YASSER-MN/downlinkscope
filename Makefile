@@ -35,22 +35,30 @@ UNITY_OBJ := $(BUILD)/obj/unity.o
 # Third-party code: warnings shown, but never treated as errors.
 UNITY_CFLAGS := $(CSTD) -O1 -g -Wall
 
+# The JSON parser reads data from the network, so it gets the instrumentation of
+# OPT (sanitizers) too. A Semtech message has a nesting depth of 3.
+CJSON_DIR := third_party/cjson
+CJSON_OBJ := $(BUILD)/obj/cJSON.o
+
 LINT_SRC := $(wildcard src/*.c include/dls/*.h tests/unit/*.c)
 
 .PHONY: all test asan lint format compdb verify-fast verify bench-up bench-down clean help
 
 all: $(TARGET)
 
-$(TARGET): $(BUILD)/obj/main.o $(LIB_OBJ)
+$(TARGET): $(BUILD)/obj/main.o $(LIB_OBJ) $(CJSON_OBJ)
 	$(CC) $(ALL_CFLAGS) $(LDFLAGS) -o $@ $^ $(PKG_LIBS)
 
 $(BUILD)/obj/%.o: src/%.c | $(BUILD)/obj
-	$(CC) $(CPPFLAGS) $(HARDEN) $(ALL_CFLAGS) -MMD -MP -c -o $@ $<
+	$(CC) $(CPPFLAGS) -isystem $(CJSON_DIR) $(HARDEN) $(ALL_CFLAGS) -MMD -MP -c -o $@ $<
 
 $(UNITY_OBJ): $(UNITY_DIR)/unity.c | $(BUILD)/obj
 	$(CC) $(UNITY_CFLAGS) -c -o $@ $<
 
-$(BUILD)/tests/test_%: tests/unit/test_%.c $(LIB_OBJ) $(UNITY_OBJ) | $(BUILD)/tests
+$(CJSON_OBJ): $(CJSON_DIR)/cJSON.c $(CJSON_DIR)/cJSON.h | $(BUILD)/obj
+	$(CC) $(OPT) $(CSTD) -Wall -DCJSON_NESTING_LIMIT=16 -c -o $@ $<
+
+$(BUILD)/tests/test_%: tests/unit/test_%.c $(LIB_OBJ) $(UNITY_OBJ) $(CJSON_OBJ) | $(BUILD)/tests
 	$(CC) $(CPPFLAGS) -I$(UNITY_DIR) $(ALL_CFLAGS) $(LDFLAGS) -o $@ $^ $(PKG_LIBS)
 
 test: $(TEST_BIN)
@@ -65,7 +73,7 @@ lint:
 	clang-format --dry-run --Werror $(LINT_SRC)
 	cppcheck --quiet --error-exitcode=1 --enable=warning,style,performance,portability \
 	  --std=c11 --inline-suppr -Iinclude src include tests/unit
-	clang-tidy --quiet $(filter %.c,$(LINT_SRC)) -- $(CPPFLAGS) -I$(UNITY_DIR) $(CSTD) $(PKG_CFLAGS)
+	clang-tidy --quiet $(filter %.c,$(LINT_SRC)) -- $(CPPFLAGS) -I$(UNITY_DIR) -isystem $(CJSON_DIR) $(CSTD) $(PKG_CFLAGS)
 	shellcheck bench/*.sh
 	python3 -m py_compile bench/*.py
 

@@ -59,5 +59,5 @@ third_party/    vendored code, each folder with its licence and version
 ## Licence
 
 MIT, see `LICENSE`. Third-party code keeps its own licence: Unity (MIT),
-see `third_party/unity/`. ChirpStack Docker files (MIT), see
+see `third_party/unity/`; cJSON (MIT), see `third_party/cjson/`. ChirpStack Docker files (MIT), see
 `bench/chirpstack/UPSTREAM.md`.

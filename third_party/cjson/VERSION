@@ -1,0 +1,21 @@
+Name:     cJSON
+Version:  1.7.19
+Source:   https://github.com/DaveGamble/cJSON
+Commit:   c859b25da02955fef659d658b8f324b5cde87be3
+License:  MIT (see LICENSE)
+Files:    cJSON.c, cJSON.h. No change. cJSON_Utils is not included.
+
+SHA-256:
+607e756460fa0de37d20a7a9181f2de29c97bfb7ce5a0e6c2f548243836cd852  cJSON.c
+25b0145150d500498e4d209cec69c18c42cf818bffcc54690be3b895a2a16dee  cJSON.h
+
+Rules for this project:
+- Parse only with cJSON_ParseWithLengthOpts(): the text of a datagram has no
+  final NUL byte.
+- Search only with cJSON_GetObjectItemCaseSensitive().
+- Read an integer from valuedouble, never from valueint: valueint stops at
+  2147483647, and the gateway clock goes up to 4294967295.
+- The nesting limit is 16 (set in the Makefile). A Semtech message needs 3.
+- Security reports of 2026 concern this version (mainly cJSON_Utils, printing
+  and comparison). The project uses only the parser, and tests it with a
+  fuzzer.
