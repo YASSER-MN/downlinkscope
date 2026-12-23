@@ -1,6 +1,6 @@
 # Project status
 
-Last update: 22 December 2026.
+Last update: 24 December 2026.
 
 ## State
 
@@ -13,7 +13,8 @@ Last update: 22 December 2026.
 | Semtech UDP path through the bench network | done, validated on the bench host | `probe.py`: `PULL_ACK` and `PUSH_ACK` received |
 | Provisioning (application, profile, gateway, devices) | done, validated on the bench host | first run creates, second run reuses |
 | Reference gateway in Python (`bench/refsim.py`), runner (`bench/run.sh`) | written, not yet run on the bench host | |
-| Gateway and device simulator in C (`dls-sim`) | not started | |
+| Private Docker Engine for a WSL 2 bench (`bench/engine.sh`) | written, not yet run on the laptop | |
+| Original Semtech queue in the simulated gateway, `R` and `N` as parameters | not started | |
 | DownlinkScope decoder, linker, classifier | not started | |
 | Experiments and report | not started | |
 

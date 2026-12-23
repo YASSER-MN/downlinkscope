@@ -52,58 +52,93 @@ server can count an ACK as sent although the gateway never transmitted it.
 
 ## 4. Requirements
 
-### Simulator `dls-sim`
-
-| ID | Requirement | Test |
-|---|---|---|
-| S1 | Build `PUSH_DATA`, `PULL_DATA` and `TX_ACK`, read `PULL_RESP`, protocol version 2 | unit, vectors from `PROTOCOL.TXT` |
-| S2 | Refuse a malformed datagram without a crash: short header, bad JSON, missing field, wrong size | unit with sanitizers |
-| S3 | Build a confirmed uplink of an ABP device, with a correct MIC | unit, RFC 4493 vectors and one known LoRaWAN frame |
-| S4 | Check the MIC, the address and the ACK bit of a downlink | unit |
-| S5 | Decide the acceptance of an order with the original Semtech `jitqueue.c`, not with a copy of its logic | unit: 42 500 us refused, 42 501 us accepted, same result across the counter wrap |
-| S6 | Send `PULL_DATA` each 10 s, and always one `TX_ACK` for each `PULL_RESP` | bench |
-| S7 | Write one log line for each uplink: counter, `tmst`, orders received, lead time, result | bench |
-| S8 | Drop an accepted order if the radio still transmits (F9), and write it in the log | unit with a simulated clock |
+The column "Proposal" gives the section or the table of the project proposal
+(version 3, 17 November 2026) that promises the item. A requirement with a
+number in this column cannot be removed.
 
 ### Tool `downlinkscope`
 
-| ID | Requirement | Test |
-|---|---|---|
-| T1 | Read a capture file (`-r FILE`). Root rights are not necessary | golden capture |
-| T2 | Decode the six message types; count and report each malformed datagram | unit, golden capture |
-| T3 | Link an order to its uplink with `txpk.tmst - rxpk.tmst` equal to `R` or `R + 1 s`, and the device address | unit |
-| T4 | Link a `TX_ACK` to its order with the token and the order of arrival (F3) | unit: two orders with one token |
-| T5 | Compute the margin: `cap(PUSH_DATA) + (txpk.tmst - rxpk.tmst) - m - cap(PULL_RESP)` | unit |
-| T6 | Give one class to each confirmed uplink: `RX1`, `RX2`, `LOST`, `NO_ORDER` | golden capture |
-| T7 | Export CSV: one line for each uplink, with the raw `TX_ACK` text in its own column | golden CSV, equal byte for byte |
-| T8 | Live capture on an interface (`-i IF`) | bench demonstration |
-| T9 | Mark an accepted order as `radio_busy` if its time is inside the time on air of the previous accepted order | unit, golden capture |
+| ID | Requirement | Proposal | Test |
+|---|---|---|---|
+| T1 | Read a capture file (`-r FILE`). Root rights are not necessary | 4.1 | golden capture |
+| T2 | Decode the six Semtech message types; count and report each malformed datagram | 4.2, module 2 | unit, golden capture |
+| T3 | Link an order to its uplink with `txpk.tmst - rxpk.tmst` equal to `R` or `R + 1 s`, and the device address | 4.2, module 4 | unit |
+| T4 | Link a `TX_ACK` to its order with the token and the order of arrival (F3) | 4.2, module 4 | unit: two orders with one token |
+| T5 | Compute the margin: `cap(PUSH_DATA) + (txpk.tmst - rxpk.tmst) - m - cap(PULL_RESP)` | 4.3 | unit, with a wrap of the 32-bit counter |
+| T6 | Give one class to each confirmed uplink: `RX1`, `RX2`, `LOST`, `NO_ORDER` | 4.4 | golden capture |
+| T7 | Export CSV: one line for each uplink, with the raw `TX_ACK` text in its own column | 4.2, module 6 | golden CSV, equal byte for byte |
+| T8 | Live capture on an interface (`-i IF`) with the filter `udp port 1700`. It gives the same CSV as the capture file of the same traffic | 4.1, module 1 | bench: comparison of the two CSV files |
+| T9 | Mark an accepted order as `radio_busy` if its time is inside the time on air of the previous accepted order | | unit, golden capture |
+| T10 | Decode the fields of the LoRaWAN frame that are not encrypted: message type, `DevAddr`, ACK bit, `FCnt`. Nothing is decrypted | 4.2, module 3; 4.5 | unit: known frame; comparison with another decoder |
+| T11 | Display each decoded packet, one line for each packet (`-v`) | 6.1, part 3 | golden text |
+| T12 | Display the indicators of a run (`-s`): rates of the four classes, number of orders for each `TX_ACK` code of the protocol, distribution of the margin | table 6, table 3 | golden text |
+| T13 | Stay passive: the program contains no function that sends a packet | 4.1 | check in `make lint` |
+
+### Bench
+
+| ID | Requirement | Proposal | Test |
+|---|---|---|---|
+| B1 | Simulated ABP devices and one simulated gateway, which builds the Semtech packets byte by byte. MIC with AES-CMAC | 4.6, table 11 (TP 2) | RFC 4493 vectors, one known frame, answers of ChirpStack |
+| B2 | The gateway decides with the original Semtech `jitqueue.c`, loaded without a change. The rule written in `refsim.py` is calculated too; a difference stops the run | | 42 500 us refused, 42 501 us accepted, same result across the counter wrap |
+| B3 | An accepted order is dropped if the radio still transmits (F9), and the log shows it | | unit with a simulated clock |
+| B4 | RX1 delay `R` and number of devices `N` are parameters | table 5 | dry run |
+| B5 | The gateway writes a log of all packets that it sends and receives | 4.8 | comparison with the capture |
+| B6 | One script starts each experiment and stores the parameters, the environment and the round trip measured with `ping` | 4.7, table 11 (TP 1) | content of a results folder |
+| B7 | A diagnosis separates a failure of the name resolution from a failure of the connection to the server | table 11 (TP 4) | wrong name, wrong port, correct server |
 
 ### Validation and experiments
 
-| ID | Requirement | Evidence |
-|---|---|---|
-| V1 | The classes of the tool are equal to the log of the simulated gateway: 4 delays, 200 uplinks or more, 100 % | comparison table |
-| V2 | The classes of the tool are equal to the gateway events of the bridge (F7), same runs | comparison table |
-| V3 | `p` is measured at `d = 0`, and the two limits are written in the journal before the campaign | journal entry with an earlier date |
-| V4 | `dls-sim` and `bench/refsim.py`, two independent programs, give the same classes on the same runs | comparison table |
-| E1 | Delay sweep: 5 repetitions for each point, 10 ms steps near the limits, 1.2 s or more between two uplinks (F9), Wilson intervals at 95 % | figure and raw data |
-| E2 | Loss sweep: 3 values or more at two delays | figure and raw data |
-| E3 | Extension: share of ACKs that are confirmed by `TX_ACK` but not transmitted (T9), as a function of the load, for a delay below and above the RX1 limit | figure and raw data |
-| E4 | `make reproduce` builds each figure again from the raw data in a new clone | run on the bench host |
+Each point has five repetitions. The report gives the mean, the dispersion,
+and the Wilson interval at 95 %.
+
+| ID | Requirement | Proposal | Evidence |
+|---|---|---|---|
+| V1 | The classes of the tool are equal to the log of the simulated gateway: 4 delays, 200 uplinks or more, 100 % | 4.8, phase 1 | comparison table |
+| V2 | The classes of the tool are equal to the gateway events of the bridge (F7), same runs | | comparison table |
+| V3 | `p` is measured at `d = 0`, and the two limits are written in the journal before the campaign | table 2, 3.4 | journal entry with an earlier date |
+| E1 | Delay `d`: 0 to 1000 ms, steps of 50 ms, and steps of 10 ms from 280 to 440 ms. `R` = 1 s | table 5 | figure, data |
+| E2 | Loss `q`: 0, 1, 5 and 10 %, at `d` = 100 and 380 ms | table 5 | figure, data |
+| E3 | Devices `N`: 1, 10 and 50, at `d` = 100 and 380 ms. Collisions of orders, and orders accepted but not transmitted | table 5 | figure, data |
+| E4 | RX1 delay `R` = 5 s: `d` from 0 to 1000 ms, steps of 50 ms, and steps of 25 ms from 2250 to 2400 ms | table 5, 3.4 | figure, data |
+| E5 | Maximum delay: the value of `d` where the rate of RX1 goes below 50 %, with its uncertainty, compared with `(R - p - m) / 2` | table 6 | table |
+| E6 | `make reproduce` builds each figure again from the raw data in a new clone, on a second machine | 8, method | log of the second machine |
 
 ## 5. Out of scope
 
 Radio channel and collisions on air, duty-cycle enforcement, OTAA, Class B
-and C, several gateways, a real gateway, comparison with another network
-server.
+and C, several gateways, a real gateway (phase 2 of the proposal: no gateway
+is available), comparison with another network server.
+
+Optional, only after all the requirements above: detection of a repeated
+frame and of a burst of join requests (part 9 of the proposal), and a second
+simulated gateway in C.
 
 ## 6. Decisions
 
 | # | Decision | Reason |
 |---|---|---|
-| D1 | The tool analyses a capture file first; live capture comes last | tests are repeatable, no root rights, one capture can be analysed again |
-| D2 | The simulated gateway uses the original Semtech acceptance code | no doubt about a wrong copy |
+| D1 | Capture file and live capture use the same code after the opening of the source | tests are repeatable, no root rights, one capture can be analysed again |
+| D2 | The simulated gateway uses the original Semtech acceptance code, from Python, through a small adapter | no doubt about a wrong copy, and no second simulator to maintain |
 | D3 | The capture point is `gw0`, on the gateway side | no impairment there, so capture time is gateway time |
 | D4 | `m` is a parameter, written with each result | two gateway generations have two values |
 | D5 | The class comes from the accepted order, and the error text is only reported | `TOO_EARLY` and `TOO_LATE` can both mean a late order |
+
+## 7. Predictions, written before the measurements
+
+These values come from the model of section 2 and from the facts of section
+3, with `p` = 314 ms (feasibility test of 22 December 2026, not a bench
+measurement) and `m` = 42.5 ms. The value of `p` that the bench measures at
+`d = 0` replaces 314 ms before the campaign (V3). The other values follow.
+
+| Experiment | Prediction | Formula |
+|---|---|---|
+| E1 | RX1 stops at `d` = 322 ms, RX2 stops at `d` = 411 ms | `(R - p - m) / 2`, `(R + 1 s - p - m) / 4` |
+| E2, `d` = 100 ms | rate of RX1 for `q` = 1, 5, 10 %: 98.0, 90.3, 81.0 % | `(1 - q)^2`: the uplink and the order cross the link |
+| E2, `d` = 380 ms | rate of RX2 for `q` = 1, 5, 10 %: 96.1, 81.5, 65.6 % | `(1 - q)^4`: uplink, first order, refusal and second order cross the link |
+| E3, `d` = 380 ms | transmitted ACKs for 1, 10 and 50 devices with one uplink each 20 s: 95, 67 and 29 % | `1 / (1 + N T / 20 s)`, one radio, `T` = 0.991 s (SF12, 12 bytes), uplinks at random times |
+| E3, `d` = 100 ms | 100, 98 and 91 %, before the collision test of the queue | the same, `T` = 0.041 s (SF7) |
+| E4 | no refused order for `d` below 1 s; RX1 stops at `d` = 2322 ms | `(R - p - m) / 2` with `R` = 5 s |
+
+A difference between a prediction and a measurement is a result. The report
+gives its cause, or says that the cause is not known.
+
