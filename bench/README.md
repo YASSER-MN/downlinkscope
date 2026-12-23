@@ -31,6 +31,7 @@ no ARP exchange occurs during an experiment.
   `veth` support. `netns.sh up` checks this and stops with a message if
   something is missing.
 - Docker Engine with the Compose plugin. The user is in the `docker` group.
+  On WSL 2 with Docker Desktop, use the private engine (see "WSL 2").
 - Python 3.11 or later, for `probe.py` and `provision.py`.
 - `openssl` and `curl`.
 
@@ -42,6 +43,7 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 |---|---|
 | `netns.sh` | creates the three namespaces and applies `netem` |
 | `bench.sh` | starts and stops the ChirpStack containers |
+| `engine.sh` | private Docker Engine, only for WSL 2 with Docker Desktop |
 | `probe.py` | sends a Semtech `PULL_DATA` packet and waits for `PULL_ACK` |
 | `refsim.py` | reference gateway and devices in Python: first captures, and check of the C simulator |
 | `run.sh` | runs one scenario and stores its capture, its log and its environment in `results/` |
@@ -113,6 +115,32 @@ sudo visudo -c
 ```
 
 Do the first command again after each change of `netns.sh`.
+
+## WSL 2
+
+The bench needs a WSL kernel of the series 6.6 or later. The series 5.15 has
+no `sch_netem` module. `uname -r` shows the version, and `wsl --update` in
+PowerShell installs the current one.
+
+Docker Desktop cannot run the bench: its containers cannot listen on the
+address `10.10.2.2`, which exists only inside WSL. A normal Docker Engine in
+the same distribution conflicts with Docker Desktop. `engine.sh` installs a
+separate engine with its own files, data and socket. It supports Debian 13
+with systemd.
+
+```sh
+sudo bench/engine.sh install        # one time
+sudo bench/engine.sh start          # after each start of WSL
+bench/bench.sh up                   # uses the private engine
+```
+
+Rules for a measurement on a laptop:
+
+- disconnect the VPN: its routes can contain the network `10.10.0.0/16`;
+- stop Docker Desktop, so that the ports 8080 and 1883 are free;
+- connect the power supply and disable the sleep mode.
+
+`sudo bench/engine.sh remove` deletes the engine and its data.
 
 ## Functional test without the bench network
 
