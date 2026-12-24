@@ -85,7 +85,7 @@ and for RX2, one second later.
 |---|---|
 | `RX1` | the gateway accepted the order for RX1 |
 | `RX2` | it did not, but it accepted the order for RX2 |
-| `LOST` | there was at least one order, and the gateway accepted none |
+| `LOST` | there is at least one order, and the capture shows no answer that accepts one |
 | `NO_ORDER` | no order for this uplink is in the capture |
 
 "Accepted" means that the order is in the queue of the gateway. The column
@@ -128,8 +128,9 @@ Margin of the orders in ms
 Sign of the margin equal to the answer: 20 of 20
 ```
 
-An uplink is "open" if the capture ends before its window RX2: its class can
-still change, so the rates do not count it. If the last lines do not say that
+An uplink is "open" if the capture ends before its window RX2 and its class can
+still change: no order is accepted, and the order for RX2 is not refused. The
+rates do not count it. If the last lines do not say that
 the sign of each margin is equal to the answer, `m` is not the value of this
 gateway. Sections 9 to 11 of `docs/spec/SPEC.md` define each rule and each
 column.
