@@ -5,8 +5,13 @@ Only the standard library is necessary: the CI has no package of bench/.venv.
 Usage: test_bench.py (from the root of the repository)
 """
 
+import copy
+import csv
+import os
 import pathlib
+import subprocess
 import sys
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -14,6 +19,11 @@ sys.path.insert(0, str(ROOT / "bench"))
 sys.dont_write_bytecode = True
 
 import airtime  # noqa: E402
+import model  # noqa: E402
+import validate  # noqa: E402
+
+PROGRAM = ROOT / os.environ.get("DLS_PROGRAM", "build/downlinkscope")
+CAPTURE = ROOT / "tests/golden/smoke-d380.pcap"
 
 
 class Airtime(unittest.TestCase):
@@ -39,6 +49,284 @@ class Airtime(unittest.TestCase):
     def test_fsk(self):
         self.assertEqual(airtime.airtime_us({"modu": "FSK", "datr": 50000, "size": 12}), 3680)
         self.assertEqual(airtime.airtime_us({"modu": "FSK", "datr": 50000, "size": 12, "ncrc": True}), 3360)
+
+
+class Uplinks(unittest.TestCase):
+    """The reference capture at 380 ms, and the log that the gateway wrote during it."""
+
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as folder:
+            output = pathlib.Path(folder) / "tool.csv"
+            subprocess.run([PROGRAM, "-r", CAPTURE, "-o", output], check=True, stderr=subprocess.DEVNULL)
+            cls.tool = validate.read_csv(output)
+        cls.gateway = validate.read_csv(CAPTURE.with_suffix(".refsim.csv"))
+
+    def changed(self, index, column, value):
+        rows = copy.deepcopy(self.tool)
+        self.assertNotEqual(rows[index][column], value)
+        rows[index][column] = value
+        return validate.compare_uplinks(self.gateway, rows)
+
+    def test_no_difference(self):
+        self.assertEqual(len(self.tool), 10)
+        self.assertEqual(validate.compare_uplinks(self.gateway, self.tool), [])
+
+    def test_each_column(self):
+        changes = [
+            ("dev_addr", "00d15009"), ("f_cnt", "7"), ("tmst", "1"), ("class", "LOST"), ("complete", "0"),
+            ("rx1_answer", "TOO_LATE"), ("rx2_answer", "NO_TX_ACK"), ("rx1_answer", ""), ("radio_busy", "1"),
+        ]  # fmt: skip
+        for index in (0, 4, 9):
+            for column, value in changes:
+                with self.subTest(index=index, column=column):
+                    differences = self.changed(index, column, value)
+                    self.assertEqual(len(differences), 1)
+                    self.assertIn(f"uplink {index + 1}", differences[0])
+                    self.assertIn(column, differences[0])
+
+    def test_missing_uplink(self):
+        for index in (0, 4, 9):
+            self.assertTrue(validate.compare_uplinks(self.gateway, self.tool[:index] + self.tool[index + 1 :]))
+            self.assertTrue(validate.compare_uplinks(self.gateway[:index] + self.gateway[index + 1 :], self.tool))
+
+    def test_other_order(self):
+        self.assertTrue(validate.compare_uplinks(self.gateway, self.tool[::-1]))
+
+    def test_nothing_is_not_equal(self):
+        self.assertTrue(validate.compare_uplinks([], []))
+
+    def test_leads(self):
+        """The gateway reads its clock after the arrival, so its lead is smaller."""
+        differences = validate.lead_differences_us(self.gateway, self.tool)
+        self.assertEqual(len(differences), 20)
+        self.assertTrue(all(-5000 < value < 0 for value in differences), differences)
+
+
+class Numbers(unittest.TestCase):
+    def test_lead(self):
+        gateway = [{"lead_us_rx1": "-1000", "lead_us_rx2": "600000"}, {"lead_us_rx1": "", "lead_us_rx2": ""}]
+        tool = [
+            {"rx1_margin_ms": "-43.400", "rx2_margin_ms": "557.700", "m_ms": "42.500"},
+            {"rx1_margin_ms": "", "rx2_margin_ms": "", "m_ms": "42.500"},
+        ]
+        self.assertEqual(validate.lead_differences_us(gateway, tool), [-100, -200])
+
+    def test_clock_spread(self):
+        def rows(*pairs):
+            return [{"time_s": time, "tmst": str(tmst)} for time, tmst in pairs]
+
+        self.assertEqual(validate.clock_spread_us(rows(("5.000000", 100), ("6.000050", 1000100))), 50)
+        # The counter goes over 2^32, and a clock jumps back by 1 ms.
+        self.assertEqual(
+            validate.clock_spread_us(rows(("0.000000", 2**32 - 10), ("1.000000", 999990), ("1.999000", 1999990))), 1000
+        )
+
+    def test_percentiles(self):
+        values = list(range(200, 0, -1))
+        self.assertEqual(validate.five_numbers(values), [1, 10, 100, 190, 200])
+        self.assertEqual(validate.five_numbers([7]), [7] * 5)
+
+    def test_p2(self):
+        rows = [
+            {"rx1_arrival_ms": "800.000", "rx2_arrival_ms": "1522.500"},
+            {"rx1_arrival_ms": "800.000", "rx2_arrival_ms": ""},
+        ]
+        self.assertEqual(validate.p2_samples_us(rows, 720400), [2100])
+
+
+class Packets(unittest.TestCase):
+    TEXT = (
+        "   0.000000 PULL_DATA 10.10.1.2:53781 > 10.10.2.2:1700 token=d5be gw=d15c000000000001\n"
+        "   0.762304 PULL_ACK  10.10.2.2:1700 > 10.10.1.2:53781 token=d5be\n"
+        "   5.507461 PUSH_DATA 10.10.1.2:53781 > 10.10.2.2:1700 token=484d gw=d15c000000000001 rxpk=0\n"
+        "   6.269526 PUSH_ACK  10.10.2.2:1700 > 10.10.1.2:53781 token=484d\n"
+    )
+    LOG = (("sent", "PULL_DATA", "d5be"), ("received", "PULL_ACK", "d5be"), ("sent", "PUSH_DATA", "484d"),
+           ("received", "PUSH_ACK", "484d"))  # fmt: skip
+
+    def log(self, lines):
+        return [dict(zip(("direction", "type", "token"), line, strict=True)) for line in lines]
+
+    def compare(self, lines, text=TEXT):
+        return validate.compare_packets(self.log(lines), validate.read_verbose(text))
+
+    def test_equal(self):
+        self.assertEqual(self.compare(self.LOG), [])
+
+    def test_missing_on_one_side(self):
+        for index in range(4):
+            self.assertTrue(self.compare(self.LOG[:index] + self.LOG[index + 1 :]))
+            lines = self.TEXT.splitlines(keepends=True)
+            self.assertTrue(self.compare(self.LOG, "".join(lines[:index] + lines[index + 1 :])))
+
+    def test_changed(self):
+        self.assertTrue(self.compare([("sent", "PULL_DATA", "d5bf"), *self.LOG[1:]]))
+        self.assertTrue(self.compare([("sent", "TX_ACK", "d5be"), *self.LOG[1:]]))
+        self.assertTrue(self.compare([self.LOG[2], self.LOG[1], self.LOG[0], self.LOG[3]]))
+
+    def test_malformed_is_a_difference(self):
+        self.assertTrue(self.compare(self.LOG, self.TEXT + "   7.000000 MALFORMED error=NOT_UDP bytes=60\n"))
+        line = "   7.000000 MALFORMED 10.10.2.2:1700 > 10.10.1.2:53781 error=BAD_JSON bytes=60\n"
+        self.assertTrue(self.compare(self.LOG, self.TEXT + line))
+
+    def test_nothing_is_not_equal(self):
+        self.assertTrue(validate.compare_packets([], []))
+
+
+def field(number, content):
+    """A protobuf field: a whole number below 2^28 or 2^32, or bytes."""
+
+    def varint(value):
+        groups = [value >> shift & 0x7F for shift in range(0, max(value.bit_length(), 1), 7)]
+        return bytes([group | 0x80 for group in groups[:-1]] + groups[-1:])
+
+    if isinstance(content, int):
+        return varint(number << 3) + varint(content)
+    return varint(number << 3 | 2) + varint(len(content)) + content
+
+
+def down(downlink_id, tmst, seconds=(1, 2)):
+    items = b""
+    for delay in seconds:
+        timing = field(2, field(1, field(1, delay)))
+        items += field(5, field(1, b"\x60payload") + field(3, field(6, timing) + field(7, tmst.to_bytes(4, "big"))))
+    content = field(3, downlink_id) + items + field(7, b"d15c000000000001")
+    return f"1766600000.000000000 eu868/gateway/d15c000000000001/command/down {content.hex()}\n"
+
+
+def ack(downlink_id, *statuses):
+    # The value 0 (IGNORED) is not in the bytes.
+    items = b"".join(field(5, field(1, status) if status else b"") for status in statuses)
+    content = field(2, downlink_id) + items + field(6, b"d15c000000000001")
+    return f"1766600000.100000000 eu868/gateway/d15c000000000001/event/ack {content.hex()}\n"
+
+
+class Events(unittest.TestCase):
+    """OK = 1, TOO_LATE = 2, TOO_EARLY = 3."""
+
+    TEXT = down(4000000000, 100) + ack(4000000000, 1, 0) + down(5, 4294967295) + ack(5, 3, 1) + down(6, 300) + ack(6, 3, 3)
+    ROWS = (("100", "RX1", "NONE", ""), ("4294967295", "RX2", "TOO_EARLY", "NONE"), ("300", "LOST", "TOO_EARLY", "TOO_EARLY"),
+            ("400", "NO_ORDER", "", ""))  # fmt: skip
+
+    def compare(self, text=TEXT, rows=ROWS, loss=False):
+        names = ("tmst", "class", "rx1_answer", "rx2_answer")
+        tool = [dict(zip(names, row, strict=True)) for row in rows]
+        return validate.compare_events(validate.read_events(text, 1), tool, loss)
+
+    def test_equal(self):
+        self.assertEqual(self.compare(), [])
+        self.assertEqual(self.compare(loss=True), [])
+
+    def test_classes(self):
+        orders, answers = validate.read_events(self.TEXT, 1)
+        self.assertEqual(orders, {4000000000: 100, 5: 4294967295, 6: 300})
+        self.assertEqual(answers, [(4000000000, "RX1"), (5, "RX2"), (6, "LOST")])
+
+    def test_window_comes_from_the_delay(self):
+        text = down(7, 100, seconds=(2,)) + ack(7, 1)
+        self.assertEqual(validate.read_events(text, 1)[1], [(7, "RX2")])
+
+    def test_other_class(self):
+        for index in range(3):
+            for other in {"RX1", "RX2", "LOST", "NO_ORDER"} - {self.ROWS[index][1]}:
+                rows = list(self.ROWS)
+                rows[index] = (rows[index][0], other, *rows[index][2:])
+                self.assertEqual(len(self.compare(rows=rows)), 1, other)
+                self.assertEqual(len(self.compare(rows=rows, loss=True)), 1, other)
+
+    def test_missing_answer(self):
+        """Without loss it is a difference. With loss, the TX_ACK can be lost."""
+        text = self.TEXT.replace(ack(5, 3, 1), "")
+        self.assertEqual(len(self.compare(text)), 1)
+        self.assertEqual(self.compare(text, loss=True), [])
+
+    def test_order_without_command(self):
+        text = self.TEXT.replace(down(5, 4294967295) + ack(5, 3, 1), "")
+        self.assertTrue(self.compare(text, loss=True))
+
+    def test_command_without_order(self):
+        text = self.TEXT + down(8, 400)
+        self.assertTrue(self.compare(text))
+        self.assertEqual(self.compare(text, loss=True), [])
+
+    def test_unknown_uplink(self):
+        self.assertTrue(self.compare(self.TEXT + down(8, 500) + ack(8, 1, 0), loss=True))
+
+    def test_answer_without_command(self):
+        with self.assertRaises(ValueError):
+            self.compare(self.TEXT + ack(9, 1, 0))
+
+    def test_wrong_bytes(self):
+        whole = down(5, 100).split()
+        for text in ("one two\n", f"1.0 {whole[1]} zz\n", f"1.0 {whole[1]} {whole[2][:-2]}\n", f"1.0 other {whole[2]}\n"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                validate.read_events(text, 1)
+
+    def test_no_event_is_not_equal(self):
+        self.assertTrue(self.compare("", rows=[], loss=True))
+
+
+class Model(unittest.TestCase):
+    """p of 340 and 360 ms, m of 42.5 ms, R of 1 s, p2 of 2 ms."""
+
+    def shares(self, delay_ms, samples=(340000, 360000)):
+        return model.shares(list(samples), round(delay_ms * 1000), 2000, 42500, 1000000)
+
+    def test_far_from_the_limits(self):
+        self.assertEqual(self.shares(0), (2, 0, 0))
+        self.assertEqual(self.shares(360), (0, 2, 0))
+        self.assertEqual(self.shares(500), (0, 0, 2))
+
+    def test_limit_of_rx1(self):
+        """2 x 298.75 + 360 + 42.5 = 1000: a margin of 0 is too late."""
+        self.assertEqual(self.shares(298.749), (2, 0, 0))
+        self.assertEqual(self.shares(298.75), (1, 1, 0))
+        self.assertEqual(self.shares(308.75), (0, 2, 0))
+
+    def test_limit_of_rx2(self):
+        """4 x 398.875 + 360 + 2 + 42.5 = 2000."""
+        self.assertEqual(self.shares(398.874), (0, 2, 0))
+        self.assertEqual(self.shares(398.875), (0, 1, 1))
+        self.assertEqual(self.shares(403.875), (0, 0, 2))
+
+    def test_half(self):
+        """The first delay where fewer than half of the orders arrive in time."""
+        for samples in ([340000, 360000], [340000, 350000, 360000], [340000, 340000, 340000, 360000]):
+            rx1, rx2 = model.half_delays_us(samples, 2000, 42500, 1000000)
+            for limit, window in ((rx1, 0), (rx2, 1)):
+                before = model.shares(samples, limit - 1, 2000, 42500, 1000000)
+                after = model.shares(samples, limit, 2000, 42500, 1000000)
+                self.assertGreaterEqual(2 * sum(before[: window + 1]), len(samples))
+                self.assertLess(2 * sum(after[: window + 1]), len(samples))
+
+    def test_samples(self):
+        rows = [{"rx1_arrival_ms": "344.123"}, {"rx1_arrival_ms": ""}, {"rx1_arrival_ms": "325.000"}]
+        self.assertEqual(model.p_samples_us(rows, 623), [343500, 324377])
+
+    def test_numbers(self):
+        self.assertEqual(model.to_us("-0.500"), -500)
+        self.assertEqual(model.to_us("42.5"), 42500)
+        for text in ("", "nan", "1.2345", "x"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                model.to_us(text)
+
+    def test_delays(self):
+        self.assertEqual(model.delays_us(["0:100:50", "50:52:1"]), [0, 50000, 51000, 52000, 100000])
+        for text in ("0:100", "100:0:50", "0:100:0", "-1:5:1"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                model.delays_us([text])
+
+    def test_program(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "tool.csv"
+            path.write_text("rx1_arrival_ms\n340.200\n360.200\n", encoding="ascii")
+            command = [sys.executable, "-B", ROOT / "bench/model.py", "--p", path, "--round-trip", "0.2", "--p2", "2"]
+            command += ["-m", "42.5", "-R", "1", "--delays", "0:600:300"]
+            result = subprocess.run(command, check=True, capture_output=True, text=True)
+        rows = list(csv.reader(result.stdout.splitlines()))
+        self.assertEqual(rows[0], ["delay_ms", "rx1_pct", "rx2_pct", "lost_pct"])
+        self.assertEqual(rows[1:], [["0", "100.0", "0.0", "0.0"], ["300", "50.0", "50.0", "0.0"], ["600", "0.0", "0.0", "100.0"]])
 
 
 if __name__ == "__main__":
