@@ -55,13 +55,17 @@ header() {
 
 # start ARGUMENTS: start a capture on "lo". The program installs the handler of
 # SIGTERM (bit 14 of SigCgt) after the opening, so it is ready when the bit is set.
+# Before the shell becomes the program, the shell catches SIGTERM itself, because
+# of its trap. So read the name of the process and the bit at the same time.
 start() {
-    local caught
+    local status
     "${program}" -i lo "$@" 2>"${work}/err" &
     pid=$!
     for _ in {1..100}; do
-        caught="$(sed -n 's/^SigCgt:[[:space:]]*//p' "/proc/${pid}/status" 2>/dev/null || true)"
-        ((0x${caught:-0} & 0x4000)) && return
+        status="$(cat "/proc/${pid}/status" 2>/dev/null || true)"
+        if [[ ${status} =~ ^Name:[[:space:]]downlinkscope ]] && [[ ${status} =~ SigCgt:[[:space:]]([0-9a-f]+) ]]; then
+            ((0x${BASH_REMATCH[1]} & 0x4000)) && return
+        fi
         sleep 0.05
     done
     die "the program is not ready: $(cat "${work}/err")"
