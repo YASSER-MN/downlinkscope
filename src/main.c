@@ -299,21 +299,27 @@ static bool read_packets(struct dls_capture *capture, struct outputs *outputs)
 
 /* --- Files -------------------------------------------------------------- */
 
-/* The two paths lead to one file on a disk. Two times the same device is correct. */
-static bool same_file(const char *first, const char *second)
+/* The two are one file on a disk. Two times the same device is correct. */
+static bool same_file(const struct stat *a, const struct stat *b)
 {
-    struct stat a;
-    struct stat b;
-    return stat(first, &a) == 0 && stat(second, &b) == 0 && S_ISREG(a.st_mode) &&
-           a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+    return S_ISREG(a->st_mode) && a->st_dev == b->st_dev && a->st_ino == b->st_ino;
 }
 
-/* The file of -o must not be the source, and not the file of -w. */
+/* The file of -o must not be the source, the file of -w or the standard output. */
 static bool csv_file_is_free(const struct options *options)
 {
+    struct stat csv;
+    struct stat other;
+    if (stat(options->csv_file, &csv) != 0) {
+        return true; /* it does not exist, or fopen() gives the reason */
+    }
+    if (fstat(STDOUT_FILENO, &other) == 0 && same_file(&csv, &other)) {
+        fprintf(stderr, PROGRAM ": %s is also the standard output\n", options->csv_file);
+        return false;
+    }
     const char *others[] = {options->file, options->write_file};
     for (size_t i = 0; i < sizeof others / sizeof others[0]; i++) {
-        if (others[i] != NULL && same_file(options->csv_file, others[i])) {
+        if (others[i] != NULL && stat(others[i], &other) == 0 && same_file(&csv, &other)) {
             fprintf(stderr, PROGRAM ": %s and %s are the same file\n", options->csv_file,
                     others[i]);
             return false;

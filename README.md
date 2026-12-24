@@ -140,6 +140,8 @@ Limits:
 - An uplink that two gateways receive gives two lines, one for each gateway.
 - The program keeps all the uplinks and orders in memory until the end, only
   with `-o` or `-s`.
+- With a wrong `-R`, each order searches all the uplinks of the last 35.8
+  minutes: 300 000 uplinks need 34 s, and 7 s with the correct value.
 - The filter `udp port 1700` reads the captured bytes. If another program
   stored so few bytes of a frame that the UDP ports are not in the file, the
   frame is not counted, also not as `TRUNCATED`.

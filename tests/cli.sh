@@ -461,6 +461,14 @@ ln -s source "${work}/link"
 refuse 1 "same file" -r "${work}/source" -o "${work}/link"
 cmp "${good}" "${work}/source" || die "-o empties the file of -r"
 
+# The file of -o is also the standard output: two texts from the same position. The same device is correct.
+state=0
+# shellcheck disable=SC2094  # the same file two times is the test
+"${program}" -r "${good}" -s -o "${work}/twice" >"${work}/twice" 2>"${work}/err" || state=$?
+[[ ${state} -eq 1 && ! -s ${work}/twice ]] || die "-o is the standard output: exit code ${state}"
+[[ $(cat "${work}/err") == "downlinkscope: ${work}/twice is also the standard output" ]] || die "-o is the standard output: $(cat "${work}/err")"
+"${program}" -r "${good}" -s -o /dev/null >/dev/null 2>"${work}/err" || die "-o /dev/null >/dev/null: $(cat "${work}/err")"
+
 # Without the right to capture: the text says how to give it.
 if [[ $(id -u) -ne 0 ]]; then
     run 1 -i lo
