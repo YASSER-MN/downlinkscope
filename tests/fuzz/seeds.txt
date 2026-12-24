@@ -1,0 +1,3 @@
+# name, first bytes in hexadecimal ("-" for none), text
+base64_padding - Zm9vYg==
+base64_no_padding - Zm9vYg

@@ -1,5 +1,5 @@
 # DownlinkScope build file.
-# Targets: all, test, asan, lint, format, compdb, verify-fast, verify, bench-up,
+# Targets: all, test, asan, fuzz, lint, format, compdb, verify-fast, verify, bench-up,
 # bench-down, clean, help.
 
 CC      ?= cc
@@ -39,10 +39,19 @@ UNITY_CFLAGS := $(CSTD) -O1 -g -Wall
 # OPT (sanitizers) too. A Semtech message has a nesting depth of 3.
 CJSON_DIR := third_party/cjson
 CJSON_OBJ := $(BUILD)/obj/cJSON.o
+CJSON_DEF := -DCJSON_NESTING_LIMIT=16
 
-LINT_SRC := $(wildcard src/*.c include/dls/*.h tests/unit/*.c)
+# Fuzzer: libFuzzer is a part of clang, so this target does not use CC.
+FUZZ_CC   ?= clang
+FUZZ_TIME ?= 60
+FUZZ_DIR  := $(BUILD)/fuzz
+FUZZ_BIN  := $(FUZZ_DIR)/fuzz_semtech
+FUZZ_SAN  := -O1 -g -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer \
+             -fno-sanitize-recover=all
 
-.PHONY: all test asan lint format compdb verify-fast verify bench-up bench-down clean help
+LINT_SRC := $(wildcard src/*.c include/dls/*.h tests/unit/*.c tests/fuzz/*.c)
+
+.PHONY: all test asan fuzz lint format compdb verify-fast verify bench-up bench-down clean help
 
 all: $(TARGET)
 
@@ -56,7 +65,7 @@ $(UNITY_OBJ): $(UNITY_DIR)/unity.c | $(BUILD)/obj
 	$(CC) $(UNITY_CFLAGS) -c -o $@ $<
 
 $(CJSON_OBJ): $(CJSON_DIR)/cJSON.c $(CJSON_DIR)/cJSON.h | $(BUILD)/obj
-	$(CC) $(OPT) $(CSTD) -Wall -DCJSON_NESTING_LIMIT=16 -c -o $@ $<
+	$(CC) $(OPT) $(CSTD) -Wall $(CJSON_DEF) -c -o $@ $<
 
 $(BUILD)/tests/test_%: tests/unit/test_%.c $(LIB_OBJ) $(UNITY_OBJ) $(CJSON_OBJ) | $(BUILD)/tests
 	$(CC) $(CPPFLAGS) -I$(UNITY_DIR) $(ALL_CFLAGS) $(LDFLAGS) -o $@ $^ $(PKG_LIBS)
@@ -69,10 +78,24 @@ test: $(TEST_BIN)
 asan:
 	$(MAKE) test BUILD=build/asan OPT="$(SAN)" LDFLAGS="-fsanitize=address,undefined" HARDEN=""
 
+# Fuzz the decoders for FUZZ_TIME seconds. New inputs and findings: build/fuzz.
+$(FUZZ_DIR)/cJSON.o: $(CJSON_DIR)/cJSON.c $(CJSON_DIR)/cJSON.h | $(FUZZ_DIR)
+	$(FUZZ_CC) $(FUZZ_SAN) $(CSTD) -Wall $(CJSON_DEF) -c -o $@ $<
+
+$(FUZZ_BIN): tests/fuzz/fuzz_semtech.c $(LIB_SRC) $(FUZZ_DIR)/cJSON.o $(wildcard include/dls/*.h)
+	$(FUZZ_CC) $(CPPFLAGS) -isystem $(CJSON_DIR) $(FUZZ_SAN) $(CSTD) $(WARN) $(PKG_CFLAGS) \
+	  -o $@ $(filter %.c %.o,$^) $(PKG_LIBS)
+
+fuzz: $(FUZZ_BIN)
+	mkdir -p $(FUZZ_DIR)/corpus
+	python3 tests/fuzz/make_seeds.py tests/fuzz/seeds.txt $(FUZZ_DIR)/seeds
+	$(FUZZ_BIN) -max_total_time=$(FUZZ_TIME) -max_len=65507 -verbosity=0 \
+	  -print_final_stats=1 -artifact_prefix=$(FUZZ_DIR)/ $(FUZZ_DIR)/corpus $(FUZZ_DIR)/seeds
+
 lint:
 	clang-format --dry-run --Werror $(LINT_SRC)
 	cppcheck --quiet --error-exitcode=1 --enable=warning,style,performance,portability \
-	  --std=c11 --inline-suppr -Iinclude src include tests/unit
+	  --std=c11 --inline-suppr -Iinclude src include tests/unit tests/fuzz
 	clang-tidy --quiet $(filter %.c,$(LINT_SRC)) -- $(CPPFLAGS) -I$(UNITY_DIR) -isystem $(CJSON_DIR) $(CSTD) $(PKG_CFLAGS)
 	shellcheck bench/*.sh
 	python3 -m py_compile bench/*.py
@@ -106,7 +129,7 @@ bench-down:
 	-bench/bench.sh down
 	sudo bench/netns.sh down
 
-$(BUILD)/obj $(BUILD)/tests:
+$(BUILD)/obj $(BUILD)/tests $(FUZZ_DIR):
 	mkdir -p $@
 
 clean:
@@ -116,6 +139,7 @@ help:
 	@echo "make         build $(TARGET)"
 	@echo "make test    build and run the unit tests"
 	@echo "make asan    run the unit tests with sanitizers"
+	@echo "make fuzz    fuzz the decoders with clang (FUZZ_TIME=60 seconds)"
 	@echo "make lint    clang-format check, cppcheck, clang-tidy"
 	@echo "make format  format the sources in place"
 	@echo "make verify-fast  format check, build and unit tests (each commit)"
