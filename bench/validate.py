@@ -9,8 +9,8 @@ Usage: validate.py results/<time>-validate [--tool build/downlinkscope]
      microsecond.
   B  uplinks: the log of the gateway and the CSV file of the tool have the same
      uplinks in the same order, with the same class, answers and radio_busy.
-  C  events: the class that ChirpStack gets from the gateway bridge is the class of
-     the tool. ChirpStack and the bridge are the work of other people.
+  C  events: the class and the two answers that ChirpStack gets from the gateway
+     bridge are those of the tool. ChirpStack and the bridge are the work of other people.
   D  numbers without a verdict: clocks, p and p2.
 
 The result is a table on the standard output, and the file validation.csv in the
@@ -28,21 +28,27 @@ import subprocess
 import sys
 from collections.abc import Iterator
 
-from model import p_samples_us, to_us
+from measures import (
+    clock_spread_us,
+    five_numbers,
+    lead_differences_us,
+    number_columns,
+    p2_samples_us,
+    p_samples_us,
+    read_csv,
+    to_us,
+)
 
 SENT, RECEIVED = "sent", "received"
-OK = 1  # TxAckStatus of the ChirpStack API
+# TxAckStatus of the ChirpStack API, with the texts of the tool. 0 is IGNORED: the
+# bridge did not send this order. The tool writes NONE for an accepted order.
+STATUSES = [
+    "", "NONE", "TOO_LATE", "TOO_EARLY", "COLLISION_PACKET", "COLLISION_BEACON", "TX_FREQ", "TX_POWER",
+    "GPS_UNLOCKED", "QUEUE_FULL", "INTERNAL_ERROR", "DUTY_CYCLE_OVERFLOW",
+]  # fmt: skip
+OK = 1
 
 # --- Files ----------------------------------------------------------------
-
-
-def read_csv(path: pathlib.Path) -> list[dict]:
-    with path.open(newline="", encoding="ascii") as handle:
-        rows = list(csv.DictReader(handle, restval=None))
-    for number, row in enumerate(rows, 1):
-        if None in row or None in row.values():
-            raise ValueError(f"{path}: wrong number of columns in the data line {number}")
-    return rows
 
 
 def read_verbose(text: str) -> list[dict]:
@@ -130,22 +136,26 @@ def read_command(content: bytes, rx1_delay_s: int) -> tuple[int, int, list[str]]
     return one(content, 3), int.from_bytes(context, "big"), windows
 
 
-def read_answer(content: bytes, windows: dict[int, list[str]]) -> tuple[int, str]:
-    """DownlinkTxAck: number of the downlink, and the class: the window with the status OK."""
+def read_answer(content: bytes, windows: dict[int, list[str]]) -> tuple[int, str, dict[str, str]]:
+    """DownlinkTxAck: number of the downlink, class (the window with the status OK), and the
+    answer for each window, with the texts of the tool."""
     number = one(content, 2)
     if number not in windows:
         raise ValueError(f"an answer to the unknown downlink {number}")
     statuses = [dict(fields(item)).get(1, 0) for item in many(content, 5)]
     if len(statuses) != len(windows[number]):
         raise ValueError(f"the downlink {number} has {len(windows[number])} orders and {len(statuses)} answers")
+    if any(status not in range(len(STATUSES)) for status in statuses):
+        raise ValueError(f"the downlink {number} has an unknown status: {statuses}")
     accepted = [window for window, status in zip(windows[number], statuses, strict=True) if status == OK]
     if len(accepted) > 1:
         raise ValueError(f"the downlink {number} was accepted two times")
-    return number, accepted[0] if accepted else "LOST"
+    texts = {window: STATUSES[status] for window, status in zip(windows[number], statuses, strict=True)}
+    return number, accepted[0] if accepted else "LOST", {"RX1": "", "RX2": ""} | texts
 
 
-def read_events(text: str, rx1_delay_s: int) -> tuple[dict[int, int], list[tuple[int, str]]]:
-    """The file of 'bench.sh events': {downlink: tmst of the uplink}, [(downlink, class)]."""
+def read_events(text: str, rx1_delay_s: int) -> tuple[dict[int, int], list[tuple[int, str, dict[str, str]]]]:
+    """The file of 'bench.sh events': {downlink: tmst of the uplink}, and the answers."""
     orders: dict[int, int] = {}
     windows: dict[int, list[str]] = {}
     answers = []
@@ -205,76 +215,42 @@ def compare_uplinks(gateway: list[dict], tool: list[dict]) -> list[str]:
     return differences
 
 
-def compare_events(events: tuple[dict[int, int], list[tuple[int, str]]], tool: list[dict], loss: bool) -> list[str]:
+def compare_events(
+    events: tuple[dict[int, int], list[tuple[int, str, dict[str, str]]]], tool: list[dict], loss: bool
+) -> list[str]:
     """With loss, a TX_ACK or an order can be lost in the network. Then an event or an order is missing."""
     orders, answers = events
     differences = [] if answers and tool else ["no events or no uplinks"]
-    classes = {int(row["tmst"]): row["class"] for row in tool}
+    uplinks = {int(row["tmst"]): row for row in tool}
     with_order = {int(row["tmst"]) for row in tool if row["rx1_answer"] or row["rx2_answer"]}
     commanded = set(orders.values())
-    answered = {orders[number] for number, _ in answers}
+    answered = {orders[number] for number, _, _ in answers}
+    if len(uplinks) != len(tool):
+        differences.append(f"{len(tool)} uplinks with {len(uplinks)} values of tmst")
 
-    for number, expected in answers:
-        found = classes.get(orders[number], "no uplink")
-        if found != expected:
-            differences.append(f"uplink with tmst {orders[number]}: event {expected}, tool {found}")
+    for number, expected, texts in answers:
+        row = uplinks.get(orders[number])
+        if row is None:
+            differences.append(f"uplink with tmst {orders[number]}: event {expected}, tool no uplink")
+            continue
+        columns = {"class": expected, "rx1_answer": texts["RX1"], "rx2_answer": texts["RX2"]}
+        wrong = [f"{name}: event '{text}', tool '{row[name]}'" for name, text in columns.items() if row[name] != text]
+        if wrong:
+            differences.append(f"uplink with tmst {orders[number]}: {'; '.join(wrong)}")
     if len(answers) != len(answered):
         differences.append(f"{len(answers)} answers for {len(answered)} uplinks")
     if len(orders) != len(commanded):
         differences.append(f"{len(orders)} downlinks for {len(commanded)} uplinks")
-    for tmst in sorted(commanded - classes.keys() - answered):
+    for tmst in sorted(commanded - uplinks.keys() - answered):
         differences.append(f"uplink with tmst {tmst}: ChirpStack sent an order, and the tool has no uplink")
     for tmst in sorted(with_order - commanded):
         differences.append(f"uplink with tmst {tmst}: the tool has an order that ChirpStack did not send")
     if not loss:
         for tmst in sorted((with_order & commanded) - answered):
             differences.append(f"uplink with tmst {tmst}: the tool has an order, and no event came")
-        for tmst in sorted((commanded & classes.keys()) - with_order - answered):
+        for tmst in sorted((commanded & uplinks.keys()) - with_order - answered):
             differences.append(f"uplink with tmst {tmst}: ChirpStack sent an order that the tool does not have")
     return differences
-
-
-# --- Numbers --------------------------------------------------------------
-
-
-def lead_differences_us(gateway: list[dict], tool: list[dict]) -> list[int]:
-    """Lead time that the gateway calculated, minus the lead time from the capture."""
-    differences = []
-    for left, right in zip(gateway, tool, strict=False):
-        for window in ("rx1", "rx2"):
-            if left[f"lead_us_{window}"] and right[f"{window}_margin_ms"]:
-                lead = to_us(right[f"{window}_margin_ms"]) + to_us(right["m_ms"])
-                differences.append(int(left[f"lead_us_{window}"]) - lead)
-    return differences
-
-
-def clock_spread_us(tool: list[dict]) -> int:
-    """Largest minus smallest value of (time of the capture - tmst). A jump of a clock shows here."""
-    offsets = [0]
-    for before, after in itertools.pairwise(tool):
-        ticks = (int(after["tmst"]) - int(before["tmst"])) % 2**32
-        time = to_us(after["time_s"] + "e3") - to_us(before["time_s"] + "e3")
-        offsets.append(offsets[-1] + time - ticks)
-    return max(offsets) - min(offsets)
-
-
-def p2_samples_us(tool: list[dict], round_trip_us: int) -> list[int]:
-    return [
-        to_us(row["rx2_arrival_ms"]) - to_us(row["rx1_arrival_ms"]) - round_trip_us
-        for row in tool
-        if row["rx1_arrival_ms"] and row["rx2_arrival_ms"]
-    ]
-
-
-def five_numbers(values: list[int]) -> list[int]:
-    """Minimum, 5 %, 50 %, 95 % and maximum, with the rule of the tool (rank, rounded up)."""
-    ordered = sorted(values)
-    return [ordered[max(1, (percent * len(ordered) + 99) // 100) - 1] for percent in (0, 5, 50, 95, 100)]
-
-
-def number_columns(name: str, values: list[int]) -> dict:
-    texts = [f"{value / 1000:.3f}" for value in five_numbers(values)] if values else [""] * 5
-    return {f"{name}_{part}_ms": text for part, text in zip(("min", "5", "50", "95", "max"), texts, strict=True)}
 
 
 # --- One run --------------------------------------------------------------
@@ -319,11 +295,13 @@ def check_run(base: pathlib.Path, program: pathlib.Path) -> tuple[dict, dict[str
     return line, differences
 
 
-def print_table(lines: list[dict]) -> None:
-    columns = list(lines[0])
-    # One line for each number, one column for each run: the names are long.
-    for name in columns:
-        print(f"{name:20}" + "".join(f"{line[name]!s:>11}" for line in lines))
+def table(lines: list[dict]) -> list[str]:
+    """One line for each number, one column for each run: the names are long."""
+    widths = [2 + max(len(str(value)) for value in line.values()) for line in lines]
+    return [
+        f"{name:20}" + "".join(f"{line[name]!s:>{width}}" for line, width in zip(lines, widths, strict=True))
+        for name in lines[0]
+    ]
 
 
 def main() -> int:
@@ -353,7 +331,7 @@ def main() -> int:
         print(f"validate.py: error: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
 
-    print_table(lines)
+    print("\n".join(table(lines)))
     total = sum(line["uplinks"] for line in lines)
     print(f"\n{len(lines)} runs, {total} uplinks: {'DIFFERENT' if failed else 'no difference'}")
     return 1 if failed else 0

@@ -9,10 +9,11 @@
 #             tool with the log of the gateway and with the events of ChirpStack
 #
 #        bench/run.sh compare FOLDER
-#             only compare a folder of validate again: validation.csv, then
-#             prediction.csv (bench/model.py). It needs no network
+#             only compare a folder of validate again. It needs no network
 #        bench/run.sh store FOLDER
 #             copy the measured values, without the captures, to data/
+#        bench/run.sh predict FILE FOLDER... [OPTION...]
+#             write the prediction from the runs in the folders (bench/model.py)
 #
 # Before: 'netns.sh up', 'bench.sh up', 'provision.py --devices 8', and 'make'
 # for validate.
@@ -144,7 +145,6 @@ store() {
     *-validate | *-validate/)
         mkdir -p data/validation
         cp -- "$1"/validation.csv "$1"/*.json "$1"/*.tool.csv "$1"/*.gateway.csv data/validation/
-        cp -- "$1"/prediction.csv data/prediction-e1.csv
         ;;
     *-server-time | *-server-time/)
         mkdir -p data/server-time
@@ -154,29 +154,24 @@ store() {
     esac
 }
 
-# value_of FILE RUN COLUMN: one value of validation.csv
-value_of() {
-    awk -F, -v run="$2" -v name="$3" '
-        NR == 1 { for (i = 1; i <= NF; i++) if ($i == name) column = i }
-        $1 == run { print $column }' "$1"
-}
-
 # compare DIR: exit code 1 if the tool and another source are different
 compare() {
-    local round_trip p2
     python3 bench/validate.py "$1"
-    # p at 0 ms, and p2 from the run where each uplink has two orders.
-    round_trip="$(value_of "$1/validation.csv" d0-l0 round_trip_ms)"
-    p2="$(value_of "$1/validation.csv" d360-l0 p2_50_ms)"
-    echo "prediction: round trip ${round_trip} ms, p2 ${p2} ms"
-    python3 bench/model.py --p "$1/d0-l0.tool.csv" --round-trip "${round_trip}" --p2 "${p2}" \
-        -m "${LEAD_TIME_MS}" -R "${RX1_DELAY_S}" \
-        --delays 0:1000:50 290:320:2 390:415:1 >"$1/prediction.csv"
+}
+
+# predict FILE FOLDER... [OPTION...]: the options are those of model.py
+predict() {
+    python3 bench/model.py "${@:2}" -m "${LEAD_TIME_MS}" -R "${RX1_DELAY_S}" \
+        --delays 0:1000:50 290:320:2 390:415:1 >"$1"
 }
 
 main() {
+    if [[ ${1:-} == predict && $# -ge 3 ]]; then
+        predict "${@:2}"
+        return
+    fi
     [[ $# -eq 1 || ($# -eq 2 && $1 =~ ^(validate|compare|store)$) ]] || {
-        sed -n '3,21p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '3,22p' "$0" | sed 's/^# \{0,1\}//'
         exit 2
     }
     if [[ $1 == compare || $1 == store ]]; then

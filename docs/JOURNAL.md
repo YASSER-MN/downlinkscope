@@ -133,8 +133,8 @@ The files are in `data/validation/`.
 - The lead time that the gateway calculates is 0.1 to 2.3 ms smaller than the
   lead time from the capture: the gateway reads its clock after the arrival.
 
-**The prediction is too optimistic near the limits.** `bench/model.py` uses `p`
-at 0 ms (`data/prediction-e1.csv`). At 306 ms it gives 77.5 % for RX1, and the
+**The first prediction is too optimistic near the limits.** The first version of
+`bench/model.py` (commit `c8da8df`) used only `p` at 0 ms. At 306 ms it gives 77.5 % for RX1, and the
 measurement 67.0 %. At 402 ms it gives 85.0 % for RX2, and the measurement
 49.5 %. In the runs with a delay, the median of `p` is 3 to 11 ms larger than at
 0 ms. The gap between two uplinks was also different: 1.2 s at 0 ms, 0.7 s in

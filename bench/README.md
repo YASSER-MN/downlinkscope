@@ -50,6 +50,7 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 | `run.sh` | runs one scenario and stores its capture, its log and its environment in `results/` |
 | `validate.py` | compares the tool with the log of the gateway and with the events of ChirpStack |
 | `model.py` | predicted losses for each delay, from measured values |
+| `measures.py` | times of one run, used by the programs above |
 | `provision.py` | creates the application, device profile, gateway and devices |
 | `chirpstack/` | Docker Compose file and configuration, see `chirpstack/UPSTREAM.md` |
 
@@ -116,8 +117,15 @@ bench/run.sh compare results/<time>-validate    # only the comparison, again
 At the end, `validate.py` compares the tool with two sources that do not use its
 code: the log of the reference gateway, and the events of ChirpStack on MQTT.
 Expected: "no difference" and exit code 0. It writes `validation.csv` in the
-folder. Then `model.py` calculates the losses for other delays from the run at
-0 ms, and writes `prediction.csv`.
+folder.
+
+`model.py` calculates the losses for other delays from the measured runs. The
+median of the server time changes by about 5 ms between equal runs, so use many
+runs. The columns `low` and `high` are the interval between the runs:
+
+```sh
+bench/run.sh predict FILE data/validation data/server-time
+```
 
 ## Runs without a password
 

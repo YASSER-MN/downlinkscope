@@ -135,6 +135,13 @@ class Numbers(unittest.TestCase):
         self.assertEqual(validate.p2_samples_us(rows, 720400), [2100])
 
 
+class Table(unittest.TestCase):
+    def test_long_names(self):
+        lines = [{"run": "2-d0-g0.7", "p": "1"}, {"run": "3-d402-g0.7", "p": ""}, {"run": "a-very-long-name", "p": "3"}]
+        rows = [line.split() for line in validate.table(lines)]
+        self.assertEqual(rows, [["run", "2-d0-g0.7", "3-d402-g0.7", "a-very-long-name"], ["p", "1", "3"]])
+
+
 class Packets(unittest.TestCase):
     TEXT = (
         "   0.000000 PULL_DATA 10.10.1.2:53781 > 10.10.2.2:1700 token=d5be gw=d15c000000000001\n"
@@ -221,11 +228,36 @@ class Events(unittest.TestCase):
     def test_classes(self):
         orders, answers = validate.read_events(self.TEXT, 1)
         self.assertEqual(orders, {4000000000: 100, 5: 4294967295, 6: 300})
-        self.assertEqual(answers, [(4000000000, "RX1"), (5, "RX2"), (6, "LOST")])
+        self.assertEqual(answers, [
+            (4000000000, "RX1", {"RX1": "NONE", "RX2": ""}),
+            (5, "RX2", {"RX1": "TOO_EARLY", "RX2": "NONE"}),
+            (6, "LOST", {"RX1": "TOO_EARLY", "RX2": "TOO_EARLY"}),
+        ])  # fmt: skip
+
+    def test_other_answer(self):
+        """The class is the same, but one status is different. Also with loss."""
+        for index, column, value in ((0, 2, "TOO_LATE"), (0, 3, "TOO_EARLY"), (0, 3, "NO_TX_ACK"), (1, 2, "TOO_LATE"),
+                                     (1, 2, ""), (1, 3, ""), (2, 2, "COLLISION_PACKET"), (2, 3, "")):  # fmt: skip
+            rows = [list(row) for row in self.ROWS]
+            rows[index][column] = value
+            for loss in (False, True):
+                with self.subTest(index=index, column=column, value=value, loss=loss):
+                    differences = self.compare(rows=rows, loss=loss)
+                    self.assertEqual(len(differences), 1)
+                    self.assertIn(f"rx{column - 1}_answer", differences[0])
+
+    def test_all_statuses(self):
+        names = ["", "NONE", "TOO_LATE", "TOO_EARLY", "COLLISION_PACKET", "COLLISION_BEACON", "TX_FREQ", "TX_POWER",
+                 "GPS_UNLOCKED"]  # fmt: skip
+        for status, name in enumerate(names):
+            answer = validate.read_events(down(7, 100) + ack(7, 2, status), 1)[1][0]
+            self.assertEqual(answer[2], {"RX1": "TOO_LATE", "RX2": name})
+        with self.assertRaises(ValueError):
+            validate.read_events(down(7, 100) + ack(7, 2, 12), 1)
 
     def test_window_comes_from_the_delay(self):
         text = down(7, 100, seconds=(2,)) + ack(7, 1)
-        self.assertEqual(validate.read_events(text, 1)[1], [(7, "RX2")])
+        self.assertEqual(validate.read_events(text, 1)[1], [(7, "RX2", {"RX1": "", "RX2": "NONE"})])
 
     def test_other_class(self):
         for index in range(3):
@@ -270,8 +302,11 @@ class Events(unittest.TestCase):
 class Model(unittest.TestCase):
     """p of 340 and 360 ms, m of 42.5 ms, R of 1 s, p2 of 2 ms."""
 
-    def shares(self, delay_ms, samples=(340000, 360000)):
-        return model.shares(list(samples), round(delay_ms * 1000), 2000, 42500, 1000000)
+    TIMES = model.Times(e=0, p2=2000, k=0, lead_time=42500, rx1_delay=1000000)
+    ALL = model.Times(e=1000, p2=2000, k=500, lead_time=42500, rx1_delay=1000000)
+
+    def shares(self, delay_ms, samples=(340000, 360000), times=TIMES):
+        return model.shares(list(samples), round(delay_ms * 1000), times)
 
     def test_far_from_the_limits(self):
         self.assertEqual(self.shares(0), (2, 0, 0))
@@ -290,15 +325,28 @@ class Model(unittest.TestCase):
         self.assertEqual(self.shares(398.875), (0, 1, 1))
         self.assertEqual(self.shares(403.875), (0, 0, 2))
 
+    def test_limits_with_all_times(self):
+        """2 x 298 + 1 + 360 + 42.5 + 0.5 = 1000, and 4 x 398.25 + 2 x 1 + 360 + 2 + 42.5 + 0.5 = 2000."""
+        self.assertEqual(self.shares(297.999, times=self.ALL), (2, 0, 0))
+        self.assertEqual(self.shares(298, times=self.ALL), (1, 1, 0))
+        self.assertEqual(self.shares(398.249, times=self.ALL), (0, 2, 0))
+        self.assertEqual(self.shares(398.25, times=self.ALL), (0, 1, 1))
+
+    def test_other_rx1_delay(self):
+        times = model.Times(e=0, p2=2000, k=0, lead_time=42500, rx1_delay=5000000)
+        self.assertEqual(self.shares(2298.749, times=times), (2, 0, 0))
+        self.assertEqual(self.shares(2298.75, times=times), (1, 0, 1))
+
     def test_half(self):
         """The first delay where fewer than half of the orders arrive in time."""
-        for samples in ([340000, 360000], [340000, 350000, 360000], [340000, 340000, 340000, 360000]):
-            rx1, rx2 = model.half_delays_us(samples, 2000, 42500, 1000000)
-            for limit, window in ((rx1, 0), (rx2, 1)):
-                before = model.shares(samples, limit - 1, 2000, 42500, 1000000)
-                after = model.shares(samples, limit, 2000, 42500, 1000000)
-                self.assertGreaterEqual(2 * sum(before[: window + 1]), len(samples))
-                self.assertLess(2 * sum(after[: window + 1]), len(samples))
+        for times in (self.TIMES, self.ALL):
+            for samples in ([340000, 360000], [340000, 350000, 360000], [340000, 340000, 340001, 360000]):
+                rx1, rx2 = model.half_delays_us(samples, times)
+                for limit, window in ((rx1, 0), (rx2, 1)):
+                    before = model.shares(samples, limit - 1, times)
+                    after = model.shares(samples, limit, times)
+                    self.assertGreaterEqual(2 * sum(before[: window + 1]), len(samples))
+                    self.assertLess(2 * sum(after[: window + 1]), len(samples))
 
     def test_samples(self):
         rows = [{"rx1_arrival_ms": "344.123"}, {"rx1_arrival_ms": ""}, {"rx1_arrival_ms": "325.000"}]
@@ -317,16 +365,52 @@ class Model(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 model.delays_us([text])
 
-    def test_program(self):
+    TOOL = "rx1_arrival_ms,rx1_margin_ms,rx2_arrival_ms,rx2_margin_ms,m_ms\n"
+    GATEWAY = "lead_us_rx1,lead_us_rx2\n"
+
+    def program(self, names, *options):
+        """Run a: 0 ms, p of 340 and 360 ms. Run b: 300 ms, p of 350 ms, e of 1 ms, p2 of 2 ms. k is 0.5 ms."""
+        files = {
+            "a/a.json": '{"delay_ms": 0, "round_trip_ms": {"avg": 0.2}}',
+            "a/a.tool.csv": self.TOOL + "340.200,617.300,,,42.500\n360.200,597.300,,,42.500\n,,,,42.500\n",
+            "a/a.gateway.csv": self.GATEWAY + "659300,\n639300,\n,\n",
+            "b/b.json": '{"delay_ms": 300, "round_trip_ms": {"avg": 601}}',
+            "b/b.tool.csv": self.TOOL + "951.000,6.500,1554.000,403.500,42.500\n",
+            "b/b.gateway.csv": self.GATEWAY + "48500,445500\n",
+        }
         with tempfile.TemporaryDirectory() as folder:
-            path = pathlib.Path(folder) / "tool.csv"
-            path.write_text("rx1_arrival_ms\n340.200\n360.200\n", encoding="ascii")
-            command = [sys.executable, "-B", ROOT / "bench/model.py", "--p", path, "--round-trip", "0.2", "--p2", "2"]
-            command += ["-m", "42.5", "-R", "1", "--delays", "0:600:300"]
-            result = subprocess.run(command, check=True, capture_output=True, text=True)
-        rows = list(csv.reader(result.stdout.splitlines()))
-        self.assertEqual(rows[0], ["delay_ms", "rx1_pct", "rx2_pct", "lost_pct"])
-        self.assertEqual(rows[1:], [["0", "100.0", "0.0", "0.0"], ["300", "50.0", "50.0", "0.0"], ["600", "0.0", "0.0", "100.0"]])
+            for name, text in files.items():
+                path = pathlib.Path(folder) / name
+                path.parent.mkdir(exist_ok=True)
+                path.write_text(text, encoding="ascii")
+            command = [sys.executable, "-B", ROOT / "bench/model.py", *(pathlib.Path(folder) / name for name in names)]
+            return subprocess.run([*command, *options], check=False, capture_output=True, text=True)
+
+    def test_program(self):
+        result = self.program("ab", "--delays", "0:600:300", "400:400:1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = result.stdout.splitlines()
+        self.assertEqual(rows[0], "delay_ms,rx1_pct,rx1_low_pct,rx1_high_pct,rx2_pct,rx2_low_pct,rx2_high_pct,lost_pct")
+        self.assertEqual(rows[1], "0,100.0,100.0,100.0,0.0,0.0,0.0,0.0")
+        self.assertEqual(rows[2], "300,66.7,50.0,100.0,33.3,0.0,50.0,0.0")
+        self.assertEqual(rows[3], "400,0.0,0.0,0.0,66.7,50.0,100.0,33.3")
+        self.assertEqual(rows[4], "600,0.0,0.0,0.0,0.0,0.0,0.0,100.0")
+        self.assertIn("2 runs, 3 values of p", result.stderr)
+        self.assertIn("p in ms: min 340.000, 5 % 340.000, 50 % 350.000, 95 % 360.000, max 360.000", result.stderr)
+        self.assertIn("e 1.000 ms, p2 2.000 ms, k 0.500 ms", result.stderr)
+        self.assertIn("RX1: fewer than 50 % in time from 303.000 ms (303.000 to 308.000)", result.stderr)
+        self.assertIn("RX2: fewer than 50 % in time from 400.750 ms (400.750 to 403.250)", result.stderr)
+
+    def test_missing_measurement(self):
+        """Run a has no order for RX2 and no delay: p2 and e are never replaced by 0 in silence."""
+        self.assertEqual(self.program("a").returncode, 2)
+        self.assertEqual(self.program("a", "--p2", "2").returncode, 2)
+        result = self.program("a", "--p2", "2", "--e", "1", "--delays", "300:300:1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[1], "300,50.0,50.0,50.0,50.0,50.0,50.0,0.0")
+
+    def test_no_run(self):
+        self.assertEqual(self.program("c").returncode, 2)
 
 
 if __name__ == "__main__":

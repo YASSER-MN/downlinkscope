@@ -5,7 +5,6 @@
 
 - `validation.csv`: result of `bench/validate.py`, one line for each run
 - `.tool.csv`: output of the tool, `.gateway.csv`: log of the reference gateway
-- `../prediction-e1.csv`: output of `bench/model.py`, from `d0-l0.tool.csv`
 
 To repeat it, with the bench ready (`bench/README.md`), about 20 minutes:
 
