@@ -50,7 +50,7 @@ static void check_new_order(const struct dls_linker *linker, size_t n_uplinks_be
 {
     const struct dls_order *order = &linker->orders[linker->n_orders - 1];
     require(linker->n_uplinks == n_uplinks_before, "an order adds no uplink");
-    require(order->state == DLS_ORDER_WAITING, "a new order has no answer");
+    require(!order->answered, "a new order has no answer");
     require(order->airtime_us >= 0, "time on air"); /* 0 for an impossible FSK rate */
     if (order->uplink != DLS_NO_INDEX) {
         require(order->uplink < n_uplinks_before, "no order belongs to a later uplink");
@@ -170,11 +170,10 @@ static void check_orders(const struct dls_linker *linker, const struct totals *t
     uint64_t without_uplink = 0;
     for (size_t i = 0; i < linker->n_orders; i++) {
         const struct dls_order *order = &linker->orders[i];
-        answered += order->state == DLS_ORDER_ANSWERED ? 1 : 0;
+        answered += order->answered ? 1 : 0;
         accepted += dls_order_accepted(order) ? 1 : 0;
         without_uplink += order->uplink == DLS_NO_INDEX ? 1 : 0;
-        require(!dls_order_accepted(order) || order->state == DLS_ORDER_ANSWERED,
-                "an accepted order has an answer");
+        require(!dls_order_accepted(order) || order->answered, "an accepted order has an answer");
         require(!order->radio_busy || dls_order_accepted(order), "a busy radio needs an order");
     }
     require(linker->n_orders == totals->orders, "number of orders");

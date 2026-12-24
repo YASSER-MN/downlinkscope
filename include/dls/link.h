@@ -48,12 +48,6 @@ struct dls_uplink {
     uint32_t order[DLS_WINDOW_COUNT]; /* index of the order that counts, or DLS_NO_INDEX */
 };
 
-enum dls_order_state {
-    DLS_ORDER_WAITING = 0,
-    DLS_ORDER_ANSWERED,
-    DLS_ORDER_CLOSED /* the gateway answered a later order: no answer can come */
-};
-
 struct dls_order {
     int64_t time_us;
     int64_t newest_us; /* the largest time of this order and of those before it */
@@ -67,8 +61,8 @@ struct dls_order {
     uint8_t token[2];
     int64_t airtime_us;
     bool radio_busy; /* result of dls_linker_finish(): accepted, but not transmitted */
-    enum dls_order_state state;
-    /* The next fields are valid if the state is ANSWERED, see struct dls_semtech_msg. */
+    bool answered;
+    /* The next fields are valid if the order is answered, see struct dls_semtech_msg. */
     enum dls_tx_result result;
     enum dls_tx_result warning;
     char text[DLS_SEMTECH_ERROR_TEXT];

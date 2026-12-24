@@ -57,7 +57,7 @@ static void write_escaped(FILE *out, const char *text)
 
 static void write_answer(FILE *out, const struct dls_order *order)
 {
-    if (order->state != DLS_ORDER_ANSWERED) {
+    if (!order->answered) {
         fputs("NO_TX_ACK", out);
     } else if (order->result != DLS_TX_ACCEPTED) {
         write_escaped(out, order->text);
@@ -208,7 +208,7 @@ static enum answer_line line_of(const struct dls_order *order)
         [DLS_TX_GPS_UNLOCKED] = LINE_GPS_UNLOCKED,
         [DLS_TX_UNKNOWN] = LINE_ANOTHER_TEXT,
     };
-    if (order->state != DLS_ORDER_ANSWERED) {
+    if (!order->answered) {
         return LINE_NO_TX_ACK;
     }
     if (order->result == DLS_TX_ACCEPTED && order->warning != DLS_TX_ACCEPTED) {
@@ -288,7 +288,7 @@ static void write_margins(FILE *out, const struct dls_linker *linker, enum dls_w
 /* The margin says something about these answers only. */
 static bool has_time_answer(const struct dls_order *order)
 {
-    return order->state == DLS_ORDER_ANSWERED &&
+    return order->answered &&
            (order->result == DLS_TX_ACCEPTED || order->result == DLS_TX_TOO_LATE ||
             order->result == DLS_TX_TOO_EARLY);
 }

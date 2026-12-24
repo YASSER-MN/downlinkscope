@@ -128,13 +128,17 @@ static void expect_uplink_of(size_t index, uint32_t expected)
     TEST_ASSERT_EQUAL_UINT32(expected, linker.orders[index].uplink);
 }
 
-static void expect_state(size_t index, enum dls_order_state state, enum dls_tx_result result)
+static void expect_no_answer(size_t index)
 {
     TEST_ASSERT_LESS_THAN_size_t(linker.n_orders, index);
-    TEST_ASSERT_EQUAL_INT(state, linker.orders[index].state);
-    if (state == DLS_ORDER_ANSWERED) {
-        TEST_ASSERT_EQUAL_INT(result, linker.orders[index].result);
-    }
+    TEST_ASSERT_FALSE(linker.orders[index].answered);
+}
+
+static void expect_answer(size_t index, enum dls_tx_result result)
+{
+    TEST_ASSERT_LESS_THAN_size_t(linker.n_orders, index);
+    TEST_ASSERT_TRUE(linker.orders[index].answered);
+    TEST_ASSERT_EQUAL_INT(result, linker.orders[index].result);
 }
 
 static void expect_class(size_t index, enum dls_class class, bool open)
@@ -277,7 +281,7 @@ static void test_link_bad_payload(void)
     expect_uplink_of(0, DLS_NO_INDEX);
     expect_uplink_of(1, DLS_NO_INDEX);
     answer(30, 2, DLS_TX_TOO_LATE);
-    expect_state(1, DLS_ORDER_ANSWERED, DLS_TX_TOO_LATE);
+    expect_answer(1, DLS_TX_TOO_LATE);
 }
 
 /* Only a data frame that goes down. */
@@ -333,7 +337,7 @@ static void test_link_clock_goes_back(void)
     expect_uplink_of(1, 0);
     TEST_ASSERT_EQUAL_INT64(20 - hour, dls_order_arrival(&linker, &linker.orders[1]));
     answer(hour + 30, 1, DLS_TX_ACCEPTED);
-    expect_state(0, DLS_ORDER_ANSWERED, DLS_TX_ACCEPTED);
+    expect_answer(0, DLS_TX_ACCEPTED);
 }
 
 /* The counter returns to zero between the uplink and its order. */
@@ -368,10 +372,10 @@ static void test_link_same_token_rx1_rx2(void)
     order(10, DEVICE, 100 + S, 5);
     answer(20, 5, DLS_TX_TOO_EARLY);
     order(30, DEVICE, 100 + 2 * S, 5);
-    expect_state(1, DLS_ORDER_WAITING, 0);
+    expect_no_answer(1);
     answer(40, 5, DLS_TX_ACCEPTED);
-    expect_state(0, DLS_ORDER_ANSWERED, DLS_TX_TOO_EARLY);
-    expect_state(1, DLS_ORDER_ANSWERED, DLS_TX_ACCEPTED);
+    expect_answer(0, DLS_TX_TOO_EARLY);
+    expect_answer(1, DLS_TX_ACCEPTED);
     TEST_ASSERT_EQUAL_STRING("TEXT", linker.orders[0].text);
 }
 
@@ -383,14 +387,17 @@ static void test_link_same_token_two_devices(void)
     order(10, DEVICE, 100 + S, 5);
     order(11, OTHER_DEVICE, 100 + S, 5);
     answer(20, 5, DLS_TX_TOO_LATE);
-    expect_state(0, DLS_ORDER_ANSWERED, DLS_TX_TOO_LATE);
-    expect_state(1, DLS_ORDER_WAITING, 0);
+    expect_answer(0, DLS_TX_TOO_LATE);
+    expect_no_answer(1);
     answer(21, 5, DLS_TX_ACCEPTED);
-    expect_state(0, DLS_ORDER_ANSWERED, DLS_TX_TOO_LATE);
-    expect_state(1, DLS_ORDER_ANSWERED, DLS_TX_ACCEPTED);
+    expect_answer(0, DLS_TX_TOO_LATE);
+    expect_answer(1, DLS_TX_ACCEPTED);
 }
 
-/* Only the older orders between the same two addresses are closed. */
+/*
+ * Only the older orders between the same two addresses are closed: a later answer
+ * with the token of a closed order belongs to a newer order, or to none.
+ */
 static void test_link_answer_closes_older(void)
 {
     order(1, DEVICE, 1, 1);
@@ -401,19 +408,23 @@ static void test_link_answer_closes_older(void)
     order(4, DEVICE, 4, 4);
     order(5, DEVICE, 5, 1);
     answer(10, 4, DLS_TX_ACCEPTED);
-    expect_state(0, DLS_ORDER_CLOSED, 0);
-    expect_state(1, DLS_ORDER_WAITING, 0);
-    expect_state(2, DLS_ORDER_CLOSED, 0);
-    expect_state(3, DLS_ORDER_ANSWERED, DLS_TX_ACCEPTED);
-    expect_state(4, DLS_ORDER_WAITING, 0);
+    expect_no_answer(0);
+    expect_no_answer(1);
+    expect_no_answer(2);
+    expect_answer(3, DLS_TX_ACCEPTED);
+    expect_no_answer(4);
     answer(11, 3, DLS_TX_ACCEPTED);
+    expect_no_answer(2);
     TEST_ASSERT_EQUAL_UINT64(1, linker.answers_without_order);
     answer(12, 1, DLS_TX_TOO_LATE);
-    expect_state(0, DLS_ORDER_CLOSED, 0);
-    expect_state(4, DLS_ORDER_ANSWERED, DLS_TX_TOO_LATE);
+    expect_no_answer(0);
+    expect_answer(4, DLS_TX_TOO_LATE);
+    answer(13, 1, DLS_TX_TOO_LATE);
+    expect_no_answer(0);
+    TEST_ASSERT_EQUAL_UINT64(2, linker.answers_without_order);
     gateway_port = 40001;
-    answer(13, 2, DLS_TX_TOO_EARLY);
-    expect_state(1, DLS_ORDER_ANSWERED, DLS_TX_TOO_EARLY);
+    answer(14, 2, DLS_TX_TOO_EARLY);
+    expect_answer(1, DLS_TX_TOO_EARLY);
 }
 
 /* Also an order that is older than 10 s is closed. The clock then goes back. */
@@ -422,9 +433,9 @@ static void test_link_answer_closes_very_old(void)
     order(0, DEVICE, 1, 1);
     order(20 * S, DEVICE, 2, 2);
     answer(20 * S, 2, DLS_TX_ACCEPTED);
-    expect_state(0, DLS_ORDER_CLOSED, 0);
+    expect_no_answer(0);
     answer(1, 1, DLS_TX_ACCEPTED);
-    expect_state(0, DLS_ORDER_CLOSED, 0);
+    expect_no_answer(0);
     TEST_ASSERT_EQUAL_UINT64(1, linker.answers_without_order);
 }
 
@@ -432,10 +443,10 @@ static void test_link_answer_10s_limit(void)
 {
     order(7, DEVICE, 1, 1);
     answer(7 + 10 * S + 1, 1, DLS_TX_ACCEPTED);
-    expect_state(0, DLS_ORDER_WAITING, 0);
+    expect_no_answer(0);
     TEST_ASSERT_EQUAL_UINT64(1, linker.answers_without_order);
     answer(7 + 10 * S, 1, DLS_TX_ACCEPTED);
-    expect_state(0, DLS_ORDER_ANSWERED, DLS_TX_ACCEPTED);
+    expect_answer(0, DLS_TX_ACCEPTED);
 }
 
 static void test_link_answer_other_address(void)
@@ -447,10 +458,10 @@ static void test_link_answer_other_address(void)
     server_byte = 3;
     answer(20, 1, DLS_TX_ACCEPTED);
     server_byte = 2;
-    expect_state(0, DLS_ORDER_WAITING, 0);
+    expect_no_answer(0);
     TEST_ASSERT_EQUAL_UINT64(2, linker.answers_without_order);
     answer(30, 1, DLS_TX_ACCEPTED);
-    expect_state(0, DLS_ORDER_ANSWERED, DLS_TX_ACCEPTED);
+    expect_answer(0, DLS_TX_ACCEPTED);
 }
 
 /* Two gateways with the same port and the same token: each one gets its own answer. */
@@ -460,11 +471,11 @@ static void test_link_answer_two_gateway_addresses(void)
     gateway_host = 3;
     order(1, OTHER_DEVICE, 1, 1);
     answer(10, 1, DLS_TX_ACCEPTED);
-    expect_state(0, DLS_ORDER_WAITING, 0);
-    expect_state(1, DLS_ORDER_ANSWERED, DLS_TX_ACCEPTED);
+    expect_no_answer(0);
+    expect_answer(1, DLS_TX_ACCEPTED);
     gateway_host = 1;
     answer(20, 1, DLS_TX_TOO_LATE);
-    expect_state(0, DLS_ORDER_ANSWERED, DLS_TX_TOO_LATE);
+    expect_answer(0, DLS_TX_TOO_LATE);
 }
 
 static void test_link_answer_other_server_port(void)
@@ -472,7 +483,7 @@ static void test_link_answer_other_server_port(void)
     order(0, DEVICE, 1, 1);
     server_port = 1701;
     answer(10, 1, DLS_TX_ACCEPTED);
-    expect_state(0, DLS_ORDER_WAITING, 0);
+    expect_no_answer(0);
     TEST_ASSERT_EQUAL_UINT64(1, linker.answers_without_order);
 }
 
@@ -487,9 +498,9 @@ static void test_link_answer_ipv6(void)
     server_byte = 3;
     answer(20, 1, DLS_TX_ACCEPTED);
     server_byte = 2;
-    expect_state(0, DLS_ORDER_WAITING, 0);
+    expect_no_answer(0);
     answer(30, 1, DLS_TX_TOO_LATE);
-    expect_state(0, DLS_ORDER_ANSWERED, DLS_TX_TOO_LATE);
+    expect_answer(0, DLS_TX_TOO_LATE);
 }
 
 /* Another token, a second answer, and an answer before each order. */
@@ -498,10 +509,10 @@ static void test_link_answer_without_order(void)
     answer(0, 1, DLS_TX_ACCEPTED);
     order(1, DEVICE, 1, 1);
     answer(2, 2, DLS_TX_TOO_LATE);
-    expect_state(0, DLS_ORDER_WAITING, 0);
+    expect_no_answer(0);
     answer(3, 1, DLS_TX_ACCEPTED);
     answer(4, 1, DLS_TX_TOO_LATE);
-    expect_state(0, DLS_ORDER_ANSWERED, DLS_TX_ACCEPTED);
+    expect_answer(0, DLS_TX_ACCEPTED);
     TEST_ASSERT_EQUAL_UINT64(3, linker.answers_without_order);
 }
 

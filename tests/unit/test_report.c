@@ -62,7 +62,7 @@ static struct dls_order *add_order(enum dls_window window, int64_t arrival_us,
     *order = (struct dls_order){.time_us = uplinks[uplink].time_us + arrival_us,
                                 .uplink = uplink,
                                 .window = window,
-                                .state = DLS_ORDER_ANSWERED,
+                                .answered = true,
                                 .result = result};
     memcpy(order->text, answer, strlen(answer));
     uplinks[uplink].order[window] = (uint32_t)linker.n_orders++;
@@ -183,7 +183,7 @@ static void expect_answer(const struct dls_order *order, const char *expected)
     linker.n_orders = 0;
     add_uplink(DLS_CLASS_LOST);
     struct dls_order *copy = add_order(DLS_WINDOW_RX1, 957500, order->result, order->text);
-    copy->state = order->state;
+    copy->answered = order->answered;
     copy->warning = order->warning;
     snprintf(part, sizeof part, ",957.500,0.000,%s,,,,0,", expected);
     write_report(true);
@@ -192,28 +192,23 @@ static void expect_answer(const struct dls_order *order, const char *expected)
 
 static void test_report_answer_text(void)
 {
-    struct dls_order order = {.state = DLS_ORDER_WAITING};
+    struct dls_order order = {.answered = false};
     expect_answer(&order, "NO_TX_ACK");
-    order.state = DLS_ORDER_CLOSED;
-    expect_answer(&order, "NO_TX_ACK");
-    order.state = DLS_ORDER_ANSWERED;
+    order.answered = true;
     expect_answer(&order, "NONE");
     order = (struct dls_order){
-        .state = DLS_ORDER_ANSWERED, .result = DLS_TX_COLLISION_PACKET, .text = "COLLISION_PACKET"};
+        .answered = true, .result = DLS_TX_COLLISION_PACKET, .text = "COLLISION_PACKET"};
     expect_answer(&order, "COLLISION_PACKET");
-    order = (struct dls_order){.state = DLS_ORDER_ANSWERED,
-                               .result = DLS_TX_UNKNOWN,
-                               .text = "=a,\"\x01\n\\-\xC3\xA9 _.9Zz:"};
+    order = (struct dls_order){
+        .answered = true, .result = DLS_TX_UNKNOWN, .text = "=a,\"\x01\n\\-\xC3\xA9 _.9Zz:"};
     expect_answer(&order, "\\x3da\\x2c\\x22\\x01\\x0a\\x5c\\x2d\\xc3\\xa9 _.9Zz\\x3a");
 }
 
 static void test_report_unknown_warning(void)
 {
-    struct dls_order order = {
-        .state = DLS_ORDER_ANSWERED, .warning = DLS_TX_POWER, .text = "TX_POWER"};
+    struct dls_order order = {.answered = true, .warning = DLS_TX_POWER, .text = "TX_POWER"};
     expect_answer(&order, "warn:TX_POWER");
-    order =
-        (struct dls_order){.state = DLS_ORDER_ANSWERED, .warning = DLS_TX_UNKNOWN, .text = "a,b"};
+    order = (struct dls_order){.answered = true, .warning = DLS_TX_UNKNOWN, .text = "a,b"};
     expect_answer(&order, "warn:a\\x2cb");
 }
 
@@ -350,8 +345,8 @@ static void test_report_answers(void)
     for (int i = 0; i < 10; i++) {
         add_order(DLS_WINDOW_RX1, 0, DLS_TX_ACCEPTED, "x")->warning = DLS_TX_UNKNOWN;
     }
-    add_order(DLS_WINDOW_RX1, 0, DLS_TX_ACCEPTED, "")->state = DLS_ORDER_WAITING;
-    add_order(DLS_WINDOW_RX1, 0, DLS_TX_ACCEPTED, "")->state = DLS_ORDER_CLOSED;
+    add_order(DLS_WINDOW_RX1, 0, DLS_TX_ACCEPTED, "")->answered = false;
+    add_order(DLS_WINDOW_RX1, 0, DLS_TX_TOO_LATE, "")->answered = false;
     write_report(false);
     expect_part("  NONE                         1\n"
                 "  NONE with a warning         10\n"
@@ -385,7 +380,7 @@ static void test_report_sign(void)
     add_signed(-1, DLS_TX_COLLISION_PACKET); /* the next three do not count */
     add_signed(-1, DLS_TX_UNKNOWN);
     add_signed(-1, DLS_TX_TOO_LATE);
-    orders[linker.n_orders - 1].state = DLS_ORDER_CLOSED;
+    orders[linker.n_orders - 1].answered = false;
     write_report(false);
     expect_part("Sign of the margin equal to the answer: 4 of 7\n");
 }

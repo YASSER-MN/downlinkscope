@@ -159,7 +159,6 @@ static bool add_order(struct dls_linker *linker, int64_t time_us,
         .server_port = datagram->src_port,
         .gateway_port = datagram->dst_port,
         .airtime_us = dls_airtime_us(&msg->packets[0]),
-        .state = DLS_ORDER_WAITING,
     };
     memcpy(order->server, datagram->src, sizeof order->server);
     memcpy(order->gateway, datagram->dst, sizeof order->gateway);
@@ -185,8 +184,8 @@ static bool same_addresses(const struct dls_order *order, const struct dls_datag
 
 /*
  * The oldest order that waits for this answer, or DLS_NO_INDEX. An answer closes
- * all the older orders between its addresses. So if one of these orders does not
- * wait any more, the orders before it do not wait either.
+ * all the older orders between its addresses: they never get one. So the search
+ * stops at the first of these orders that has its answer.
  */
 static size_t find_order(const struct dls_linker *linker, int64_t time_us,
                          const struct dls_datagram *datagram, const uint8_t *token)
@@ -200,7 +199,7 @@ static size_t find_order(const struct dls_linker *linker, int64_t time_us,
         if (!same_addresses(order, datagram)) {
             continue;
         }
-        if (order->state != DLS_ORDER_WAITING) {
+        if (order->answered) {
             break;
         }
         if (memcmp(order->token, token, sizeof order->token) == 0 &&
@@ -209,21 +208,6 @@ static size_t find_order(const struct dls_linker *linker, int64_t time_us,
         }
     }
     return found;
-}
-
-static void close_older_orders(struct dls_linker *linker, size_t index,
-                               const struct dls_datagram *datagram)
-{
-    for (size_t i = index; i-- > 0;) {
-        struct dls_order *order = &linker->orders[i];
-        if (!same_addresses(order, datagram)) {
-            continue;
-        }
-        if (order->state != DLS_ORDER_WAITING) {
-            return;
-        }
-        order->state = DLS_ORDER_CLOSED;
-    }
 }
 
 static void add_answer(struct dls_linker *linker, int64_t time_us,
@@ -235,11 +219,10 @@ static void add_answer(struct dls_linker *linker, int64_t time_us,
         return;
     }
     struct dls_order *order = &linker->orders[index];
-    order->state = DLS_ORDER_ANSWERED;
+    order->answered = true;
     order->result = msg->tx_result;
     order->warning = msg->tx_warning;
     memcpy(order->text, msg->tx_error, sizeof order->text);
-    close_older_orders(linker, index, datagram);
 }
 
 /* --- Interface ---------------------------------------------------------- */
@@ -273,7 +256,7 @@ bool dls_linker_message(struct dls_linker *linker, int64_t time_us,
 
 bool dls_order_accepted(const struct dls_order *order)
 {
-    return order->state == DLS_ORDER_ANSWERED && order->result == DLS_TX_ACCEPTED;
+    return order->answered && order->result == DLS_TX_ACCEPTED;
 }
 
 int64_t dls_order_arrival(const struct dls_linker *linker, const struct dls_order *order)
@@ -318,7 +301,7 @@ static void classify(const struct dls_linker *linker, struct dls_uplink *uplink)
     } else {
         uplink->class = rx1 != NULL || rx2 != NULL ? DLS_CLASS_LOST : DLS_CLASS_NO_ORDER;
         /* This order is not accepted, so an answer is a refusal. */
-        bool rx2_refused = rx2 != NULL && rx2->state == DLS_ORDER_ANSWERED;
+        bool rx2_refused = rx2 != NULL && rx2->answered;
         uplink->open =
             !rx2_refused && linker->last_us - uplink->time_us < lead_of(linker, DLS_WINDOW_RX2);
     }
