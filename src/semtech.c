@@ -9,6 +9,7 @@
 #include "dls/base64.h"
 
 #include <cJSON.h>
+#include <ctype.h>
 #include <stdbool.h>
 #include <string.h>
 
@@ -30,6 +31,42 @@ static bool all_blank(const char *text, size_t len, bool nul_is_blank)
         i++;
     }
     return i == len;
+}
+
+/* Check the "\" at the start of text. "\u" needs 4 hexadecimal digits that are not 0000. */
+static bool escape_is_valid(const char *text, size_t len)
+{
+    if (len < 2 || text[1] != 'u') {
+        return true; /* cJSON checks the other escapes */
+    }
+    if (len < 6 || memcmp(text + 2, "0000", 4) == 0) {
+        return false;
+    }
+    size_t i = 2;
+    while (i < 6 && isxdigit((unsigned char)text[i])) {
+        i++;
+    }
+    return i == 6;
+}
+
+/*
+ * Refuse what cJSON accepts but JSON does not: control bytes, and "\u" without
+ * 4 digits. Refuse "\u0000" too: cJSON gives C strings, so a NUL would hide the
+ * text after it, and "\u0000TOO_LATE" would look like an accepted order.
+ */
+static bool text_is_clean(const char *text, size_t len)
+{
+    size_t i = 0;
+    while (i < len) {
+        if ((unsigned char)text[i] < ' ' && !is_blank(text[i], false)) {
+            return false;
+        }
+        if (text[i] == '\\' && !escape_is_valid(text + i, len - i)) {
+            return false;
+        }
+        i += text[i] == '\\' ? 2 : 1; /* the character after "\" is not a new escape */
+    }
+    return true;
 }
 
 /* First field with this name, or NULL. The case of the letters counts. */
@@ -192,7 +229,8 @@ static enum dls_semtech_status read_modulation(const cJSON *object, struct dls_p
     }
     if (strcmp(modu, "FSK") == 0) {
         out->modu = DLS_MODU_FSK;
-        return read_uint(datr, UINT32_MAX, &out->fsk_bps);
+        status = read_uint(datr, UINT32_MAX, &out->fsk_bps);
+        return status == DLS_SEMTECH_OK && out->fsk_bps == 0 ? DLS_SEMTECH_BAD_VALUE : status;
     }
     return DLS_SEMTECH_BAD_VALUE;
 }
@@ -392,6 +430,9 @@ static enum dls_semtech_status read_root(const cJSON *root, struct dls_semtech_m
 static enum dls_semtech_status decode_json(const char *text, size_t len,
                                            struct dls_semtech_msg *out)
 {
+    if (!text_is_clean(text, len)) {
+        return DLS_SEMTECH_BAD_JSON;
+    }
     const char *end = NULL;
     cJSON *root = cJSON_ParseWithLengthOpts(text, len, &end, 0);
     if (root == NULL) {

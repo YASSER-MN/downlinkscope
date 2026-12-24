@@ -13,7 +13,7 @@
 
 enum dls_lorawan_status {
     DLS_LORAWAN_OK = 0,
-    DLS_LORAWAN_SHORT,      /* fewer bytes than the minimum of the type */
+    DLS_LORAWAN_SHORT,      /* fewer than 12 bytes for a data frame, 5 for the other types */
     DLS_LORAWAN_BAD_OPTIONS /* the options (FOpts) do not fit in the frame */
 };
 

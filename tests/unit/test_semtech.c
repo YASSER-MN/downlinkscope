@@ -105,7 +105,14 @@ static void test_malformed_header(void)
 static void test_status_names(void)
 {
     TEST_ASSERT_EQUAL_STRING("OK", dls_semtech_status_name(DLS_SEMTECH_OK));
+    TEST_ASSERT_EQUAL_STRING("SHORT", dls_semtech_status_name(DLS_SEMTECH_SHORT));
+    TEST_ASSERT_EQUAL_STRING("BAD_VERSION", dls_semtech_status_name(DLS_SEMTECH_BAD_VERSION));
+    TEST_ASSERT_EQUAL_STRING("BAD_TYPE", dls_semtech_status_name(DLS_SEMTECH_BAD_TYPE));
     TEST_ASSERT_EQUAL_STRING("BAD_JSON", dls_semtech_status_name(DLS_SEMTECH_BAD_JSON));
+    TEST_ASSERT_EQUAL_STRING("MISSING_FIELD", dls_semtech_status_name(DLS_SEMTECH_MISSING_FIELD));
+    TEST_ASSERT_EQUAL_STRING("WRONG_FIELD_TYPE",
+                             dls_semtech_status_name(DLS_SEMTECH_WRONG_FIELD_TYPE));
+    TEST_ASSERT_EQUAL_STRING("BAD_VALUE", dls_semtech_status_name(DLS_SEMTECH_BAD_VALUE));
     TEST_ASSERT_EQUAL_STRING("TOO_MANY_PACKETS",
                              dls_semtech_status_name(DLS_SEMTECH_TOO_MANY_PACKETS));
     enum dls_semtech_status damaged;
@@ -352,6 +359,8 @@ static void test_push_data_datr(void)
     check_changed(DLS_SEMTECH_WRONG_FIELD_TYPE, DLS_PUSH_DATA, "\"SF7BW125\"", "50000");
     check_changed(DLS_SEMTECH_WRONG_FIELD_TYPE, DLS_PUSH_DATA, "\"LORA\"", "\"FSK\"");
     check_changed(DLS_SEMTECH_BAD_VALUE, DLS_PUSH_DATA, "\"LORA\"", "\"AM\"");
+    check_changed(DLS_SEMTECH_BAD_VALUE, DLS_PUSH_DATA, "\"LORA\",\"datr\":\"SF7BW125\"",
+                  "\"FSK\",\"datr\":0");
 }
 
 static void test_push_data_coding_rate(void)
@@ -376,6 +385,9 @@ static void test_push_data_crc(void)
     TEST_ASSERT_EQUAL_INT8(-1, msg.packets[0].crc);
     check_changed(DLS_SEMTECH_OK, DLS_PUSH_DATA, "\"stat\":1,", "");
     TEST_ASSERT_EQUAL_INT8(0, msg.packets[0].crc);
+    check_changed(DLS_SEMTECH_OK, DLS_PUSH_DATA, "\"stat\":1,", "\"stat\":0,");
+    TEST_ASSERT_EQUAL_INT8(0, msg.packets[0].crc);
+    check_changed(DLS_SEMTECH_WRONG_FIELD_TYPE, DLS_PUSH_DATA, "\"stat\":1,", "\"stat\":\"1\",");
     check_changed(DLS_SEMTECH_BAD_VALUE, DLS_PUSH_DATA, "\"stat\":1,", "\"stat\":2,");
 }
 
@@ -612,6 +624,40 @@ static void test_malformed_text_after_end(void)
                           decode_bytes(DLS_TX_ACK, "{\"txpk_ack\":{}}\0", 16));
 }
 
+/*
+ * cJSON gives C strings, so a NUL in a JSON string would hide the text after
+ * it: "\u0000TOO_LATE" would look like the empty text, which means accepted.
+ */
+static void test_malformed_nul_in_string(void)
+{
+    check(DLS_SEMTECH_BAD_JSON, DLS_TX_ACK, "{\"txpk_ack\":{\"error\":\"\\u0000TOO_LATE\"}}");
+    check(DLS_SEMTECH_BAD_JSON, DLS_TX_ACK, "{\"txpk_ack\":{\"error\":\"NONE\\uZZZZ\"}}");
+    check(DLS_SEMTECH_BAD_JSON, DLS_TX_ACK, "{\"txpk_ack\":{\"error\":\"NONE\\u00\"}}");
+    check(DLS_SEMTECH_BAD_JSON, DLS_TX_ACK, "{\"txpk_ack\\u0000x\":{}}");
+    const char raw[] = "{\"txpk_ack\":{\"error\":\"NONE\0TOO_LATE\"}}";
+    TEST_ASSERT_EQUAL_INT(DLS_SEMTECH_BAD_JSON, decode_bytes(DLS_TX_ACK, raw, sizeof raw - 1));
+    check_changed(DLS_SEMTECH_BAD_JSON, DLS_PUSH_DATA, "\"Zm9v\"", "\"Zm9v\\u0000####\"");
+    check_changed(DLS_SEMTECH_BAD_JSON, DLS_PUSH_DATA, "\"SF7BW125\"", "\"SF7BW125\\u0000junk\"");
+}
+
+/* Other escapes are valid. In the last text, the backslash is escaped, not the "u". */
+static void test_tx_ack_escapes(void)
+{
+    check(DLS_SEMTECH_OK, DLS_TX_ACK, "{\"txpk_ack\":{\"error\":\"TOO\\u005fLATE\"}}");
+    TEST_ASSERT_EQUAL_INT(DLS_TX_TOO_LATE, msg.tx_result);
+    check(DLS_SEMTECH_OK, DLS_TX_ACK, "{\"txpk_ack\":{\"error\":\"\\\\u0000\"}}");
+    TEST_ASSERT_EQUAL_INT(DLS_TX_UNKNOWN, msg.tx_result);
+    TEST_ASSERT_EQUAL_STRING("\\u0000", msg.tx_error);
+}
+
+/* JSON permits only space, tab, CR and LF between two elements. */
+static void test_malformed_control_bytes(void)
+{
+    check(DLS_SEMTECH_BAD_JSON, DLS_TX_ACK, "{\x01\"txpk_ack\":{}}");
+    check(DLS_SEMTECH_BAD_JSON, DLS_TX_ACK, "\x1F{\"txpk_ack\":{}}");
+    check(DLS_SEMTECH_OK, DLS_TX_ACK, "{\r\n\t \"txpk_ack\" : {}}");
+}
+
 static void test_malformed_root(void)
 {
     check(DLS_SEMTECH_WRONG_FIELD_TYPE, DLS_TX_ACK, "[]");
@@ -671,6 +717,9 @@ int main(void)
     RUN_TEST(test_malformed_cut_packets);
     RUN_TEST(test_malformed_cut_tx_ack);
     RUN_TEST(test_malformed_text_after_end);
+    RUN_TEST(test_malformed_nul_in_string);
+    RUN_TEST(test_tx_ack_escapes);
+    RUN_TEST(test_malformed_control_bytes);
     RUN_TEST(test_malformed_root);
     RUN_TEST(test_malformed_nesting);
     RUN_TEST(test_malformed_duplicate_key);

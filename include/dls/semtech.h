@@ -55,7 +55,7 @@ enum dls_modulation { DLS_MODU_LORA = 0, DLS_MODU_FSK };
 enum dls_payload_status {
     DLS_PAYLOAD_OK = 0,
     DLS_PAYLOAD_BAD_BASE64, /* "data" is not standard base64 */
-    DLS_PAYLOAD_BAD_SIZE    /* "size" is not the number of bytes in "data" */
+    DLS_PAYLOAD_BAD_SIZE    /* "size" is not the length of "data", or "data" is above 255 bytes */
 };
 
 /*
