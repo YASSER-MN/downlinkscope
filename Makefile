@@ -70,8 +70,11 @@ $(CJSON_OBJ): $(CJSON_DIR)/cJSON.c $(CJSON_DIR)/cJSON.h | $(BUILD)/obj
 $(BUILD)/tests/test_%: tests/unit/test_%.c $(LIB_OBJ) $(UNITY_OBJ) $(CJSON_OBJ) | $(BUILD)/tests
 	$(CC) $(CPPFLAGS) -I$(UNITY_DIR) $(ALL_CFLAGS) $(LDFLAGS) -o $@ $^ $(PKG_LIBS)
 
-test: $(TEST_BIN)
+# Unit tests, then the program of the same build from outside.
+test: $(TEST_BIN) $(TARGET)
 	@set -e; for t in $(TEST_BIN); do echo "== $$t"; $$t; done
+	bash tests/cli.sh $(TARGET)
+	tests/golden/check.sh $(TARGET)
 
 # Build with AddressSanitizer and UndefinedBehaviorSanitizer, then run the tests.
 # A separate folder: objects of the two builds cannot be linked together.
