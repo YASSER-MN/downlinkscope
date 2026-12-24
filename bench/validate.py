@@ -15,6 +15,7 @@ Usage: validate.py results/<time>-validate [--tool build/downlinkscope]
 
 The result is a table on the standard output, and the file validation.csv in the
 folder. Exit code: 0 no difference, 1 a difference in A to C, 2 an error.
+B and C read the stored file NAME.tool.csv; only A starts the program of --tool.
 Only the standard library is necessary.
 """
 
@@ -22,6 +23,7 @@ import argparse
 import csv
 import itertools
 import json
+import math
 import pathlib
 import re
 import subprocess
@@ -62,6 +64,14 @@ def read_verbose(text: str) -> list[dict]:
         else:
             packets.append({"direction": RECEIVED, "type": line.strip(), "token": ""})
     return packets
+
+
+def malformed_count(text: str) -> int:
+    """The last line of the tool: malformed datagrams plus malformed packets."""
+    match = re.search(r"downlinkscope: \d+ datagrams, (\d+) malformed.*; \d+ packets, (\d+) malformed", text)
+    if match is None:
+        raise ValueError("the tool wrote no last line with its counters")
+    return int(match[1]) + int(match[2])
 
 
 # --- Protobuf -------------------------------------------------------------
@@ -216,10 +226,11 @@ def compare_uplinks(gateway: list[dict], tool: list[dict]) -> list[str]:
 
 
 def compare_events(
-    events: tuple[dict[int, int], list[tuple[int, str, dict[str, str]]]], tool: list[dict], loss: bool
+    events: tuple[dict[int, int], list[tuple[int, str, dict[str, str]]]], tool: list[dict], loss_pct: float
 ) -> list[str]:
     """With loss, a TX_ACK or an order can be lost in the network. Then an event or an order is missing."""
     orders, answers = events
+    loss = loss_pct > 0
     differences = [] if answers and tool else ["no events or no uplinks"]
     uplinks = {int(row["tmst"]): row for row in tool}
     with_order = {int(row["tmst"]) for row in tool if row["rx1_answer"] or row["rx2_answer"]}
@@ -245,7 +256,15 @@ def compare_events(
         differences.append(f"uplink with tmst {tmst}: ChirpStack sent an order, and the tool has no uplink")
     for tmst in sorted(with_order - commanded):
         differences.append(f"uplink with tmst {tmst}: the tool has an order that ChirpStack did not send")
-    if not loss:
+    if loss:
+        # Not one event for each uplink, but not any number: the last TX_ACK or the
+        # order for RX2 before it is lost. The limit is the mean plus 5 deviations.
+        missing = len((with_order & commanded) - answered)
+        part = 1 - (1 - loss_pct / 100) ** 2
+        limit = len(with_order) * part + 5 * math.sqrt(len(with_order) * part * (1 - part))
+        if missing > limit:
+            differences.append(f"{missing} of {len(with_order)} uplinks with an order have no event, limit {limit:.0f}")
+    else:
         for tmst in sorted((with_order & commanded) - answered):
             differences.append(f"uplink with tmst {tmst}: the tool has an order, and no event came")
         for tmst in sorted((commanded & uplinks.keys()) - with_order - answered):
@@ -271,7 +290,7 @@ def check_run(base: pathlib.Path, program: pathlib.Path) -> tuple[dict, dict[str
     differences = {
         "packets": compare_packets(log, read_verbose(verbose.stdout)),
         "uplinks": compare_uplinks(gateway, tool),
-        "events": compare_events(events, tool, env["loss_pct"] > 0),
+        "events": compare_events(events, tool, env["loss_pct"]),
     }
     if len(gateway) != env["uplinks"]:
         differences["uplinks"].append(f"the run has {env['uplinks']} uplinks, and the log {len(gateway)}")
@@ -283,9 +302,11 @@ def check_run(base: pathlib.Path, program: pathlib.Path) -> tuple[dict, dict[str
     line = {
         "run": base.name, "delay_ms": env["delay_ms"], "loss_pct": env["loss_pct"], "uplinks": len(tool),
         "datagrams": len(log), "events": len(events[1]),
+        "events_missing": sum(row["class"] != "NO_ORDER" for row in tool) - len(events[1]),
         **{name: classes.count(name) for name in ("RX1", "RX2", "LOST", "NO_ORDER")},
         "radio_busy": sum(row["radio_busy"] == "1" for row in tool),
         **{f"differences_{name}": len(found) for name, found in differences.items()},
+        "malformed": malformed_count(verbose.stderr),
         "round_trip_ms": f"{round_trip / 1000:.3f}",
         "lead_min_us": leads[0], "lead_50_us": leads[2], "lead_max_us": leads[4],
         "clock_spread_us": clock_spread_us(tool),
@@ -316,6 +337,11 @@ def main() -> int:
         files = sorted(args.folder.glob("*.json"), key=lambda path: json.loads(path.read_text("utf-8"))["date"])
         if not files:
             raise ValueError(f"no run in {args.folder}")
+        names = {path.stem for path in files}
+        for suffix in (".pcap", ".tool.csv", ".gateway.csv", ".packets.csv", ".events.txt"):
+            for path in args.folder.glob(f"*{suffix}"):
+                if path.name.removesuffix(suffix) not in names:
+                    raise ValueError(f"{path} belongs to no .json file")
         for base in (path.with_suffix("") for path in files):
             line, differences = check_run(base, args.tool.resolve())
             lines.append(line)

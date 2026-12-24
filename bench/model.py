@@ -67,7 +67,10 @@ class Measured:
         self.p2 += p2_samples_us(tool, round_trip)
         gateway = path.with_name(path.stem + ".gateway.csv")
         if gateway.exists():
-            self.k += [-value for value in lead_differences_us(read_csv(gateway), tool)]
+            log = read_csv(gateway)
+            if [row["tmst"] for row in log] != [row["tmst"] for row in tool]:
+                raise ValueError(f"{gateway}: not the uplinks of the tool")
+            self.k += [-value for value in lead_differences_us(log, tool)]
 
 
 def delays_us(ranges: list[str]) -> list[int]:
@@ -94,11 +97,14 @@ def shares(samples: list[int], delay: int, times: Times) -> tuple[int, int, int]
 
 
 def half_delays_us(samples: list[int], times: Times) -> tuple[int, int]:
-    """The first delays where fewer than half of the orders for RX1, then for RX2, arrive in time."""
+    """The first delay where fewer than half of the uplinks get their order in time for RX1, and
+    the first one where fewer than half get it in time for RX1 or RX2. With R of 2 s or more,
+    the two are equal: the round trip of the refusal is longer than the second between the windows."""
     rest = times.rx1_delay - times.lead_time - times.k - times.e - median(samples)
     rest_rx2 = rest + US_PER_S - times.e - times.p2
     # Rounded up: at the result, the order is late.
-    return max(0, -(-rest // 2)), max(0, -(-rest_rx2 // 4))
+    rx1, rx2 = max(0, -(-rest // 2)), max(0, -(-rest_rx2 // 4))
+    return rx1, max(rx1, rx2)
 
 
 def prediction(runs: list[list[int]], delay: int, times: Times) -> list[str]:
@@ -177,7 +183,7 @@ def main() -> int:
     names = [f"{window}{part}_pct" for window in ("rx1", "rx2") for part in ("", "_low", "_high")]
     writer.writerow(["delay_ms", *names, "lost_pct"])
     for delay in delays:
-        writer.writerow([f"{delay / 1000:g}", *prediction(measured.p, delay, times)])
+        writer.writerow([f"{delay / 1000:.3f}".rstrip("0").rstrip("."), *prediction(measured.p, delay, times)])
     print_values(measured.p, times)
     return 0
 

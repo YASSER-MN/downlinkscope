@@ -5,8 +5,10 @@ Only the standard library is necessary: the CI has no package of bench/.venv.
 Usage: test_bench.py (from the root of the repository)
 """
 
+import contextlib
 import copy
-import csv
+import io
+import json
 import os
 import pathlib
 import subprocess
@@ -19,7 +21,9 @@ sys.path.insert(0, str(ROOT / "bench"))
 sys.dont_write_bytecode = True
 
 import airtime  # noqa: E402
+import campaign  # noqa: E402
 import model  # noqa: E402
+import plan  # noqa: E402
 import validate  # noqa: E402
 
 PROGRAM = ROOT / os.environ.get("DLS_PROGRAM", "build/downlinkscope")
@@ -219,7 +223,15 @@ class Events(unittest.TestCase):
     def compare(self, text=TEXT, rows=ROWS, loss=False):
         names = ("tmst", "class", "rx1_answer", "rx2_answer")
         tool = [dict(zip(names, row, strict=True)) for row in rows]
-        return validate.compare_events(validate.read_events(text, 1), tool, loss)
+        return validate.compare_events(validate.read_events(text, 1), tool, 10 if loss else 0)
+
+    def test_too_many_missing_events(self):
+        """With a loss of 10 %, some of 100 answers are lost, but not nearly all of them."""
+        rows = [(str(tmst), "RX1", "NONE", "") for tmst in range(100)]
+        orders = "".join(down(number, number) for number in range(100))
+        for events, is_equal in ((100, True), (80, True), (50, False), (1, False)):
+            text = orders + "".join(ack(number, 1, 0) for number in range(events))
+            self.assertEqual(self.compare(text, rows, loss=True) == [], is_equal, events)
 
     def test_equal(self):
         self.assertEqual(self.compare(), [])
@@ -299,6 +311,255 @@ class Events(unittest.TestCase):
         self.assertTrue(self.compare("", rows=[], loss=True))
 
 
+class Program(unittest.TestCase):
+    """validate.py as a program, with a folder made from the reference capture at 380 ms."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = pathlib.Path(folder.name)
+        self.write(".pcap", CAPTURE.read_bytes())
+        self.write(".gateway.csv", CAPTURE.with_suffix(".refsim.csv").read_bytes())
+        command = [PROGRAM, "-v", "-r", CAPTURE, "-o", self.path(".tool.csv")]
+        result = subprocess.run(command, check=True, capture_output=True, text=True)
+        packets = "".join(
+            f"0,{packet['direction']},{packet['type']},{packet['token']},0\n" for packet in validate.read_verbose(result.stdout)
+        )
+        self.write(".packets.csv", ("time_us,direction,type,token,bytes\n" + packets).encode())
+        self.rows = validate.read_csv(self.path(".tool.csv"))
+        events = "".join(down(n, int(row["tmst"])) + ack(n, 3, 1) for n, row in enumerate(self.rows, 1))
+        self.write(".events.txt", events.encode())
+        self.write_env()
+
+    def path(self, suffix):
+        return self.folder / f"a{suffix}"
+
+    def write(self, suffix, content):
+        self.path(suffix).write_bytes(content)
+
+    def write_env(self, **changes):
+        env = {"date": "2026", "delay_ms": 380, "loss_pct": 0, "uplinks": 10, "rx1_delay_s": 1, "round_trip_ms": {"avg": 760.7}}
+        self.write(".json", json.dumps(env | changes).encode())
+
+    def replace(self, suffix, old, new, count=1):
+        content = self.path(suffix).read_text(encoding="ascii")
+        self.assertIn(old, content)
+        self.write(suffix, content.replace(old, new, count).encode())
+
+    def result(self):
+        command = [sys.executable, "-B", ROOT / "bench/validate.py", self.folder, "--tool", PROGRAM]
+        return subprocess.run(command, check=False, capture_output=True, text=True)
+
+    def expect(self, code, text):
+        result = self.result()
+        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+        self.assertIn(text, result.stdout + result.stderr)
+
+    def test_no_difference(self):
+        self.expect(0, "1 runs, 10 uplinks: no difference")
+        line = validate.read_csv(self.folder / "validation.csv")[0]
+        self.assertEqual((line["RX2"], line["events"], line["events_missing"], line["malformed"]), ("10", "10", "0", "0"))
+
+    def test_difference_in_the_packets(self):
+        self.replace(".packets.csv", "sent,TX_ACK", "sent,PUSH_DATA")
+        self.expect(1, "a: packets: 1 differences")
+
+    def test_difference_in_the_uplinks(self):
+        self.replace(".gateway.csv", "TOO_EARLY", "TOO_LATE")
+        self.expect(1, "a: uplinks: 1 differences")
+
+    def test_difference_in_the_events(self):
+        tmst = int(self.rows[0]["tmst"])
+        self.replace(".events.txt", down(1, tmst) + ack(1, 3, 1), down(1, tmst) + ack(1, 3, 3))
+        self.expect(1, "a: events: 1 differences")
+
+    def test_number_of_uplinks(self):
+        self.write_env(uplinks=11)
+        self.expect(1, "the run has 11 uplinks, and the log 10")
+
+    def test_missing_event(self):
+        """A difference without loss, a counted event with loss."""
+        self.replace(".events.txt", ack(1, 3, 1), "")
+        self.expect(1, "no event came")
+        self.write_env(loss_pct=10)
+        self.expect(0, "no difference")
+        self.assertEqual(validate.read_csv(self.folder / "validation.csv")[0]["events_missing"], "1")
+
+    def test_missing_file(self):
+        for suffix in (".json", ".packets.csv", ".events.txt", ".gateway.csv", ".tool.csv", ".pcap"):
+            content = self.path(suffix).read_bytes()
+            self.path(suffix).unlink()
+            with self.subTest(suffix=suffix):
+                self.assertEqual(self.result().returncode, 2)
+            self.write(suffix, content)
+
+    def test_run_without_its_environment(self):
+        """Another complete run is in the folder: the run without a .json file is not forgotten."""
+        for path in list(self.folder.iterdir()):
+            if path.suffix != ".json":
+                (self.folder / path.name.replace("a", "b", 1)).write_bytes(path.read_bytes())
+        self.expect(2, "b")
+
+
+class Plan(unittest.TestCase):
+    SMALL = {"delay_ms": [0, 100, 200], "loss_pct": [0, 5], "rx1_delay_s": [1], "devices": [8], "uplinks": [50],
+             "gap_s": [2.2], "repetitions": 4}  # fmt: skip
+
+    def test_each_combination_one_time(self):
+        runs = plan.plan(self.SMALL)
+        self.assertEqual(len(runs), 24)
+        self.assertEqual(len({run["run"] for run in runs}), 24)
+        found = {(run["delay_ms"], run["loss_pct"], run["repetition"]) for run in runs}
+        self.assertEqual(found, {(d, loss, n) for d in (0, 100, 200) for loss in (0, 5) for n in (1, 2, 3, 4)})
+
+    def test_order(self):
+        """The same seed gives the same order. The order changes between the repetitions."""
+        self.assertEqual(plan.plan(self.SMALL, 1), plan.plan(self.SMALL, 1))
+        self.assertNotEqual(plan.plan(self.SMALL, 1), plan.plan(self.SMALL, 2))
+        runs = plan.plan(self.SMALL)
+        orders = [[(run["delay_ms"], run["loss_pct"]) for run in runs[at : at + 6]] for at in range(0, 24, 6)]
+        self.assertGreater(len({tuple(order) for order in orders}), 1)
+
+    def test_same_name(self):
+        with self.assertRaises(ValueError):
+            plan.plan(self.SMALL | {"gap_s": [1.2, 2.2]})
+
+    def test_stored_list(self):
+        """The list in the repository is the output of the program."""
+        for name, content in plan.CAMPAIGNS.items():
+            expected = [{key: str(value) for key, value in run.items()} for run in plan.plan(content)]
+            self.assertEqual(validate.read_csv(ROOT / f"bench/campaigns/{name}.csv"), expected)
+
+
+class Checks(unittest.TestCase):
+    """A good run, and then one change for each check."""
+
+    RUN = {"run": "a", "delay_ms": "100", "loss_pct": "0", "rx1_delay_s": "1", "devices": "8", "uplinks": "50",
+           "gap_s": "2.2", "repetition": "1"}  # fmt: skip
+    ENV = {"delay_ms": 100, "loss_pct": 0, "rx1_delay_s": 1, "uplinks": 50, "gap_s": 2.2, "round_trip_ms": {"avg": 200.7}}
+    LINE = {"uplinks": 50, "malformed": 0, "clock_spread_us": 4999}
+    SAME = {"packets": [], "uplinks": [], "events": []}
+
+    def problems(self, env=None, line=None, differences=None, n_open=0):
+        return campaign.problems(
+            self.RUN, self.ENV | (env or {}), self.LINE | (line or {}), self.SAME | (differences or {}), n_open
+        )
+
+    def test_good(self):
+        self.assertEqual(self.problems(), [])
+        for average in (200, 203):
+            self.assertEqual(self.problems(env={"round_trip_ms": {"avg": average}}), [])
+
+    def test_each_check(self):
+        changes = [
+            {"differences": {"packets": ["x"]}}, {"differences": {"uplinks": ["x"]}}, {"differences": {"events": ["x"]}},
+            {"n_open": 1}, {"line": {"uplinks": 49}}, {"line": {"malformed": 1}}, {"line": {"clock_spread_us": 5000}},
+            {"env": {"round_trip_ms": {"avg": 199.999}}}, {"env": {"round_trip_ms": {"avg": 203.001}}},
+            {"env": {"delay_ms": 0, "round_trip_ms": {"avg": 200.7}}}, {"env": {"loss_pct": 1}},
+            {"env": {"rx1_delay_s": 2}}, {"env": {"uplinks": 49}}, {"env": {"gap_s": 1.2}},
+        ]  # fmt: skip
+        for change in changes:
+            with self.subTest(change=change):
+                self.assertEqual(len(self.problems(**change)), 1)
+
+    def test_malformed_count(self):
+        text = "downlinkscope: 46 datagrams, 0 malformed; 20 packets, 0 malformed\n"
+        self.assertEqual(validate.malformed_count(text), 0)
+        text = "downlinkscope: 46 datagrams, 2 malformed (BAD_JSON 2); 20 packets, 1 malformed (BAD_SIZE 1)\n"
+        self.assertEqual(validate.malformed_count(text), 3)
+        with self.assertRaises(ValueError):
+            validate.malformed_count("")
+
+
+class Restart(unittest.TestCase):
+    """The loop of the campaign, with a measurement that only writes a file."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = pathlib.Path(folder.name) / "e9"
+        self.measured = []
+        self.bad = {}  # name of the run: number of attempts that fail
+
+    def measure(self, run, folder):
+        self.measured.append(run["run"])
+        (folder / "data").write_text("raw", encoding="ascii")
+        if self.bad.get(run["run"]) == "stop":
+            raise KeyboardInterrupt
+        if self.bad.get(run["run"]) == "error":
+            raise subprocess.CalledProcessError(1, "run.sh")
+
+    def check(self, run, folder, tries):
+        self.assertTrue((folder / "data").exists())
+        line = dict.fromkeys(campaign.FIELDS, "1") | {"run": run["run"], "tries": tries}
+        return line, ["wrong"] if tries <= self.bad.get(run["run"], 0) else []
+
+    def work(self, names="abc", max_runs=None):
+        work = campaign.Campaign([{"run": name} for name in names], self.folder, self.measure, self.check)
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            failed = work.work(max_runs)
+        self.output = output.getvalue()
+        return failed
+
+    def tries(self):
+        return {row["run"]: row["tries"] for row in validate.read_csv(self.folder / "runs.csv")}
+
+    def test_all(self):
+        self.assertEqual(self.work(), [])
+        self.assertEqual(self.measured, ["a", "b", "c"])
+        self.assertEqual(self.tries(), {"a": "1", "b": "1", "c": "1"})
+        self.assertEqual(len(self.output.splitlines()), 3)
+        self.assertFalse((self.folder / "failed").exists())
+
+    def test_finished_runs_stay(self):
+        self.work(max_runs=2)
+        self.work()
+        self.work()
+        self.assertEqual(self.measured, ["a", "b", "c"])
+
+    def test_second_attempt(self):
+        self.bad = {"b": 1}
+        self.assertEqual(self.work(), [])
+        self.assertEqual(self.measured, ["a", "b", "b", "c"])
+        self.assertEqual(self.tries(), {"a": "1", "b": "2", "c": "1"})
+        self.assertEqual((self.folder / "failed/b-1/reason.txt").read_text(encoding="utf-8"), "wrong\n")
+        self.assertEqual((self.folder / "failed/b-1/data").read_text(encoding="ascii"), "raw")
+
+    def test_three_attempts(self):
+        """The next run is measured. A new start tries again, and keeps the old folders."""
+        self.bad = {"b": 9}
+        self.assertEqual(self.work(), ["b"])
+        self.assertEqual(self.measured, ["a", "b", "b", "b", "c"])
+        self.assertEqual(self.tries(), {"a": "1", "c": "1"})
+        self.bad = {}
+        self.assertEqual(self.work(), [])
+        self.assertEqual(self.tries(), {"a": "1", "c": "1", "b": "4"})
+        self.assertEqual(sorted(path.name for path in (self.folder / "failed").iterdir()), ["b-1", "b-2", "b-3"])
+
+    def test_error_of_the_measurement(self):
+        self.bad = {"a": "error"}
+        with self.subTest("the script failed"):
+            self.assertEqual(self.work("a"), ["a"])
+        self.assertIn("CalledProcessError", (self.folder / "failed/a-3/reason.txt").read_text(encoding="utf-8"))
+
+    def test_continue_after_a_stop(self):
+        self.bad = {"b": "stop"}
+        with self.assertRaises(KeyboardInterrupt):
+            self.work()
+        self.assertEqual(self.tries(), {"a": "1"})
+        self.bad = {}
+        self.assertEqual(self.work(), [])
+        self.assertEqual(self.measured, ["a", "b", "b", "c"])
+        self.assertIn("stopped", (self.folder / "failed/b-1/reason.txt").read_text(encoding="utf-8"))
+        self.assertEqual((self.folder / "failed/b-1/data").read_text(encoding="ascii"), "raw")
+
+    def test_names_with_the_same_start(self):
+        """The failed folder of 'd-1' is not one of 'd'."""
+        self.bad = {"d-1": 1}
+        self.work(["d-1", "d"])
+        self.assertEqual(self.tries(), {"d-1": "2", "d": "1"})
+
+
 class Model(unittest.TestCase):
     """p of 340 and 360 ms, m of 42.5 ms, R of 1 s, p2 of 2 ms."""
 
@@ -339,7 +600,9 @@ class Model(unittest.TestCase):
 
     def test_half(self):
         """The first delay where fewer than half of the orders arrive in time."""
-        for times in (self.TIMES, self.ALL):
+        # With R of 5 s, an order that is too late for RX1 is also too late for RX2.
+        long = model.Times(e=1000, p2=2000, k=500, lead_time=42500, rx1_delay=5000000)
+        for times in (self.TIMES, self.ALL, long):
             for samples in ([340000, 360000], [340000, 350000, 360000], [340000, 340000, 340001, 360000]):
                 rx1, rx2 = model.half_delays_us(samples, times)
                 for limit, window in ((rx1, 0), (rx2, 1)):
@@ -365,18 +628,18 @@ class Model(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 model.delays_us([text])
 
-    TOOL = "rx1_arrival_ms,rx1_margin_ms,rx2_arrival_ms,rx2_margin_ms,m_ms\n"
-    GATEWAY = "lead_us_rx1,lead_us_rx2\n"
+    TOOL = "tmst,rx1_arrival_ms,rx1_margin_ms,rx2_arrival_ms,rx2_margin_ms,m_ms\n"
+    GATEWAY = "tmst,lead_us_rx1,lead_us_rx2\n"
 
-    def program(self, names, *options):
+    def program(self, names, *options, gateway="1,659300,\n2,639300,\n3,,\n"):
         """Run a: 0 ms, p of 340 and 360 ms. Run b: 300 ms, p of 350 ms, e of 1 ms, p2 of 2 ms. k is 0.5 ms."""
         files = {
             "a/a.json": '{"delay_ms": 0, "round_trip_ms": {"avg": 0.2}}',
-            "a/a.tool.csv": self.TOOL + "340.200,617.300,,,42.500\n360.200,597.300,,,42.500\n,,,,42.500\n",
-            "a/a.gateway.csv": self.GATEWAY + "659300,\n639300,\n,\n",
+            "a/a.tool.csv": self.TOOL + "1,340.200,617.300,,,42.500\n2,360.200,597.300,,,42.500\n3,,,,,42.500\n",
+            "a/a.gateway.csv": self.GATEWAY + gateway,
             "b/b.json": '{"delay_ms": 300, "round_trip_ms": {"avg": 601}}',
-            "b/b.tool.csv": self.TOOL + "951.000,6.500,1554.000,403.500,42.500\n",
-            "b/b.gateway.csv": self.GATEWAY + "48500,445500\n",
+            "b/b.tool.csv": self.TOOL + "1,951.000,6.500,1554.000,403.500,42.500\n",
+            "b/b.gateway.csv": self.GATEWAY + "1,48500,445500\n",
         }
         with tempfile.TemporaryDirectory() as folder:
             for name, text in files.items():
@@ -408,6 +671,15 @@ class Model(unittest.TestCase):
         result = self.program("a", "--p2", "2", "--e", "1", "--delays", "300:300:1")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines()[1], "300,50.0,50.0,50.0,50.0,50.0,50.0,0.0")
+
+    def test_other_uplinks_in_the_log(self):
+        """The lead times are compared line by line, so the lines must be the same uplinks."""
+        self.assertEqual(self.program("ab", gateway="2,639300,\n3,,\n").returncode, 2)
+        self.assertEqual(self.program("ab", gateway="1,659300,\n9,639300,\n3,,\n").returncode, 2)
+
+    def test_delay_with_decimals(self):
+        result = self.program("ab", "--delays", "1000.125:1000.125:1", "10:10:1")
+        self.assertEqual([line.split(",")[0] for line in result.stdout.splitlines()[1:]], ["10", "1000.125"])
 
     def test_no_run(self):
         self.assertEqual(self.program("c").returncode, 2)

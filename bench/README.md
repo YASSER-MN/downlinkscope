@@ -51,6 +51,8 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 | `validate.py` | compares the tool with the log of the gateway and with the events of ChirpStack |
 | `model.py` | predicted losses for each delay, from measured values |
 | `measures.py` | times of one run, used by the programs above |
+| `plan.py` | list of the runs of a campaign, in `campaigns/` |
+| `campaign.sh`, `campaign.py` | measure and check all the runs of a campaign, and continue after a stop |
 | `provision.py` | creates the application, device profile, gateway and devices |
 | `chirpstack/` | Docker Compose file and configuration, see `chirpstack/UPSTREAM.md` |
 
@@ -126,6 +128,25 @@ runs. The columns `low` and `high` are the interval between the runs:
 ```sh
 bench/run.sh predict FILE data/validation data/server-time
 ```
+
+## Campaigns
+
+A campaign is a list of runs, in random order with a fixed seed. `plan.py` makes
+the list `campaigns/NAME.csv`, and `campaign.py` measures it:
+
+```sh
+bash bench/campaign.sh e0 3         # the first 3 runs that are not finished
+bash bench/campaign.sh e0           # all the others, about 2 hours
+bench/run.sh store results/e0       # copy the values to data/e0
+```
+
+Each run is checked: no difference in `validate.py`, no open uplink, a correct
+round trip, no malformed datagram, stable clocks. A run that fails goes to
+`results/NAME/failed/` with the reason, and is measured again, 3 times at the
+most. The script can be stopped and started: a finished run is in
+`results/NAME/runs.csv` and is not measured again.
+
+Do not use the computer during a campaign: its load changes the server time.
 
 ## Runs without a password
 

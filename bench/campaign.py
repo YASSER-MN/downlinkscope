@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""campaign.py - measure all the runs of a list, check each one, and continue after a stop.
+
+Usage: bench/run.sh campaign NAME [MAX_RUNS] (it calls this program)
+
+  bench/campaigns/NAME.csv    list of the runs, from plan.py
+  results/NAME/RUN/           files of a finished run
+  results/NAME/runs.csv       one line for each finished run
+  results/NAME/failed/RUN-N/  files of an attempt that failed, with reason.txt
+
+A run is finished when its line is in runs.csv, and it is not measured again. The
+folder of an attempt that failed or that was stopped is moved, never deleted.
+Exit code: 0 all the asked runs are finished, 1 a run failed 3 times, 2 an error.
+"""
+
+import argparse
+import csv
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+
+from measures import number_columns, p2_samples_us, p_samples_us, read_csv, to_us
+from plan import FIELDS as PLAN_FIELDS
+from validate import check_run
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+MAX_TRIES = 3
+MAX_CLOCK_SPREAD_US = 5000
+MAX_EXTRA_ROUND_TRIP_US = 3000
+CLASSES = ("RX1", "RX2", "LOST", "NO_ORDER")
+FIELDS = [
+    *PLAN_FIELDS, "date", *CLASSES, "radio_busy",
+    *(f"{name}_{part}_ms" for name in ("p", "p2", "rx1_margin", "rx2_margin") for part in ("min", "5", "50", "95", "max")),
+    "round_trip_min_ms", "round_trip_avg_ms", "round_trip_max_ms", "load_average", "commit", "modified", "tries",
+]  # fmt: skip
+
+
+# --- One run --------------------------------------------------------------
+
+
+def problems(run: dict, env: dict, line: dict, differences: dict[str, list[str]], n_open: int) -> list[str]:
+    """Reasons why a run is not good. run: line of the list. line, differences: from validate.check_run()."""
+    found = [f"{name}: {len(texts)} differences, first: {texts[0]}" for name, texts in differences.items() if texts]
+    for name in ("delay_ms", "loss_pct", "rx1_delay_s", "uplinks", "gap_s"):
+        if float(env[name]) != float(run[name]):
+            found.append(f"{name}: {env[name]}, and the list has {run[name]}")
+    if line["uplinks"] != int(run["uplinks"]):
+        found.append(f"the tool has {line['uplinks']} uplinks, and the list {run['uplinks']}")
+    if n_open > 0:
+        found.append(f"{n_open} open uplinks")
+    extra = to_us(str(env["round_trip_ms"]["avg"])) - 2 * to_us(run["delay_ms"])
+    if not 0 <= extra <= MAX_EXTRA_ROUND_TRIP_US:
+        found.append(f"round trip: {extra} us more than two delays")
+    if line["malformed"] != 0:
+        found.append(f"{line['malformed']} malformed datagrams or packets")
+    if line["clock_spread_us"] >= MAX_CLOCK_SPREAD_US:
+        found.append(f"the clocks moved by {line['clock_spread_us']} us")
+    return found
+
+
+def result_line(run: dict, env: dict, line: dict, tool: list[dict], tries: int) -> dict:
+    round_trip = to_us(str(env["round_trip_ms"]["avg"]))
+
+    def margins(window: str) -> list[int]:
+        return [to_us(row[f"{window}_margin_ms"]) for row in tool if row[f"{window}_margin_ms"]]
+
+    return {
+        **{name: run[name] for name in PLAN_FIELDS},
+        "date": env["date"],
+        **{name: line[name] for name in (*CLASSES, "radio_busy")},
+        **number_columns("p", p_samples_us(tool, round_trip)),
+        **number_columns("p2", p2_samples_us(tool, round_trip)),
+        **number_columns("rx1_margin", margins("rx1")),
+        **number_columns("rx2_margin", margins("rx2")),
+        **{f"round_trip_{part}_ms": env["round_trip_ms"][part] for part in ("min", "avg", "max")},
+        "load_average": env["load_average"], "commit": env["commit"], "modified": env["modified"], "tries": tries,
+    }  # fmt: skip
+
+
+def measure(run: dict, folder: pathlib.Path) -> None:
+    """Measure with run.sh. Its messages go to RUN.log."""
+    names = ("run", "delay_ms", "loss_pct", "uplinks", "gap_s", "devices")
+    command = [ROOT / "bench/run.sh", "one", os.path.relpath(folder, ROOT), *(run[name] for name in names)]
+    with (folder / f"{run['run']}.log").open("w", encoding="utf-8") as log:
+        subprocess.run(command, check=True, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, cwd=ROOT)
+
+
+def check(run: dict, folder: pathlib.Path, tries: int) -> tuple[dict, list[str]]:
+    """The line of runs.csv, and the reasons why the run is not good."""
+    base = folder / run["run"]
+    env = json.loads(base.with_name(base.name + ".json").read_text(encoding="utf-8"))
+    line, differences = check_run(base, ROOT / "build/downlinkscope")
+    tool = read_csv(base.with_name(base.name + ".tool.csv"))
+    n_open = sum(row["complete"] != "1" for row in tool)
+    return result_line(run, env, line, tool, tries), problems(run, env, line, differences, n_open)
+
+
+# --- All the runs ---------------------------------------------------------
+
+
+class Campaign:
+    """measure and check are parameters, so that the tests need no bench."""
+
+    def __init__(self, runs: list[dict], folder: pathlib.Path, measure: Callable, check: Callable) -> None:
+        self.runs = runs
+        self.folder = folder
+        self.measure = measure
+        self.check = check
+
+    def finished(self) -> set[str]:
+        path = self.folder / "runs.csv"
+        return {row["run"] for row in read_csv(path)} if path.exists() else set()
+
+    def failed_folders(self, name: str) -> list[pathlib.Path]:
+        paths = (self.folder / "failed").glob(f"{name}-*")
+        return [path for path in paths if path.name.removeprefix(f"{name}-").isdigit()]
+
+    def put_aside(self, name: str, reason: str) -> None:
+        """Move the folder of an attempt to failed/, with the reason."""
+        number = max([int(path.name.rsplit("-", 1)[1]) for path in self.failed_folders(name)], default=0) + 1
+        target = self.folder / "failed" / f"{name}-{number}"
+        target.parent.mkdir(exist_ok=True)
+        (self.folder / name).rename(target)
+        (target / "reason.txt").write_text(reason + "\n", encoding="utf-8")
+
+    def store(self, line: dict) -> None:
+        path = self.folder / "runs.csv"
+        is_new = not path.exists()
+        with path.open("a", newline="", encoding="ascii") as handle:
+            writer = csv.DictWriter(handle, FIELDS, lineterminator="\n")
+            if is_new:
+                writer.writeheader()
+            writer.writerow(line)
+            handle.flush()
+            os.fsync(handle.fileno())
+
+    def attempt(self, run: dict) -> tuple[dict | None, str]:
+        """The line of the finished run, or None and the reason."""
+        folder = self.folder / run["run"]
+        folder.mkdir(parents=True)
+        tries = len(self.failed_folders(run["run"])) + 1
+        try:
+            self.measure(run, folder)
+            line, found = self.check(run, folder, tries)
+        except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
+            found = [f"{type(exc).__name__}: {exc}"]
+        if found:
+            self.put_aside(run["run"], "\n".join(found))
+            return None, found[0]
+        self.store(line)
+        return line, ""
+
+    def work(self, max_runs: int | None = None) -> list[str]:
+        """Measure the runs that are not finished. The result: the names of those that failed."""
+        finished = self.finished()
+        for run in self.runs:
+            if run["run"] not in finished and (self.folder / run["run"]).exists():
+                self.put_aside(run["run"], "stopped before its end")
+        todo = [run for run in self.runs if run["run"] not in finished][:max_runs]
+        failed = []
+        start = time.monotonic()
+        for number, run in enumerate(todo, 1):
+            for attempt in range(1, MAX_TRIES + 1):
+                line, reason = self.attempt(run)
+                if line is not None:
+                    break
+                print(f"{run['run']}: attempt {attempt} failed: {reason}", flush=True)
+            else:
+                failed.append(run["run"])
+            left = (time.monotonic() - start) / number * (len(todo) - number) / 60
+            result = f"p {line['p_50_ms']} ms" if line is not None else "FAILED"
+            print(f"{number}/{len(todo)} {run['run']}: {result}, about {left:.0f} min left", flush=True)
+        return failed
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Measure the runs of a campaign")
+    parser.add_argument("name")
+    parser.add_argument("max_runs", type=int, nargs="?", help="stop after this number of runs")
+    args = parser.parse_args()
+    try:
+        runs = read_csv(ROOT / "bench/campaigns" / f"{args.name}.csv")
+        if not runs or list(runs[0]) != PLAN_FIELDS or len({run["run"] for run in runs}) != len(runs):
+            raise ValueError("wrong list of runs")
+        if any(run["rx1_delay_s"] != "1" for run in runs):
+            raise ValueError("only rx1_delay_s = 1 is possible now: it is a value of the device profile")
+        campaign = Campaign(runs, ROOT / "results" / args.name, measure, check)
+        failed = campaign.work(args.max_runs)
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"campaign.py: error: {exc}", file=sys.stderr)
+        return 2
+    print(f"{len(campaign.finished())} of {len(runs)} runs finished")
+    if failed:
+        print(f"not measured, {MAX_TRIES} attempts failed: {' '.join(failed)}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

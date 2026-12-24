@@ -8,6 +8,9 @@
 #             500 ms and losses of 0 and 10 %. bench/validate.py compares the
 #             tool with the log of the gateway and with the events of ChirpStack
 #
+#        bench/run.sh campaign NAME [MAX_RUNS]
+#             measure the runs of bench/campaigns/NAME.csv that are not finished,
+#             MAX_RUNS at the most (bench/campaign.py). Results: results/NAME/
 #        bench/run.sh compare FOLDER
 #             only compare a folder of validate again. It needs no network
 #        bench/run.sh store FOLDER
@@ -79,7 +82,26 @@ print_validation_env() {
               lead_time_ms: $m, rx1_delay_s: $r, tool: $tool, images: ($images | split("\n"))}'
 }
 
-# validate_run DIR DELAY LOSS COUNT GAP [NAME]
+CAPTURE_FILE=""
+EVENTS_PID=""
+
+# Stop the capture and the events of the current run, if they still work. Only the
+# tcpdump of this file: it gave up its root rights, so this user can stop it.
+stop_listeners() {
+    [[ -z ${CAPTURE_FILE} ]] || pkill -INT -u "$(id -u)" -f "^tcpdump .*${CAPTURE_FILE}" || true
+    # The client has its own process group, because docker is a child of bench.sh.
+    [[ -z ${EVENTS_PID} ]] || kill -- "-${EVENTS_PID}" 2>/dev/null || true
+    CAPTURE_FILE=""
+    EVENTS_PID=""
+}
+
+# For the end of the script, also after an error.
+leave_network() {
+    stop_listeners
+    "${NETNS[@]}" set --delay 0 --loss 0
+}
+
+# validate_run DIR DELAY LOSS COUNT GAP [NAME] [DEVICES]
 validate_run() {
     local base="$1/${6:-d$2-l$3}" drain seconds verified round_trip
     echo "--- delay $2 ms, loss $3 %, $4 uplinks, one each $5 s"
@@ -96,16 +118,21 @@ validate_run() {
     "${NETNS[@]}" set --loss "$3"
     print_validation_env "$2" "$3" "$4" "$5" "${drain}" "${round_trip}" >"${base}.json"
 
-    bench/bench.sh events "${base}.events.txt" "${seconds}" &
-    local events=$!
-    "${NETNS[@]}" capture "${PWD}/${base}.pcap" "${seconds}" &
-    local capture=$!
+    setsid bench/bench.sh events "${base}.events.txt" "${seconds}" &
+    EVENTS_PID=$!
+    CAPTURE_FILE="${PWD}/${base}.pcap"
+    "${NETNS[@]}" capture "${CAPTURE_FILE}" "${seconds}" &
+    local capture=$! events="${EVENTS_PID}"
     sleep 2
     "${NETNS[@]}" exec "${PWD}/${PYTHON}" "${PWD}/bench/refsim.py" \
-        --count "$4" --gap "$5" --drain "${drain}" \
+        --count "$4" --gap "$5" --drain "${drain}" --devices "${7:-8}" \
         --log "${PWD}/${base}.gateway.csv" --packets "${PWD}/${base}.packets.csv"
+    kill -0 "${events}" 2>/dev/null || die "the client of the events stopped before the gateway"
+    # The last datagrams go to the files. If the stop fails, the capture ends alone.
+    sleep 0.5
+    stop_listeners
     wait "${capture}"
-    wait "${events}"
+    wait "${events}" || true
     "${TOOL}" -r "${base}.pcap" -o "${base}.tool.csv" -s \
         -m "${LEAD_TIME_MS}" -R "${RX1_DELAY_S}" >"${base}.summary.txt"
 }
@@ -113,7 +140,7 @@ validate_run() {
 # scenario_validate DIR COUNT
 scenario_validate() {
     [[ -x ${TOOL} ]] || die "no ${TOOL}: run 'make' first"
-    trap '"${NETNS[@]}" set --delay 0 --loss 0' EXIT
+    trap leave_network EXIT
     # 306 and 402 ms are near the limits of RX1 and of RX2: two classes in one run.
     # With a gap of 0.7 s, orders meet a busy radio.
     validate_run "$1" 0 0 "$2" 1.2
@@ -130,7 +157,7 @@ scenario_validate() {
 # scenario_server_time DIR
 scenario_server_time() {
     [[ -x ${TOOL} ]] || die "no ${TOOL}: run 'make' first"
-    trap '"${NETNS[@]}" set --delay 0 --loss 0' EXIT
+    trap leave_network EXIT
     validate_run "$1" 0 0 100 1.2 1-d0-g1.2
     validate_run "$1" 0 0 100 0.7 2-d0-g0.7
     validate_run "$1" 402 0 100 0.7 3-d402-g0.7
@@ -150,7 +177,14 @@ store() {
         mkdir -p data/server-time
         cp -- "$1"/validation.csv "$1"/*.json "$1"/*.tool.csv data/server-time/
         ;;
-    *) die "not a folder of validate or server-time: $1" ;;
+    results/e[0-9]*)
+        # A campaign: one folder for each run. The log of the gateway gives k.
+        local target
+        target="data/$(basename "$1")"
+        mkdir -p "${target}"
+        cp -- "$1"/runs.csv "$1"/d*/*.json "$1"/d*/*.tool.csv "$1"/d*/*.gateway.csv "${target}/"
+        ;;
+    *) die "not a folder of validate, of server-time or of a campaign: $1" ;;
     esac
 }
 
@@ -165,13 +199,38 @@ predict() {
         --delays 0:1000:50 290:320:2 390:415:1 >"$1"
 }
 
-main() {
-    if [[ ${1:-} == predict && $# -ge 3 ]]; then
-        predict "${@:2}"
-        return
+# one DIR NAME DELAY LOSS UPLINKS GAP DEVICES: one run of a campaign
+one() {
+    trap leave_network EXIT
+    validate_run "$1" "$3" "$4" "$5" "$6" "$2" "$7"
+}
+
+# campaign NAME [MAX_RUNS]
+campaign() {
+    [[ $1 =~ ^[a-z0-9]+$ ]] || die "wrong name of a campaign: $1"
+    [[ -x ${TOOL} ]] || die "no ${TOOL}: run 'make' first"
+    if [[ ! -e bench/campaigns/$1.csv ]]; then
+        local list
+        list="$(python3 bench/plan.py "$1")" || die "no campaign with the name $1"
+        mkdir -p bench/campaigns
+        printf '%s\n' "${list}" >"bench/campaigns/$1.csv"
+        echo "created bench/campaigns/$1.csv"
     fi
+    exec python3 bench/campaign.py "$@"
+}
+
+main() {
+    case "${1:-}:$#" in
+    predict:[3-9] | predict:[1-9][0-9]) predict "${@:2}" ;;
+    one:8) one "${@:2}" ;;
+    campaign:[23]) campaign "${@:2}" ;;
+    *) scenario "$@" ;;
+    esac
+}
+
+scenario() {
     [[ $# -eq 1 || ($# -eq 2 && $1 =~ ^(validate|compare|store)$) ]] || {
-        sed -n '3,22p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '3,24p' "$0" | sed 's/^# \{0,1\}//'
         exit 2
     }
     if [[ $1 == compare || $1 == store ]]; then
