@@ -16,8 +16,10 @@ Exit code: 0 all the asked runs are finished, 1 a run failed 3 times, 2 an error
 import argparse
 import csv
 import json
+import math
 import os
 import pathlib
+import statistics
 import subprocess
 import sys
 import time
@@ -45,6 +47,8 @@ FIELDS = [
 def problems(run: dict, env: dict, line: dict, differences: dict[str, list[str]], n_open: int) -> list[str]:
     """Reasons why a run is not good. run: line of the list. line, differences: from validate.check_run()."""
     found = [f"{name}: {len(texts)} differences, first: {texts[0]}" for name, texts in differences.items() if texts]
+    if env["modified"]:
+        found.append("the code had changes that are not committed")
     for name in ("delay_ms", "loss_pct", "rx1_delay_s", "uplinks", "gap_s"):
         if float(env[name]) != float(run[name]):
             found.append(f"{name}: {env[name]}, and the list has {run[name]}")
@@ -79,6 +83,34 @@ def result_line(run: dict, env: dict, line: dict, tool: list[dict], tries: int) 
         **{f"round_trip_{part}_ms": env["round_trip_ms"][part] for part in ("min", "avg", "max")},
         "load_average": env["load_average"], "commit": env["commit"], "modified": env["modified"], "tries": tries,
     }  # fmt: skip
+
+
+def summary(rows: list[dict], part: int = 20) -> list[str]:
+    """Does p change with the delay, or with the time? The values are the medians of the
+    runs. The standard error is the standard deviation divided by the root of the number."""
+    rows = sorted(rows, key=lambda row: row["date"])
+    values = [float(row["p_50_ms"]) for row in rows]
+    lines = [
+        f"medians of p in ms: {len(values)} runs, lowest {min(values):.3f}, highest {max(values):.3f}, "
+        f"mean {statistics.mean(values):.3f}, standard deviation {statistics.stdev(values):.3f}"
+    ]
+
+    def compare(groups: list[tuple[str, list[float]]], difference: str) -> None:
+        results = []
+        for name, group in groups:
+            results.append((statistics.mean(group), statistics.stdev(group) / math.sqrt(len(group))))
+            mean, error = results[-1]
+            lines.append(f"{name}: {f'{len(group)} runs, ' if 'delay' in name else ''}mean {mean:.3f}, standard error {error:.3f}")
+        error = math.hypot(results[0][1], results[-1][1])
+        lines.append(f"{difference}: {results[-1][0] - results[0][0]:.3f}, standard error {error:.3f}")
+
+    delays = sorted({int(row["delay_ms"]) for row in rows})
+    by_delay = {delay: [float(row["p_50_ms"]) for row in rows if int(row["delay_ms"]) == delay] for delay in delays}
+    compare(
+        [(f"delay {delay} ms", group) for delay, group in by_delay.items()], f"{delays[-1]} ms minus {delays[0]} ms"
+    )
+    compare([(f"first {part} runs", values[:part]), (f"last {part} runs", values[-part:])], "last minus first")
+    return lines
 
 
 def measure(run: dict, folder: pathlib.Path) -> None:
@@ -194,6 +226,8 @@ def main() -> int:
         print(f"campaign.py: error: {exc}", file=sys.stderr)
         return 2
     print(f"{len(campaign.finished())} of {len(runs)} runs finished")
+    if len(campaign.finished()) == len(runs):
+        print("\n".join(summary(read_csv(campaign.folder / "runs.csv"))))
     if failed:
         print(f"not measured, {MAX_TRIES} attempts failed: {' '.join(failed)}")
     return 1 if failed else 0

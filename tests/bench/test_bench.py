@@ -436,7 +436,8 @@ class Checks(unittest.TestCase):
 
     RUN = {"run": "a", "delay_ms": "100", "loss_pct": "0", "rx1_delay_s": "1", "devices": "8", "uplinks": "50",
            "gap_s": "2.2", "repetition": "1"}  # fmt: skip
-    ENV = {"delay_ms": 100, "loss_pct": 0, "rx1_delay_s": 1, "uplinks": 50, "gap_s": 2.2, "round_trip_ms": {"avg": 200.7}}
+    ENV = {"delay_ms": 100, "loss_pct": 0, "rx1_delay_s": 1, "uplinks": 50, "gap_s": 2.2, "round_trip_ms": {"avg": 200.7},
+           "modified": False}  # fmt: skip
     LINE = {"uplinks": 50, "malformed": 0, "clock_spread_us": 4999}
     SAME = {"packets": [], "uplinks": [], "events": []}
 
@@ -457,10 +458,28 @@ class Checks(unittest.TestCase):
             {"env": {"round_trip_ms": {"avg": 199.999}}}, {"env": {"round_trip_ms": {"avg": 203.001}}},
             {"env": {"delay_ms": 0, "round_trip_ms": {"avg": 200.7}}}, {"env": {"loss_pct": 1}},
             {"env": {"rx1_delay_s": 2}}, {"env": {"uplinks": 49}}, {"env": {"gap_s": 1.2}},
+            {"env": {"modified": True}},
         ]  # fmt: skip
         for change in changes:
             with self.subTest(change=change):
                 self.assertEqual(len(self.problems(**change)), 1)
+
+    def test_summary(self):
+        """Medians 10, 14 at 0 ms and 13, 19 at 200 ms. The lines are not in the order of the dates."""
+        values = [("4", "200", "19.000"), ("1", "0", "10.000"), ("3", "0", "14.000"), ("2", "200", "13.000")]
+        rows = [{"date": date, "delay_ms": delay, "p_50_ms": p} for date, delay, p in values]
+        self.assertEqual(
+            campaign.summary(rows, part=2),
+            [
+                "medians of p in ms: 4 runs, lowest 10.000, highest 19.000, mean 14.000, standard deviation 3.742",
+                "delay 0 ms: 2 runs, mean 12.000, standard error 2.000",
+                "delay 200 ms: 2 runs, mean 16.000, standard error 3.000",
+                "200 ms minus 0 ms: 4.000, standard error 3.606",
+                "first 2 runs: mean 11.500, standard error 1.500",
+                "last 2 runs: mean 16.500, standard error 2.500",
+                "last minus first: 5.000, standard error 2.915",
+            ],
+        )
 
     def test_malformed_count(self):
         text = "downlinkscope: 46 datagrams, 0 malformed; 20 packets, 0 malformed\n"

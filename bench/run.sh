@@ -72,7 +72,8 @@ measure() {
 # ROUND_TRIP: the four numbers of ping, "min/avg/max/mdev"
 print_validation_env() {
     local modified=false
-    git diff --quiet HEAD || modified=true
+    # Only the code counts: the journal can change during a campaign.
+    git diff --quiet HEAD -- bench src include third_party Makefile || modified=true
     print_env "$1" "$3" "$4" | jq --argjson loss_pct "$2" --argjson drain_s "$5" --arg rtt "$6" \
         --argjson m "${LEAD_TIME_MS}" --argjson r "${RX1_DELAY_S}" --argjson modified "${modified}" \
         --arg tool "$("${TOOL}" --version)" --arg images "$(bench/bench.sh versions)" \
@@ -128,8 +129,9 @@ validate_run() {
         --count "$4" --gap "$5" --drain "${drain}" --devices "${7:-8}" \
         --log "${PWD}/${base}.gateway.csv" --packets "${PWD}/${base}.packets.csv"
     kill -0 "${events}" 2>/dev/null || die "the client of the events stopped before the gateway"
-    # The last datagrams go to the files. If the stop fails, the capture ends alone.
-    sleep 0.5
+    # tcpdump can keep a datagram for 1 s before it writes it. With a wait of 0.5 s, 9
+    # of 29 attempts at 0 ms lost the last two. If the stop fails, the capture ends alone.
+    sleep 1.5
     stop_listeners
     wait "${capture}"
     wait "${events}" || true
@@ -178,11 +180,13 @@ store() {
         cp -- "$1"/validation.csv "$1"/*.json "$1"/*.tool.csv data/server-time/
         ;;
     results/e[0-9]*)
-        # A campaign: one folder for each run. The log of the gateway gives k.
+        # A campaign: a reader sees runs.csv first, the files of the runs are in runs/.
+        # The log of the gateway gives k.
         local target
         target="data/$(basename "$1")"
-        mkdir -p "${target}"
-        cp -- "$1"/runs.csv "$1"/d*/*.json "$1"/d*/*.tool.csv "$1"/d*/*.gateway.csv "${target}/"
+        mkdir -p "${target}/runs"
+        cp -- "$1"/runs.csv "${target}/"
+        cp -- "$1"/d*/*.json "$1"/d*/*.tool.csv "$1"/d*/*.gateway.csv "${target}/runs/"
         ;;
     *) die "not a folder of validate, of server-time or of a campaign: $1" ;;
     esac

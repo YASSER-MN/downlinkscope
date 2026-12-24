@@ -137,11 +137,12 @@ the list `campaigns/NAME.csv`, and `campaign.py` measures it:
 ```sh
 bash bench/campaign.sh e0 3         # the first 3 runs that are not finished
 bash bench/campaign.sh e0           # all the others, about 2 hours
-bench/run.sh store results/e0       # copy the values to data/e0
+bench/run.sh store results/e0       # copy runs.csv to data/e0/, the files to data/e0/runs/
 ```
 
 Each run is checked: no difference in `validate.py`, no open uplink, a correct
-round trip, no malformed datagram, stable clocks. A run that fails goes to
+round trip, no malformed datagram, stable clocks, no change of the code that is
+not committed. A run that fails goes to
 `results/NAME/failed/` with the reason, and is measured again, 3 times at the
 most. The script can be stopped and started: a finished run is in
 `results/NAME/runs.csv` and is not measured again.
