@@ -11,6 +11,8 @@
 #        bench/run.sh compare FOLDER
 #             only compare a folder of validate again: validation.csv, then
 #             prediction.csv (bench/model.py). It needs no network
+#        bench/run.sh store FOLDER
+#             copy the measured values, without the captures, to data/
 #
 # Before: 'netns.sh up', 'bench.sh up', 'provision.py --devices 8', and 'make'
 # for validate.
@@ -76,9 +78,9 @@ print_validation_env() {
               lead_time_ms: $m, rx1_delay_s: $r, tool: $tool, images: ($images | split("\n"))}'
 }
 
-# validate_run DIR DELAY LOSS COUNT GAP
+# validate_run DIR DELAY LOSS COUNT GAP [NAME]
 validate_run() {
-    local base="$1/d$2-l$3" drain seconds verified round_trip
+    local base="$1/${6:-d$2-l$3}" drain seconds verified round_trip
     echo "--- delay $2 ms, loss $3 %, $4 uplinks, one each $5 s"
     # After the last uplink: the last window, the longest exchange, 1 s.
     drain="$(awk -v r="${RX1_DELAY_S}" -v d="$2" 'BEGIN { print r + 1 + 4 * d / 1000 + 1 }')"
@@ -122,6 +124,36 @@ scenario_validate() {
     validate_run "$1" 360 10 "$2" 0.7
 }
 
+# Why does the time p of the server change? The settings go forward and then back,
+# so a slow change with the time, the gap and the delay have different effects.
+# scenario_server_time DIR
+scenario_server_time() {
+    [[ -x ${TOOL} ]] || die "no ${TOOL}: run 'make' first"
+    trap '"${NETNS[@]}" set --delay 0 --loss 0' EXIT
+    validate_run "$1" 0 0 100 1.2 1-d0-g1.2
+    validate_run "$1" 0 0 100 0.7 2-d0-g0.7
+    validate_run "$1" 402 0 100 0.7 3-d402-g0.7
+    validate_run "$1" 402 0 100 1.2 4-d402-g1.2
+    validate_run "$1" 0 0 100 0.7 5-d0-g0.7
+    validate_run "$1" 0 0 100 1.2 6-d0-g1.2
+}
+
+# store DIR: copy the measured values, without the captures, to data/
+store() {
+    case "$1" in
+    *-validate | *-validate/)
+        mkdir -p data/validation
+        cp -- "$1"/validation.csv "$1"/*.json "$1"/*.tool.csv "$1"/*.gateway.csv data/validation/
+        cp -- "$1"/prediction.csv data/prediction-e1.csv
+        ;;
+    *-server-time | *-server-time/)
+        mkdir -p data/server-time
+        cp -- "$1"/validation.csv "$1"/*.json "$1"/*.tool.csv data/server-time/
+        ;;
+    *) die "not a folder of validate or server-time: $1" ;;
+    esac
+}
+
 # value_of FILE RUN COLUMN: one value of validation.csv
 value_of() {
     awk -F, -v run="$2" -v name="$3" '
@@ -143,13 +175,13 @@ compare() {
 }
 
 main() {
-    [[ $# -eq 1 || ($# -eq 2 && ($1 == validate || $1 == compare)) ]] || {
-        sed -n '3,19p' "$0" | sed 's/^# \{0,1\}//'
+    [[ $# -eq 1 || ($# -eq 2 && $1 =~ ^(validate|compare|store)$) ]] || {
+        sed -n '3,21p' "$0" | sed 's/^# \{0,1\}//'
         exit 2
     }
-    if [[ $1 == compare ]]; then
-        [[ -d ${2:-} ]] || die "usage: compare FOLDER"
-        compare "$2"
+    if [[ $1 == compare || $1 == store ]]; then
+        [[ -d ${2:-} ]] || die "usage: $1 FOLDER"
+        "$1" "$2"
         return
     fi
     local count="${2:-200}"
@@ -169,6 +201,11 @@ main() {
         mkdir -p "${dir}"
         scenario_validate "${dir}" "${count}"
         compare "${dir}"
+        ;;
+    server-time)
+        mkdir -p "${dir}"
+        scenario_server_time "${dir}"
+        python3 bench/validate.py "${dir}"
         ;;
     *) die "unknown scenario: $1" ;;
     esac
