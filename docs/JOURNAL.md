@@ -107,3 +107,35 @@ the text looked empty, and an empty text means "accepted". The unit tests and
 60 s of fuzzing did not find it: the result was wrong, but no rule was broken.
 A review of the code found it. Fix: a text with a hidden zero byte is refused
 (commit `dfdd7b7`).
+
+## 2026-12-24: validation of the tool on the bench
+
+`bench/run.sh validate` on the laptop, commit `9bdbba3`, 7 runs of 200 confirmed
+uplinks. `bench/validate.py` compared the output of the tool with the log of the
+reference gateway (packets, classes, answers, busy radio) and with the events of
+ChirpStack. Result: 1400 uplinks, 7213 datagrams, 1266 events, 0 differences.
+The files are in `data/validation/`.
+
+| Delay, loss | RX1 | RX2 | LOST | NO_ORDER | Busy radio | Round trip | `p` 50 % |
+|---|---|---|---|---|---|---|---|
+| 0 ms, 0 % | 200 | 0 | 0 | 0 | 0 | 0.143 ms | 335.540 ms |
+| 306 ms, 0 % | 134 | 66 | 0 | 0 | 79 | 612.517 ms | 338.647 ms |
+| 360 ms, 0 % | 0 | 200 | 0 | 0 | 100 | 720.978 ms | 344.031 ms |
+| 402 ms, 0 % | 0 | 99 | 101 | 0 | 32 | 804.773 ms | 345.205 ms |
+| 500 ms, 0 % | 0 | 0 | 200 | 0 | 0 | 1000.872 ms | 346.730 ms |
+| 100 ms, 10 % | 159 | 0 | 0 | 41 | 0 | 200.696 ms | 345.646 ms |
+| 360 ms, 10 % | 0 | 130 | 34 | 36 | 50 | 720.970 ms | 344.034 ms |
+
+- `p` (time of the server) at 0 ms: min 309.497, 5 % 320.720, 50 % 335.540,
+  95 % 359.638, max 420.161 ms.
+- `p2` (time of the bridge between a refusal and the next order), 50 %: 1.0 to
+  1.9 ms.
+- The lead time that the gateway calculates is 0.1 to 2.3 ms smaller than the
+  lead time from the capture: the gateway reads its clock after the arrival.
+
+**The prediction is too optimistic near the limits.** `bench/model.py` uses `p`
+at 0 ms (`data/prediction-e1.csv`). At 306 ms it gives 77.5 % for RX1, and the
+measurement 67.0 %. At 402 ms it gives 85.0 % for RX2, and the measurement
+49.5 %. In the runs with a delay, the median of `p` is 3 to 11 ms larger than at
+0 ms. The gap between two uplinks was also different: 1.2 s at 0 ms, 0.7 s in
+the other runs. So these runs do not show the cause.

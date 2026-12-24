@@ -17,8 +17,10 @@ Last update: 24 December 2026.
 | Reference captures and a second reader (`tests/golden/`) | done | `tests/golden/README.md` |
 | Original Semtech queue in the simulated gateway, `R` and `N` as parameters | not started | |
 | Decoders: Semtech messages, base64, LoRaWAN header | done | 53 unit tests, `make fuzz` |
-| Capture source and display (`-r`, `-i`, `-w`, `-v`) | done | `make test`: 7 reference captures equal byte for byte, 2000 random datagrams equal to the second reader, live capture with a stop directly after the last packet: 66 of 66 datagrams. Not yet run on the bench |
-| Linker, margin, classes, busy radio, CSV file, indicators (`-o`, `-s`, `-R`, `-m`) | done | 77 unit tests, `make fuzz` with sequences of datagrams. `make test`: the classes, the answers and the busy radio of the two real captures are equal to the log of the simulated gateway, and a live capture gives the CSV file of its own capture file. Not yet run on the bench |
+| Capture source and display (`-r`, `-i`, `-w`, `-v`) | done | `make test`: 7 reference captures equal byte for byte, 2000 random datagrams equal to the second reader, live capture with a stop directly after the last packet: 66 of 66 datagrams. The live capture (`-i`) is not yet run on the bench |
+| Linker, margin, classes, busy radio, CSV file, indicators (`-o`, `-s`, `-R`, `-m`) | done | 77 unit tests, `make fuzz` with sequences of datagrams. `make test`: the classes, the answers and the busy radio of the two real captures are equal to the log of the simulated gateway, and a live capture gives the CSV file of its own capture file |
+| Validation of the tool on the bench (`bench/run.sh validate`, `bench/validate.py`) | done, run on the laptop | `data/validation/`, `docs/JOURNAL.md`: 5 delays, 2 runs with loss, 1400 uplinks, 0 differences from the log of the gateway and from the events of ChirpStack |
+| Prediction of the losses (`bench/model.py`) | done, too optimistic near the limits | `data/prediction-e1.csv`. At 402 ms: 85.0 % predicted for RX2, 49.5 % measured |
 | CSV files of the reference captures from a second implementation (D8) | not started | |
 | Experiments and report | not started | |
 
@@ -32,7 +34,8 @@ margin and the class of each uplink. Exit criterion:
 2. A live capture and the file that it writes give the same output: reached.
 3. A stop signal loses no packet: reached.
 4. The classes are equal to the log of the simulated gateway for 4 delays, with
-   200 uplinks or more for each one (V1): not started.
+   200 uplinks or more for each one (V1): reached with the reference gateway
+   in Python, 5 delays.
 
 The requirements are in `docs/spec/SPEC.md`.
 
