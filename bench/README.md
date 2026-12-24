@@ -48,6 +48,8 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 | `refsim.py` | reference gateway and devices in Python: first captures, and check of the C simulator |
 | `airtime.py` | time on air of an order (specification, section 9) |
 | `run.sh` | runs one scenario and stores its capture, its log and its environment in `results/` |
+| `validate.py` | compares the tool with the log of the gateway and with the events of ChirpStack |
+| `model.py` | predicted losses for each delay, from measured values |
 | `provision.py` | creates the application, device profile, gateway and devices |
 | `chirpstack/` | Docker Compose file and configuration, see `chirpstack/UPSTREAM.md` |
 
@@ -101,6 +103,21 @@ bench/run.sh smoke
 
 Expected: ten `RX1` at 0 ms, then ten `RX2` at 380 ms. The folder
 `results/<time>-smoke/` contains the captures, the logs and the environment.
+
+## Validation of the tool
+
+```sh
+make
+bench/run.sh validate 10            # a try with 10 uplinks for each run, 5 minutes
+bench/run.sh validate               # 7 runs of 200 uplinks, about 20 minutes
+bench/run.sh compare results/<time>-validate    # only the comparison, again
+```
+
+At the end, `validate.py` compares the tool with two sources that do not use its
+code: the log of the reference gateway, and the events of ChirpStack on MQTT.
+Expected: "no difference" and exit code 0. It writes `validation.csv` in the
+folder. Then `model.py` calculates the losses for other delays from the run at
+0 ms, and writes `prediction.csv`.
 
 ## Runs without a password
 

@@ -10,6 +10,10 @@
 #   versions  print the exact image digests in use
 #   apikey    create a ChirpStack API key and store it in bench/.api_key
 #   logs      follow the logs of ChirpStack and of the gateway bridge
+#   events FILE SECONDS
+#             write the orders of ChirpStack and the answers that it gets from
+#             the gateway bridge (MQTT): "time topic content" on each line, with
+#             the content (protobuf) in hexadecimal
 #
 # No command needs root rights. The user must be in the 'docker' group.
 
@@ -131,12 +135,23 @@ cmd_logs() {
     compose logs --follow --tail 50 chirpstack chirpstack-gateway-bridge
 }
 
+cmd_events() {
+    [[ $# -eq 2 && $2 =~ ^[1-9][0-9]*$ ]] || die "usage: events FILE SECONDS"
+    require_env
+    local rc=0
+    compose exec -T mosquitto mosquitto_sub -W "$2" -F '%U %t %x' \
+        -t 'eu868/gateway/+/command/down' -t 'eu868/gateway/+/event/ack' >"$1" || rc=$?
+    # 27: the time is over, which is the normal end.
+    [[ ${rc} -eq 27 ]] || die "mosquitto_sub failed (exit ${rc})"
+}
+
 main() {
-    [[ $# -eq 1 ]] || {
-        sed -n '3,14p' "$0" | sed 's/^# \{0,1\}//'
+    [[ $# -eq 1 || ${1:-} == events ]] || {
+        sed -n '3,18p' "$0" | sed 's/^# \{0,1\}//'
         exit 2
     }
     case "$1" in
+    events) cmd_events "${@:2}" ;;
     up) cmd_up ;;
     down) cmd_down ;;
     reset) cmd_reset ;;
