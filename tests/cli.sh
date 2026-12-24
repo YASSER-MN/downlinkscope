@@ -421,6 +421,26 @@ grep -q "m = 42.050 ms" "${work}/out" || die "-m 42.05: $(cat "${work}/out")"
 run 0 -r "${work}/zero" -o "${work}/zero.csv"
 [[ $(wc -l <"${work}/zero.csv") -eq 1 ]] || die "a file without a packet: $(cat "${work}/zero.csv")"
 
+# Malformed datagrams at 0 s and 3 s, an uplink at 1 s: the first one gives the
+# time 0, and the last one shows that the window RX2 is over.
+python3 -B - "${golden}" >"${work}/around" <<'END'
+import struct
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import make_samples as samples
+
+short = samples.ipv4(b"x")
+uplink = samples.ipv4(samples.semtech(samples.PUSH_DATA, {"rxpk": [samples.UPLINK]}))
+data = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 262144, samples.RAW)
+for time, frame in ((0, short), (1, uplink), (3, short)):
+    data += struct.pack("<IIII", samples.START + time, 0, len(frame), len(frame)) + frame
+sys.stdout.buffer.write(data)
+END
+run 0 -r "${work}/around" -o "${work}/around.csv"
+last_line_is "3 datagrams, 2 malformed (SHORT 2); 1 packets, 0 malformed"
+[[ $(sed -n 2p "${work}/around.csv") == "1.000000,d15c000000000001,00d15000,0,1,4294967295,868.100000,SF7BW125,21,NO_ORDER,1,,,,,,,0,42.500,1" ]] || die "malformed datagrams: $(cat "${work}/around.csv")"
+
 # A source that fails: the CSV file and the indicators show the packets before the failure.
 run 1 -r "${work}/cut" -o "${work}/cut.csv" -s
 [[ $(wc -l <"${work}/cut.csv") -eq 11 ]] || die "a file that is cut: $(wc -l <"${work}/cut.csv") lines of CSV"

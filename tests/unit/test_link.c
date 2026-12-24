@@ -4,6 +4,7 @@
  */
 #include "dls/link.h"
 #include "dls/lorawan.h"
+#include "dls/tmst.h"
 #include "unity.h"
 
 #include <string.h>
@@ -18,6 +19,9 @@ static struct dls_semtech_msg msg;
 static uint16_t gateway_port;
 static uint8_t server_byte;  /* last byte of the address of the server */
 static uint8_t gateway_byte; /* last byte of the identifier of the gateway */
+static uint8_t gateway_host; /* last byte of the address of the gateway */
+static uint16_t server_port;
+static size_t address_len; /* 4 or 16 */
 
 static void restart(uint32_t rx1_delay_us)
 {
@@ -30,6 +34,9 @@ void setUp(void)
     gateway_port = 40000;
     server_byte = 2;
     gateway_byte = 1;
+    gateway_host = 1;
+    server_port = 1700;
+    address_len = 4;
     linker = (struct dls_linker){0};
     restart(S);
 }
@@ -61,14 +68,16 @@ static struct dls_packet make_packet(enum dls_lorawan_type type, uint32_t dev_ad
 /* Send msg.packets, or the answer in msg. The direction comes from the type. */
 static void send_message(int64_t time_us, enum dls_semtech_type type, uint8_t token)
 {
-    struct dls_datagram datagram = {.ip_version = 4};
+    struct dls_datagram datagram = {.ip_version = address_len == 16 ? 6 : 4};
     bool to_server = type != DLS_PULL_RESP;
-    const uint8_t gateway[4] = {10, 0, 0, 1};
-    const uint8_t server[4] = {10, 0, 0, server_byte};
-    memcpy(datagram.src, to_server ? gateway : server, 4);
-    memcpy(datagram.dst, to_server ? server : gateway, 4);
-    datagram.src_port = to_server ? gateway_port : 1700;
-    datagram.dst_port = to_server ? 1700 : gateway_port;
+    uint8_t gateway[16] = {10};
+    uint8_t server[16] = {10};
+    gateway[address_len - 1] = gateway_host;
+    server[address_len - 1] = server_byte;
+    memcpy(datagram.src, to_server ? gateway : server, 16);
+    memcpy(datagram.dst, to_server ? server : gateway, 16);
+    datagram.src_port = to_server ? gateway_port : server_port;
+    datagram.dst_port = to_server ? server_port : gateway_port;
     msg.type = type;
     msg.token[0] = 0xAB;
     msg.token[1] = token;
@@ -444,6 +453,45 @@ static void test_link_answer_other_address(void)
     expect_state(0, DLS_ORDER_ANSWERED, DLS_TX_ACCEPTED);
 }
 
+/* Two gateways with the same port and the same token: each one gets its own answer. */
+static void test_link_answer_two_gateway_addresses(void)
+{
+    order(0, DEVICE, 1, 1);
+    gateway_host = 3;
+    order(1, OTHER_DEVICE, 1, 1);
+    answer(10, 1, DLS_TX_ACCEPTED);
+    expect_state(0, DLS_ORDER_WAITING, 0);
+    expect_state(1, DLS_ORDER_ANSWERED, DLS_TX_ACCEPTED);
+    gateway_host = 1;
+    answer(20, 1, DLS_TX_TOO_LATE);
+    expect_state(0, DLS_ORDER_ANSWERED, DLS_TX_TOO_LATE);
+}
+
+static void test_link_answer_other_server_port(void)
+{
+    order(0, DEVICE, 1, 1);
+    server_port = 1701;
+    answer(10, 1, DLS_TX_ACCEPTED);
+    expect_state(0, DLS_ORDER_WAITING, 0);
+    TEST_ASSERT_EQUAL_UINT64(1, linker.answers_without_order);
+}
+
+/* All the 16 bytes of an IPv6 address count, on the two sides. */
+static void test_link_answer_ipv6(void)
+{
+    address_len = 16;
+    order(0, DEVICE, 1, 1);
+    gateway_host = 3;
+    answer(10, 1, DLS_TX_ACCEPTED);
+    gateway_host = 1;
+    server_byte = 3;
+    answer(20, 1, DLS_TX_ACCEPTED);
+    server_byte = 2;
+    expect_state(0, DLS_ORDER_WAITING, 0);
+    answer(30, 1, DLS_TX_TOO_LATE);
+    expect_state(0, DLS_ORDER_ANSWERED, DLS_TX_TOO_LATE);
+}
+
 /* Another token, a second answer, and an answer before each order. */
 static void test_link_answer_without_order(void)
 {
@@ -504,13 +552,28 @@ static void test_link_last_refused_counts(void)
     expect_class(0, DLS_CLASS_LOST, false);
 }
 
+/* The clock goes back: "first" and "last" are positions in the capture, not times. */
+static void test_link_position_not_time(void)
+{
+    uplink(100, DEVICE, 100);
+    uplink(50, DEVICE, 100);
+    order(200, DEVICE, 100 + S, 1);
+    expect_uplink_of(0, 1);
+    answer(210, 1, DLS_TX_ACCEPTED);
+    order(150, DEVICE, 100 + S, 2);
+    answer(160, 2, DLS_TX_ACCEPTED);
+    finish_at(10 * S);
+    expect_uplink_of(1, 1);
+    TEST_ASSERT_EQUAL_UINT32(0, linker.uplinks[1].order[DLS_WINDOW_RX1]);
+}
+
 /* --- Margin ------------------------------------------------------------- */
 
 static int64_t margin_of(uint32_t tmst, uint32_t lead, int64_t arrival)
 {
     restart(S);
     uplink(5, DEVICE, tmst);
-    order(5 + arrival, DEVICE, tmst + lead, 1);
+    order(5 + arrival, DEVICE, dls_tmst_add(tmst, (int32_t)lead), 1);
     expect_uplink_of(0, 0);
     TEST_ASSERT_EQUAL_INT64(arrival, dls_order_arrival(&linker, &linker.orders[0]));
     return dls_order_margin(&linker, &linker.orders[0]);
@@ -534,6 +597,18 @@ static void test_margin_wrap(void)
 {
     TEST_ASSERT_EQUAL_INT64(657500, margin_of(UINT32_MAX, S, 300000));
     TEST_ASSERT_EQUAL_INT64(657500, margin_of(UINT32_MAX - S, 2 * S, 1300000));
+}
+
+/* R = 5 s and m = 200 ms: 5000 - 200 - 300 ms for RX1, 6000 - 200 - 1400 ms for RX2. */
+static void test_margin_other_parameters(void)
+{
+    restart(5 * S);
+    linker.lead_time_us = 200000;
+    uplink(0, DEVICE, 100);
+    order(300000, DEVICE, 100 + 5 * S, 1);
+    order(1400000, DEVICE, 100 + 6 * S, 2);
+    TEST_ASSERT_EQUAL_INT64(4500000, dls_order_margin(&linker, &linker.orders[0]));
+    TEST_ASSERT_EQUAL_INT64(4400000, dls_order_margin(&linker, &linker.orders[1]));
 }
 
 /* --- Classes ------------------------------------------------------------ */
@@ -682,6 +757,15 @@ static void test_class_rx2_refused_closes(void)
     expect_class(0, DLS_CLASS_LOST, false);
 }
 
+/* The first order for RX2 is refused, but the one that counts has no answer: still open. */
+static void test_class_open_second_rx2(void)
+{
+    exchange(DLS_TX_TOO_LATE, DLS_TX_TOO_LATE);
+    order(45, DEVICE, 100 + 2 * S, 2);
+    finish_at(50);
+    expect_class(0, DLS_CLASS_LOST, true);
+}
+
 /* --- Busy radio --------------------------------------------------------- */
 
 #define SF7_TIME 41216 /* time on air of the orders of this file: SF7BW125, 12 bytes */
@@ -691,7 +775,7 @@ static void transmit(int64_t time_us, uint32_t dev_addr)
 {
     uint32_t tmst = (uint32_t)time_us;
     uplink(time_us, dev_addr, tmst);
-    order(time_us + 10, dev_addr, tmst + S, 1);
+    order(time_us + 10, dev_addr, dls_tmst_add(tmst, S), 1);
     answer(time_us + 20, 1, DLS_TX_ACCEPTED);
 }
 
@@ -734,13 +818,13 @@ static void test_busy_chain(void)
     expect_busy(3, true);
 }
 
-/* With the same start, the order that was captured first is transmitted. */
+/* With the same start, the order that was captured first is transmitted, also with a later time. */
 static void test_busy_same_start(void)
 {
     uplink(0, DEVICE, 100);
     uplink(0, OTHER_DEVICE, 100);
-    order(10, OTHER_DEVICE, 100 + S, 1);
-    order(11, DEVICE, 100 + S, 2);
+    order(11, OTHER_DEVICE, 100 + S, 1);
+    order(10, DEVICE, 100 + S, 2);
     answer(20, 1, DLS_TX_ACCEPTED);
     answer(21, 2, DLS_TX_ACCEPTED);
     finish_at(10 * S);
@@ -833,7 +917,13 @@ int main(void)
     RUN_TEST(test_link_answer_closes_very_old);
     RUN_TEST(test_link_answer_10s_limit);
     RUN_TEST(test_link_answer_other_address);
+    RUN_TEST(test_link_answer_two_gateway_addresses);
+    RUN_TEST(test_link_answer_other_server_port);
+    RUN_TEST(test_link_answer_ipv6);
     RUN_TEST(test_link_answer_without_order);
+    RUN_TEST(test_link_position_not_time);
+    RUN_TEST(test_margin_other_parameters);
+    RUN_TEST(test_class_open_second_rx2);
     RUN_TEST(test_link_first_accepted_counts);
     RUN_TEST(test_link_second_accepted_counts);
     RUN_TEST(test_link_answers_after_two_orders);

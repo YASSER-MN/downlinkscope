@@ -75,11 +75,28 @@ static void link_message(struct dls_linker *linker, int64_t time_us,
     }
 }
 
-/* The number of answers in the sequence. */
-static uint64_t link_sequence(struct dls_linker *linker, const uint8_t *data, size_t size)
+/* What the messages contain, counted without the linker. */
+struct totals {
+    uint64_t packets; /* in PUSH_DATA */
+    uint64_t orders;
+    uint64_t answers;
+    uint64_t accepting; /* the answers that accept an order */
+};
+
+static void count_message(struct totals *totals, const struct dls_semtech_msg *msg)
+{
+    totals->packets += msg->type == DLS_PUSH_DATA ? msg->n_packets : 0;
+    totals->orders += msg->type == DLS_PULL_RESP ? 1 : 0;
+    if (msg->type == DLS_TX_ACK) {
+        totals->answers++;
+        totals->accepting += msg->tx_result == DLS_TX_ACCEPTED ? 1 : 0;
+    }
+}
+
+static struct totals link_sequence(struct dls_linker *linker, const uint8_t *data, size_t size)
 {
     static struct dls_semtech_msg msg;
-    uint64_t answers = 0;
+    struct totals totals = {0};
     int64_t time_us = INT64_C(1798117200000000);
     while (size >= 2) {
         size_t len = ((size_t)(data[0] & 15) << 8) | data[1];
@@ -89,14 +106,14 @@ static uint64_t link_sequence(struct dls_linker *linker, const uint8_t *data, si
         len = len < size ? len : size;
         if (dls_semtech_decode(data, len, &msg) == DLS_SEMTECH_OK) {
             link_message(linker, time_us, &msg);
-            answers += msg.type == DLS_TX_ACK ? 1 : 0;
+            count_message(&totals, &msg);
         } else {
             dls_linker_datagram(linker, time_us);
         }
         data += len;
         size -= len;
     }
-    return answers;
+    return totals;
 }
 
 static bool window_accepted(const struct dls_linker *linker, const struct dls_uplink *uplink,
@@ -121,7 +138,7 @@ static enum dls_class expected_class(const struct dls_linker *linker,
     return has_order ? DLS_CLASS_LOST : DLS_CLASS_NO_ORDER;
 }
 
-static void check_uplinks(const struct dls_linker *linker)
+static void check_uplinks(const struct dls_linker *linker, const struct totals *totals)
 {
     size_t counts[DLS_CLASS_COUNT] = {0};
     for (size_t i = 0; i < linker->n_uplinks; i++) {
@@ -141,22 +158,28 @@ static void check_uplinks(const struct dls_linker *linker)
                     counts[DLS_CLASS_NO_ORDER] ==
                 linker->n_uplinks,
             "the four counts add up to the uplinks");
+    require(linker->n_uplinks + linker->bad_crc + linker->not_uplink == totals->packets,
+            "each packet is an uplink or is counted as not used");
 }
 
 /* Each answer went to exactly one order, or to none. */
-static void check_orders(const struct dls_linker *linker, uint64_t answers)
+static void check_orders(const struct dls_linker *linker, const struct totals *totals)
 {
     uint64_t answered = 0;
+    uint64_t accepted = 0;
     uint64_t without_uplink = 0;
     for (size_t i = 0; i < linker->n_orders; i++) {
         const struct dls_order *order = &linker->orders[i];
         answered += order->state == DLS_ORDER_ANSWERED ? 1 : 0;
+        accepted += dls_order_accepted(order) ? 1 : 0;
         without_uplink += order->uplink == DLS_NO_INDEX ? 1 : 0;
         require(!dls_order_accepted(order) || order->state == DLS_ORDER_ANSWERED,
                 "an accepted order has an answer");
         require(!order->radio_busy || dls_order_accepted(order), "a busy radio needs an order");
     }
-    require(answered + linker->answers_without_order == answers, "number of answers");
+    require(linker->n_orders == totals->orders, "number of orders");
+    require(answered + linker->answers_without_order == totals->answers, "number of answers");
+    require(accepted <= totals->accepting, "each accepted order has its own accepting answer");
     require(without_uplink == linker->orders_without_uplink, "orders without an uplink");
 }
 
@@ -168,10 +191,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         require(out != NULL, "/dev/null");
     }
     struct dls_linker linker = {.lead_time_us = 42500, .rx1_delay_us = 1000000};
-    uint64_t answers = link_sequence(&linker, data, size);
+    struct totals totals = link_sequence(&linker, data, size);
     require(dls_linker_finish(&linker), "memory");
-    check_uplinks(&linker);
-    check_orders(&linker, answers);
+    check_uplinks(&linker, &totals);
+    check_orders(&linker, &totals);
     dls_report_csv(&linker, out);
     require(dls_report_summary(&linker, out), "memory");
     dls_linker_free(&linker);
