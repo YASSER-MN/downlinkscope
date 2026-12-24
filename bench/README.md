@@ -137,7 +137,7 @@ bench/bench.sh up                   # uses the private engine
 Rules for a measurement on a laptop:
 
 - disconnect the VPN: its routes can contain the network `10.10.0.0/16`;
-- stop Docker Desktop, so that the ports 8080 and 1883 are free;
+- stop Docker Desktop: it uses memory and processor time;
 - connect the power supply and disable the sleep mode.
 
 `sudo bench/engine.sh remove` deletes the engine and its data.
@@ -155,15 +155,22 @@ python3 bench/probe.py --server 127.0.0.1 --stat
 
 ## Web interface
 
-The web interface listens on `127.0.0.1:8080` of the bench host only. From
-another computer, open an SSH tunnel:
+The web interface listens on `http://10.10.3.10:8080`. Only the bench host
+can reach this address: the containers publish no TCP port. From another
+computer, open an SSH tunnel, then open `http://127.0.0.1:8080`:
 
 ```sh
-ssh -L 8080:127.0.0.1:8080 <user>@<bench-host>
+ssh -L 8080:10.10.3.10:8080 <user>@<bench-host>
 ```
 
-Then open `http://127.0.0.1:8080`. The first login is `admin` / `admin`.
-Change this password immediately.
+On WSL 2, the browser of Windows needs a forward (package `socat`), then open
+`http://127.0.0.1:18080`:
+
+```sh
+socat TCP-LISTEN:18080,bind=127.0.0.1,reuseaddr,fork TCP:10.10.3.10:8080
+```
+
+The first login is `admin` / `admin`. Change this password immediately.
 
 ## Loss setting
 

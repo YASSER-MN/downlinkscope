@@ -7,7 +7,10 @@
 #   - exact image versions for the two ChirpStack components;
 #   - no Basics Station bridge and no REST API (not used by the bench);
 #   - UDP 1700 is published only on the address of the bench network;
-#   - the web interface and MQTT are published only on 127.0.0.1;
+#   - no TCP port is published. The web interface and MQTT have a fixed
+#     address on the private network of the containers, so a program of the
+#     host cannot conflict with them. On WSL 2 with the mirrored network, the
+#     ports that Windows uses are also occupied in Linux;
 #   - no automatic restart, so nothing starts again without a command;
 #   - health checks on PostgreSQL and Redis. ChirpStack stops if the database
 #     is not ready, and the upstream file hides this with an automatic
@@ -37,8 +40,9 @@ services:
       - REDIS_HOST=redis
       - POSTGRESQL_HOST=postgres
       - CHIRPSTACK_API_SECRET=${CHIRPSTACK_API_SECRET:?run bench/bench.sh up}
-    ports:
-      - "127.0.0.1:8080:8080"
+    networks:
+      default:
+        ipv4_address: 10.10.3.10 # web interface and gRPC on port 8080
 
   chirpstack-gateway-bridge:
     image: chirpstack/chirpstack-gateway-bridge:4.1.2
@@ -87,10 +91,17 @@ services:
   mosquitto:
     image: eclipse-mosquitto:2
     restart: "no"
-    ports:
-      - "127.0.0.1:1883:1883"
+    networks:
+      default:
+        ipv4_address: 10.10.3.11 # MQTT on port 1883
     volumes:
       - ./configuration/mosquitto/config/:/mosquitto/config/:ro
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 10.10.3.0/24
 
 volumes:
   postgresqldata:

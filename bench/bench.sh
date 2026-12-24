@@ -24,7 +24,9 @@ readonly API_KEY_FILE="${BENCH_DIR}/.api_key"
 # functional test on a development computer. No delay experiment is possible then.
 readonly SERVER_IP="${DLS_SERVER_IP:-10.10.2.2}"
 export DLS_SERVER_IP="${SERVER_IP}"
-readonly UI_URL="http://127.0.0.1:8080"
+# Fixed address of the ChirpStack container (docker-compose.yml). The host
+# publishes no TCP port, so no other program can conflict with it.
+readonly UI_URL="http://10.10.3.10:8080"
 # The private engine of bench/engine.sh, on a computer with Docker Desktop.
 if [[ -S /run/dls-docker.sock ]]; then
     export DOCKER_HOST="unix:///run/dls-docker.sock" DOCKER_CONFIG="/opt/dls-docker/config"

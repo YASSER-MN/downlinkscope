@@ -247,7 +247,7 @@ def hex_string(length: int):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Create the DownlinkScope bench objects in ChirpStack.")
-    parser.add_argument("--server", default="127.0.0.1:8080", help="ChirpStack gRPC address (default: 127.0.0.1:8080)")
+    parser.add_argument("--server", default="10.10.3.10:8080", help="ChirpStack gRPC address (default: 10.10.3.10:8080)")
     parser.add_argument("--api-key-file", default=str(BENCH_DIR / ".api_key"), help="file with the API key")
     parser.add_argument("--tenant", default="ChirpStack", help="tenant name (default: ChirpStack)")
     parser.add_argument("--gateway-eui", type=hex_string(16), default="d15c000000000001", help="gateway EUI")
