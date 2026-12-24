@@ -1,0 +1,5 @@
+   0.000000 PUSH_DATA 10.10.1.2:40000 > 10.10.2.2:1700 token=abcd gw=d15c000000000001 tmst=4294967295 freq=868.100000 datr=SF7BW125 codr=4/5 crc=ok size=21 lorawan=CONFIRMED_UP addr=00d15000 fcnt=0 ack=0 port=1
+   0.001000 PUSH_ACK  10.10.2.2:1700 > 10.10.1.2:40000 token=abcd
+   0.002000 PULL_RESP 10.10.2.2:1700 > 10.10.1.2:40000 token=1234 tmst=999999 freq=868.100000 datr=SF7BW125 codr=4/5 size=12 lorawan=UNCONFIRMED_DOWN addr=00d15000 fcnt=0 ack=1 port=none
+   0.003000 TX_ACK    10.10.1.2:40000 > 10.10.2.2:1700 token=1234 gw=d15c000000000001 result=ACCEPTED
+downlinkscope: 4 datagrams, 0 malformed; 2 packets, 0 malformed
