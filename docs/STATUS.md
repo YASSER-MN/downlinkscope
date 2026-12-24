@@ -16,20 +16,23 @@ Last update: 24 December 2026.
 | Private Docker Engine for a WSL 2 bench (`bench/engine.sh`) | done, used on the laptop | the same entry |
 | Reference captures and a second reader (`tests/golden/`) | done | `tests/golden/README.md` |
 | Original Semtech queue in the simulated gateway, `R` and `N` as parameters | not started | |
-| Decoders: Semtech messages, base64, LoRaWAN header | done | 51 unit tests, `make fuzz` |
+| Decoders: Semtech messages, base64, LoRaWAN header | done | 53 unit tests, `make fuzz` |
 | Capture source and display (`-r`, `-i`, `-w`, `-v`) | done | `make test`: 7 reference captures equal byte for byte, 2000 random datagrams equal to the second reader, live capture with a stop directly after the last packet: 66 of 66 datagrams. Not yet run on the bench |
-| Linker, classes, CSV | not started | |
+| Linker, margin, classes, busy radio, CSV file, indicators (`-o`, `-s`, `-R`, `-m`) | done | 68 unit tests, `make fuzz` with sequences of datagrams. `make test`: the classes, the answers and the busy radio of the two real captures are equal to the log of the simulated gateway, and a live capture gives the CSV file of its own capture file. Not yet run on the bench |
+| CSV files of the reference captures from a second implementation (D8) | not started | |
 | Experiments and report | not started | |
 
 ## Next milestone: J2
 
-Milestone J1 (first captures) is reached. J2: `downlinkscope -v` reads a
-capture file and a live interface. Exit criterion:
+Milestone J1 (first captures) is reached. J2: `downlinkscope` measures the
+margin and the class of each uplink. Exit criterion:
 
 1. The output for each reference capture is equal, byte for byte, to the text
-   of the second reader.
-2. A live capture and the file that it writes give the same output.
-3. A stop signal loses no packet.
+   of the second implementation: reached for `-v`, not started for `-o`.
+2. A live capture and the file that it writes give the same output: reached.
+3. A stop signal loses no packet: reached.
+4. The classes are equal to the log of the simulated gateway for 4 delays, with
+   200 uplinks or more for each one (V1): not started.
 
 The requirements are in `docs/spec/SPEC.md`.
 

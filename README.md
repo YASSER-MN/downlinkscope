@@ -18,8 +18,8 @@ Academic project, course "Administration réseau", M2 GLIA, ISIMA
 |---|---|---|
 | v0.1 | Project skeleton, build, tests, CI, `tmst` counter arithmetic | done |
 | v0.2 | Test bench: network namespaces with `netem`, ChirpStack v4, provisioning | done |
-| J1 | First answers from ChirpStack in RX1 and RX2, reference captures | planned |
-| J2 | Capture, decoding, linking, timing margin, CSV export, validation | planned |
+| J1 | First answers from ChirpStack in RX1 and RX2, reference captures | done |
+| J2 | Capture, decoding, linking, timing margin, CSV export, validation | in progress, see `docs/STATUS.md` |
 | J3 | Experiments with `tc netem` and report | planned |
 
 ## Requirements
@@ -54,6 +54,7 @@ the test prints `SKIPPED`.
 build/downlinkscope -r FILE -v              # read a capture file (no root rights)
 sudo build/downlinkscope -i gw0 -v          # capture on an interface, stop with Ctrl-C
 sudo build/downlinkscope -i gw0 -w FILE -v  # the same, and store the packets in FILE
+build/downlinkscope -r FILE -s -o FILE.csv  # indicators, and one CSV line for each uplink
 ```
 
 Without `sudo`, give the right to capture one time:
@@ -73,8 +74,71 @@ answer of the gateway, which refuses the order because it comes too late.
 Section 8 of `docs/spec/SPEC.md` defines each field, each error name and the
 exit codes.
 
+### Classes and margin
+
+`-o FILE` writes a CSV file and `-s` writes the indicators, both at the end of
+the capture. They also work with `-i`. The server can send two orders for one
+uplink: for the receive window RX1, which opens `R` seconds after the uplink,
+and for RX2, one second later.
+
+| Class | Meaning |
+|---|---|
+| `RX1` | the gateway accepted the order for RX1 |
+| `RX2` | it did not, but it accepted the order for RX2 |
+| `LOST` | there was at least one order, and the gateway accepted none |
+| `NO_ORDER` | no order for this uplink is in the capture |
+
+"Accepted" means that the order is in the queue of the gateway. The column
+`radio_busy` is 1 if the program calculates that the radio was still busy with
+another order: the gateway then drops the order without a message.
+
+The margin says how early the order came: the time from the uplink to the
+window, minus `m` (the time that the gateway needs before a transmission),
+minus the time from the uplink to the order. Above 0, the order comes in time.
+`R` and `m` are not in the packets, so give them to the program if the values
+are not the usual ones: `-R SECONDS` (1 to 15, default 1) and `-m MS` (default
+42.5).
+
+Example: `build/downlinkscope -r tests/golden/smoke-d380.pcap -o run.csv -s`,
+with a delay of 380 ms in each direction. Each order for RX1 comes about 145 ms
+too late, and each order for RX2 comes in time. The first two lines of
+`run.csv`:
+
+```
+time_s,gateway,dev_addr,f_cnt,confirmed,tmst,freq_mhz,datr,size,class,complete,rx1_arrival_ms,rx1_margin_ms,rx1_answer,rx2_arrival_ms,rx2_margin_ms,rx2_answer,radio_busy,m_ms,rx1_delay_s
+5.507461,d15c000000000001,00d15000,0,1,1861599964,868.100000,SF7BW125,21,RX2,1,1101.160,-143.660,TOO_EARLY,1863.535,93.965,NONE,0,42.500,1
+```
+
+A part of the indicators:
+
+```
+Uplinks: 10, confirmed: 10, open at the end: 0
+
+Confirmed uplinks (R = 1 s, m = 42.500 ms)
+  RX1                          0    0.0 %
+  RX2                         10  100.0 %
+  LOST                         0    0.0 %
+  NO_ORDER                     0    0.0 %
+
+Margin of the orders in ms
+          orders        min        5 %       50 %       95 %        max
+  RX1         10   -146.666   -146.666   -144.780   -136.177   -136.177
+  RX2         10     89.637     89.637     93.302    101.484    101.484
+
+Sign of the margin equal to the answer: 20 of 20
+```
+
+An uplink is "open" if the capture ends before its window RX2: its class can
+still change, so the rates do not count it. If the last lines do not say that
+the sign of each margin is equal to the answer, `m` is not the value of this
+gateway. Sections 9 to 11 of `docs/spec/SPEC.md` define each rule and each
+column.
+
 Limits:
 
+- An uplink that two gateways receive gives two lines, one for each gateway.
+- The program keeps all the uplinks and orders in memory until the end, only
+  with `-o` or `-s`.
 - The filter `udp port 1700` reads the captured bytes. If another program
   stored so few bytes of a frame that the UDP ports are not in the file, the
   frame is not counted, also not as `TRUNCATED`.
