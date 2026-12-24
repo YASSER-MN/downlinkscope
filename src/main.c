@@ -9,12 +9,14 @@
 #include "dls/version.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <getopt.h>
 #include <pcap/pcap.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 #define PROGRAM "downlinkscope"
 #define EXIT_USAGE 2
@@ -117,9 +119,11 @@ static void on_stop_signal(int number)
 
 /*
  * SA_RESTART: without it, a signal during a write to a slow output makes the
- * write fail, and stdio loses the lines. libpcap waits in poll(), which returns
- * after a signal with SA_RESTART too. A signal that was ignored gets the
- * handler too: a shell ignores SIGINT for a program that it starts with "&".
+ * write fail, and stdio loses the lines. In a live capture, libpcap waits in
+ * poll(), which returns after a signal with SA_RESTART too. Limit: with -r on a
+ * pipe that gives no data, the stop comes only with the next data.
+ * A signal that was ignored gets the handler too: a shell ignores SIGINT for a
+ * program that it starts with "&".
  */
 static void set_stop_handler(void (*handler)(int))
 {
@@ -218,8 +222,25 @@ static int run(const struct options *options)
     return success ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
+/*
+ * If the caller closed one of the descriptors 0 to 2, the packet socket gets its
+ * number, and the text of the program goes out on the network. So fill them. The
+ * mode is "read only": a write fails, as with a closed output.
+ */
+static bool fill_standard_descriptors(void)
+{
+    int descriptor = 0;
+    do {
+        descriptor = open("/dev/null", O_RDONLY | O_CLOEXEC);
+    } while (descriptor >= 0 && descriptor <= STDERR_FILENO);
+    return descriptor >= 0 && close(descriptor) == 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (!fill_standard_descriptors()) {
+        return EXIT_FAILURE;
+    }
     static char name[] = PROGRAM; /* getopt_long() writes it before its errors */
     struct options options = {0};
     if (argc > 0) {

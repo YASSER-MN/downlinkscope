@@ -53,22 +53,30 @@ header() {
 
 # --- Live capture, in a private network namespace (see the end) ----------
 
-# start ARGUMENTS: start a capture on "lo". It is ready when its packet socket exists.
+# start ARGUMENTS: start a capture on "lo". The program installs the handler of
+# SIGTERM (bit 14 of SigCgt) after the opening, so it is ready when the bit is set.
 start() {
-    local try
+    local caught
     "${program}" -i lo "$@" 2>"${work}/err" &
     pid=$!
-    for try in {1..50}; do
-        [[ $(wc -l </proc/net/packet) -gt 1 ]] && break
-        sleep 0.1
+    for _ in {1..100}; do
+        caught="$(sed -n 's/^SigCgt:[[:space:]]*//p' "/proc/${pid}/status" 2>/dev/null || true)"
+        ((0x${caught:-0} & 0x4000)) && return
+        sleep 0.05
     done
-    [[ ${try} -lt 50 ]] || die "the program opens no capture: $(cat "${work}/err")"
-    sleep 0.2
+    die "the program is not ready: $(cat "${work}/err")"
 }
 
-# finish CODE NAME: wait for the end of the program.
+# finish CODE NAME: wait for the end of the program, 20 seconds at most.
 finish() {
     local state=0
+    for _ in {1..400}; do
+        kill -0 "${pid}" 2>/dev/null || break
+        sleep 0.05
+    done
+    if kill -s KILL "${pid}" 2>/dev/null; then
+        die "$2: the program does not stop"
+    fi
     wait "${pid}" || state=$?
     [[ ${state} -eq $1 ]] || die "$2: exit code ${state}, expected $1: $(cat "${work}/err")"
     count=$((count + 1))
@@ -76,6 +84,18 @@ finish() {
 
 replay() { # the 66 datagrams of this capture
     python3 "${golden}/replay.py" "${golden}/smoke-d380.pcap"
+}
+
+# send_short ADDRESS N: send N datagrams of one byte.
+send_short() {
+    python3 - "$1" "$2" <<'END'
+import socket
+import sys
+
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+    for _ in range(int(sys.argv[2])):
+        sender.sendto(b"x", (sys.argv[1], 1700))
+END
 }
 
 live_tests() {
@@ -116,7 +136,7 @@ live_tests() {
 
     # The disk becomes full only at the end: two datagrams stay in the buffer.
     start -w /dev/full
-    python3 -c 'import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); [s.sendto(b"x", ("127.0.0.1", 1700)) for _ in range(2)]'
+    send_short 127.0.0.1 2
     kill -s INT "${pid}"
     finish 1 "-w /dev/full, small file"
     last_line_is "2 datagrams, 2 malformed (SHORT 2); 0 packets, 0 malformed; 0 dropped by the kernel"
@@ -146,6 +166,37 @@ live_tests() {
     start -v >"${work}/closed"
     for _ in {1..3}; do replay; done
     finish 1 "the reader of the output stops"
+
+    # The standard output is closed at the start. Its number must not go to the
+    # packet socket: the text would go out on the network (T13).
+    start -v >&-
+    [[ $(readlink "/proc/${pid}/fd/1") == "/dev/null" ]] || die "closed output: the descriptor 1 is $(readlink "/proc/${pid}/fd/1")"
+    replay
+    kill -s INT "${pid}" 2>/dev/null || true
+    finish 1 "closed output"
+
+    # The interface goes down: the capture waits, and a stop is normal.
+    start -v >"${work}/out"
+    replay
+    ip link set lo down
+    sleep 0.3
+    kill -s INT "${pid}" 2>/dev/null || true
+    finish 0 "interface down"
+    [[ $(wc -l <"${work}/out") -eq 66 ]] || die "interface down: $(wc -l <"${work}/out") lines, expected 66"
+
+    # The interface disappears directly after the last packet: exit code 1, but
+    # the packets that the kernel still holds are in the output.
+    ip link add test0 type veth peer name test1
+    ip address add 192.0.2.1/24 dev test0
+    ip link set test1 up
+    ip link set test0 up
+    ip neighbour replace 192.0.2.2 lladdr 02:00:00:00:00:02 dev test0
+    start -i test0 -v >"${work}/out" # the last -i counts
+    send_short 192.0.2.2 20
+    ip link delete test0
+    finish 1 "interface deleted"
+    [[ $(wc -l <"${work}/out") -eq 20 ]] || die "interface deleted: $(wc -l <"${work}/out") lines, expected 20: $(cat "${work}/err")"
+    [[ $(wc -l <"${work}/err") -eq 2 ]] || die "interface deleted: $(cat "${work}/err")"
 
     echo "cli: ${count} calls with a live capture: PASS"
 }
@@ -207,6 +258,40 @@ run 1 -r "${work}/cut" -v
 head -n 43 "${good%.pcap}.verbose.txt" | cmp - "${work}/out" || die "a packet before the cut is not in the output"
 [[ $(wc -l <"${work}/err") -eq 2 ]] || die "a file that is cut: $(cat "${work}/err")"
 last_line_is "43 datagrams, 0 malformed; 20 packets, 0 malformed"
+
+# A file with nanoseconds (another magic number): 1000 ns are 1 us.
+{
+    printf '\x4d\x3c\xb2\xa1'
+    tail -c +5 "${golden}/link-raw.pcap"
+} >"${work}/nano"
+run 0 -r "${work}/nano" -v
+[[ $(cut -c 1-11 "${work}/out" | tr -d ' \n') == "0.0000000.0000010.0000020.000003" ]] || die "nanoseconds: $(cat "${work}/out")"
+
+# A pcapng file has times of 64 bits. The largest one does not fit in the program.
+python3 -B - "${golden}" >"${work}/far" <<'END'
+import struct
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import make_samples as samples
+
+
+def block(kind, body):
+    body += bytes(-len(body) % 4)
+    size = struct.pack("<I", len(body) + 12)
+    return struct.pack("<I", kind) + size + body + size
+
+
+frame = samples.ipv4(samples.semtech(samples.PULL_ACK), to_server=False)
+data = block(0x0A0D0D0A, struct.pack("<IHHq", 0x1A2B3C4D, 1, 0, -1)) + block(1, struct.pack("<HHI", samples.RAW, 0, 262144))
+for time in (1000000, 2**64 - 1):
+    data += block(6, struct.pack("<IIIII", 0, time >> 32, time & 0xFFFFFFFF, len(frame), len(frame)) + frame)
+sys.stdout.buffer.write(data)
+END
+run 1 -r "${work}/far" -v
+[[ $(wc -l <"${work}/out") -eq 1 ]] || die "impossible time: $(cat "${work}/out")"
+grep -q "impossible time" "${work}/err" || die "impossible time: $(cat "${work}/err")"
+last_line_is "1 datagrams, 0 malformed; 0 packets, 0 malformed"
 
 # The output fails: a full disk, and a pipe that is closed.
 for arguments in "-r ${good} -v" "--help"; do

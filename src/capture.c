@@ -18,12 +18,14 @@
 #define READ_TIMEOUT_MS 100
 /* The largest IPv6 packet with the largest link header: no datagram is cut. */
 #define SNAPSHOT_LENGTH (65535 + 40 + 20)
+#define MAX_SECONDS 253402300799 /* the end of the year 9999 */
 
 struct dls_capture {
     pcap_t *pcap;
     enum dls_link link;
     bool live;
-    bool draining;         /* a stop came: read what the kernel still holds */
+    bool draining;         /* a stop or an error came: read what the kernel still holds */
+    bool failed;           /* libpcap gave an error, and its text is in error */
     pcap_dumper_t *dumper; /* file of dls_capture_write_to(), or NULL */
     char error[PCAP_ERRBUF_SIZE];
 };
@@ -193,19 +195,17 @@ static bool start_drain(struct dls_capture *capture)
 /* A result of pcap_next_ex() without a packet. PACKET means: read again. */
 static enum dls_capture_status after_no_packet(struct dls_capture *capture, int result)
 {
-    if (result == 0) { /* timeout. In the drain: the kernel has no more packets */
-        return capture->draining ? DLS_CAPTURE_END : DLS_CAPTURE_PACKET;
+    if (result != 0 && result != PCAP_ERROR_BREAK && !capture->failed) {
+        keep_error(capture, pcap_geterr(capture->pcap)); /* the first error is the cause */
+        capture->failed = true;
     }
-    if (result != PCAP_ERROR_BREAK) {
-        keep_error(capture, pcap_geterr(capture->pcap));
-        return DLS_CAPTURE_ERROR;
+    if (!capture->live || (capture->draining && result != PCAP_ERROR_BREAK)) {
+        return capture->failed ? DLS_CAPTURE_ERROR : DLS_CAPTURE_END;
     }
-    if (!capture->live) { /* the end of the file, or a stop */
-        return DLS_CAPTURE_END;
-    }
-    if (capture->draining) { /* one more signal */
+    if (result == 0 || capture->draining) { /* a timeout, or one more signal in the drain */
         return DLS_CAPTURE_PACKET;
     }
+    /* A stop, or the interface disappeared: the kernel can still hold a block. */
     return start_drain(capture) ? DLS_CAPTURE_PACKET : DLS_CAPTURE_ERROR;
 }
 
@@ -222,6 +222,11 @@ enum dls_capture_status dls_capture_next(struct dls_capture *capture, struct dls
         if (status != DLS_CAPTURE_PACKET) {
             return status;
         }
+    }
+    /* A pcapng file can have any 64-bit time. In this range, no calculation overflows. */
+    if (header->ts.tv_sec < -MAX_SECONDS || header->ts.tv_sec > MAX_SECONDS) {
+        keep_error(capture, "a packet has an impossible time");
+        return DLS_CAPTURE_ERROR;
     }
     if (capture->dumper != NULL) {
         pcap_dump((u_char *)capture->dumper, header, bytes);

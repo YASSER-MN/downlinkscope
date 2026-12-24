@@ -51,7 +51,8 @@ enum dls_link dls_capture_link(const struct dls_capture *capture);
 /*
  * Wait for the next packet and give it. After END or ERROR, there are no more
  * packets. After a stop, a live capture gives all the packets that the kernel
- * received before, then END. A failed write to the file of
+ * received before, then END. If the interface disappears, it does the same,
+ * then gives ERROR. A failed write to the file of
  * dls_capture_write_to() gives END too, and dls_capture_close() reports it.
  */
 enum dls_capture_status dls_capture_next(struct dls_capture *capture, struct dls_captured *packet);

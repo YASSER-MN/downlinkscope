@@ -73,9 +73,13 @@ answer of the gateway, which refuses the order because it comes too late.
 Section 8 of `docs/spec/SPEC.md` defines each field, each error name and the
 exit codes.
 
-Limit: the filter `udp port 1700` reads the captured bytes. If another program
-stored so few bytes of a frame that the UDP ports are not in the file, the
-frame is not counted, also not as `TRUNCATED`.
+Limits:
+
+- The filter `udp port 1700` reads the captured bytes. If another program
+  stored so few bytes of a frame that the UDP ports are not in the file, the
+  frame is not counted, also not as `TRUNCATED`.
+- If `-r` reads a pipe that gives no data, a stop signal has an effect only
+  when the next data comes.
 
 ## Repository layout
 
