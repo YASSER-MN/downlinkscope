@@ -1,0 +1,345 @@
+/*
+ * report.c - the CSV file (option -o) and the indicators (option -s).
+ *
+ * The numbers are calculated without "double": the texts are exact.
+ */
+#include "dls/report.h"
+
+#include "dls/tmst.h"
+
+#include <ctype.h>
+#include <inttypes.h>
+#include <stdlib.h>
+
+#define NUMBER_TEXT 32
+
+/* Microseconds as seconds with 6 decimals, or as milliseconds with 3. */
+static const char *decimal(char *text, int64_t value_us, uint64_t unit, int decimals)
+{
+    uint64_t size = value_us < 0 ? 0 - (uint64_t)value_us : (uint64_t)value_us;
+    snprintf(text, NUMBER_TEXT, "%s%" PRIu64 ".%0*" PRIu64, value_us < 0 ? "-" : "", size / unit,
+             decimals, size % unit);
+    return text;
+}
+
+static const char *milliseconds(char *text, int64_t value_us)
+{
+    return decimal(text, value_us, 1000, 3);
+}
+
+/* The order that counts for this window, or NULL. */
+static const struct dls_order *order_of(const struct dls_linker *linker,
+                                        const struct dls_uplink *uplink, enum dls_window window)
+{
+    uint32_t index = uplink->order[window];
+    return index != DLS_NO_INDEX ? &linker->orders[index] : NULL;
+}
+
+/* --- CSV file ----------------------------------------------------------- */
+
+/* The program never calls setlocale(), so isalnum() knows only the ASCII letters and digits. */
+static bool is_plain(char c)
+{
+    return isalnum((unsigned char)c) || c == ' ' || c == '_' || c == '.';
+}
+
+/* A text of the network cannot end the column, and cannot start a formula. */
+static void write_escaped(FILE *out, const char *text)
+{
+    for (; *text != '\0'; text++) {
+        if (is_plain(*text)) {
+            fputc(*text, out);
+        } else {
+            fprintf(out, "\\x%02x", (unsigned char)*text);
+        }
+    }
+}
+
+static void write_answer(FILE *out, const struct dls_order *order)
+{
+    if (order->state != DLS_ORDER_ANSWERED) {
+        fputs("NO_TX_ACK", out);
+    } else if (order->result != DLS_TX_ACCEPTED) {
+        write_escaped(out, order->text);
+    } else if (order->warning != DLS_TX_ACCEPTED) {
+        fputs("warn:", out);
+        write_escaped(out, order->text);
+    } else {
+        fputs("NONE", out);
+    }
+}
+
+/* "arrival,margin,answer," */
+static void write_order(FILE *out, const struct dls_linker *linker, const struct dls_order *order)
+{
+    char arrival[NUMBER_TEXT];
+    char margin[NUMBER_TEXT];
+    if (order == NULL) {
+        fputs(",,,", out);
+        return;
+    }
+    fprintf(out, "%s,%s,", milliseconds(arrival, dls_order_arrival(linker, order)),
+            milliseconds(margin, dls_order_margin(linker, order)));
+    write_answer(out, order);
+    fputc(',', out);
+}
+
+/* The columns "time_s" to "size". */
+static void write_uplink(FILE *out, const struct dls_linker *linker,
+                         const struct dls_uplink *uplink)
+{
+    char text[NUMBER_TEXT];
+    fprintf(out, "%s,", decimal(text, uplink->time_us - linker->first_us, DLS_US_PER_S, 6));
+    for (size_t i = 0; i < sizeof uplink->gateway; i++) {
+        fprintf(out, "%02x", uplink->gateway[i]);
+    }
+    fprintf(out, ",%08" PRIx32 ",%u,%d,%" PRIu32 ",%s,", uplink->dev_addr, uplink->f_cnt,
+            uplink->confirmed, uplink->tmst, decimal(text, uplink->freq_hz, 1000000, 6));
+    if (uplink->modu == DLS_MODU_LORA) {
+        fprintf(out, "SF%uBW%u", uplink->sf, uplink->bw_khz);
+    } else {
+        fprintf(out, "FSK%" PRIu32, uplink->fsk_bps);
+    }
+    fprintf(out, ",%u,", uplink->size);
+}
+
+/* The order that gives the class was accepted, but the radio was busy. */
+static bool met_busy_radio(const struct dls_linker *linker, const struct dls_uplink *uplink)
+{
+    if (uplink->class != DLS_CLASS_RX1 && uplink->class != DLS_CLASS_RX2) {
+        return false;
+    }
+    enum dls_window window = uplink->class == DLS_CLASS_RX1 ? DLS_WINDOW_RX1 : DLS_WINDOW_RX2;
+    const struct dls_order *order = order_of(linker, uplink, window);
+    return order != NULL && order->radio_busy;
+}
+
+static const char *const class_names[DLS_CLASS_COUNT] = {
+    [DLS_CLASS_RX1] = "RX1",
+    [DLS_CLASS_RX2] = "RX2",
+    [DLS_CLASS_LOST] = "LOST",
+    [DLS_CLASS_NO_ORDER] = "NO_ORDER",
+};
+
+void dls_report_csv(const struct dls_linker *linker, FILE *out)
+{
+    char lead_time[NUMBER_TEXT];
+    milliseconds(lead_time, linker->lead_time_us);
+    fputs("time_s,gateway,dev_addr,f_cnt,confirmed,tmst,freq_mhz,datr,size,class,complete,"
+          "rx1_arrival_ms,rx1_margin_ms,rx1_answer,rx2_arrival_ms,rx2_margin_ms,rx2_answer,"
+          "radio_busy,m_ms,rx1_delay_s\n",
+          out);
+    for (size_t i = 0; i < linker->n_uplinks; i++) {
+        const struct dls_uplink *uplink = &linker->uplinks[i];
+        write_uplink(out, linker, uplink);
+        fprintf(out, "%s,%d,", class_names[uplink->class], !uplink->open);
+        write_order(out, linker, order_of(linker, uplink, DLS_WINDOW_RX1));
+        write_order(out, linker, order_of(linker, uplink, DLS_WINDOW_RX2));
+        fprintf(out, "%d,%s,%" PRIu32 "\n", met_busy_radio(linker, uplink), lead_time,
+                linker->rx1_delay_us / DLS_US_PER_S);
+    }
+}
+
+/* --- Indicators: classes ------------------------------------------------ */
+
+/* One decimal, a half is rounded up. "-" for 0 of 0. */
+static const char *rate(char *text, uint64_t count, uint64_t total)
+{
+    if (total == 0) {
+        return "-";
+    }
+    uint64_t tenths = (2000 * count + total) / (2 * total);
+    snprintf(text, NUMBER_TEXT, "%" PRIu64 ".%" PRIu64, tenths / 10, tenths % 10);
+    return text;
+}
+
+static void write_classes(FILE *out, const struct dls_linker *linker)
+{
+    char text[NUMBER_TEXT];
+    uint64_t counts[DLS_CLASS_COUNT] = {0};
+    uint64_t confirmed = 0;
+    uint64_t open = 0;
+    for (size_t i = 0; i < linker->n_uplinks; i++) {
+        const struct dls_uplink *uplink = &linker->uplinks[i];
+        if (uplink->confirmed) {
+            confirmed++;
+            open += uplink->open ? 1 : 0;
+            counts[uplink->class] += uplink->open ? 0 : 1;
+        }
+    }
+    fprintf(out, "Uplinks: %zu, confirmed: %" PRIu64 ", open at the end: %" PRIu64 "\n\n",
+            linker->n_uplinks, confirmed, open);
+    fprintf(out, "Confirmed uplinks (R = %" PRIu32 " s, m = %s ms)\n",
+            linker->rx1_delay_us / DLS_US_PER_S, milliseconds(text, linker->lead_time_us));
+    for (size_t i = 0; i < DLS_CLASS_COUNT; i++) {
+        fprintf(out, "  %-22s%8" PRIu64 " %6s %%\n", class_names[i], counts[i],
+                rate(text, counts[i], confirmed - open));
+    }
+}
+
+/* --- Indicators: answers ------------------------------------------------ */
+
+/* The lines of the text, in this order. */
+enum answer_line {
+    LINE_NONE = 0,
+    LINE_WARNING,
+    LINE_TOO_LATE,
+    LINE_TOO_EARLY,
+    LINE_COLLISION_PACKET,
+    LINE_COLLISION_BEACON,
+    LINE_TX_FREQ,
+    LINE_TX_POWER,
+    LINE_GPS_UNLOCKED,
+    LINE_ANOTHER_TEXT,
+    LINE_NO_TX_ACK,
+    LINE_COUNT
+};
+
+static enum answer_line line_of(const struct dls_order *order)
+{
+    static const enum answer_line lines[] = {
+        [DLS_TX_ACCEPTED] = LINE_NONE,
+        [DLS_TX_TOO_LATE] = LINE_TOO_LATE,
+        [DLS_TX_TOO_EARLY] = LINE_TOO_EARLY,
+        [DLS_TX_COLLISION_PACKET] = LINE_COLLISION_PACKET,
+        [DLS_TX_COLLISION_BEACON] = LINE_COLLISION_BEACON,
+        [DLS_TX_FREQ] = LINE_TX_FREQ,
+        [DLS_TX_POWER] = LINE_TX_POWER,
+        [DLS_TX_GPS_UNLOCKED] = LINE_GPS_UNLOCKED,
+        [DLS_TX_UNKNOWN] = LINE_ANOTHER_TEXT,
+    };
+    if (order->state != DLS_ORDER_ANSWERED) {
+        return LINE_NO_TX_ACK;
+    }
+    if (order->result == DLS_TX_ACCEPTED && order->warning != DLS_TX_ACCEPTED) {
+        return LINE_WARNING;
+    }
+    return lines[order->result];
+}
+
+static void write_answers(FILE *out, const struct dls_linker *linker)
+{
+    static const char *const names[LINE_COUNT] = {
+        [LINE_NONE] = "NONE",
+        [LINE_WARNING] = "NONE with a warning",
+        [LINE_TOO_LATE] = "TOO_LATE",
+        [LINE_TOO_EARLY] = "TOO_EARLY",
+        [LINE_COLLISION_PACKET] = "COLLISION_PACKET",
+        [LINE_COLLISION_BEACON] = "COLLISION_BEACON",
+        [LINE_TX_FREQ] = "TX_FREQ",
+        [LINE_TX_POWER] = "TX_POWER",
+        [LINE_GPS_UNLOCKED] = "GPS_UNLOCKED",
+        [LINE_ANOTHER_TEXT] = "another text",
+        [LINE_NO_TX_ACK] = "no TX_ACK",
+    };
+    uint64_t counts[LINE_COUNT] = {0};
+    for (size_t i = 0; i < linker->n_orders; i++) {
+        counts[line_of(&linker->orders[i])]++;
+    }
+    fputs("\nAnswers to the orders\n", out);
+    for (size_t i = 0; i < LINE_COUNT; i++) {
+        fprintf(out, "  %-22s%8" PRIu64 "\n", names[i], counts[i]);
+    }
+}
+
+/* --- Indicators: margins ------------------------------------------------ */
+
+static int compare_margins(const void *left, const void *right)
+{
+    const int64_t *a = left;
+    const int64_t *b = right;
+    return (*a > *b) - (*a < *b);
+}
+
+/* Sorted margins of the orders that count. The array has place for one value of each uplink. */
+static size_t sort_margins(const struct dls_linker *linker, enum dls_window window,
+                           int64_t *margins)
+{
+    size_t count = 0;
+    for (size_t i = 0; i < linker->n_uplinks; i++) {
+        const struct dls_order *order = order_of(linker, &linker->uplinks[i], window);
+        if (order != NULL) {
+            margins[count++] = dls_order_margin(linker, order);
+        }
+    }
+    qsort(margins, count, sizeof *margins, compare_margins);
+    return count;
+}
+
+static void write_margins(FILE *out, const struct dls_linker *linker, enum dls_window window,
+                          int64_t *margins)
+{
+    static const size_t percents[] = {0, 5, 50, 95, 100}; /* 0: the smallest value */
+    size_t count = sort_margins(linker, window, margins);
+    fprintf(out, "  %-4s%10zu", window == DLS_WINDOW_RX1 ? "RX1" : "RX2", count);
+    for (size_t i = 0; i < sizeof percents / sizeof percents[0]; i++) {
+        char text[NUMBER_TEXT] = "-";
+        if (count > 0) {
+            size_t position = (percents[i] * count + 99) / 100; /* rounded up, from 1 */
+            milliseconds(text, margins[position > 0 ? position - 1 : 0]);
+        }
+        fprintf(out, "%11s", text);
+    }
+    fputc('\n', out);
+}
+
+/* --- Indicators: checks ------------------------------------------------- */
+
+/* The margin says something about these answers only. */
+static bool has_time_answer(const struct dls_order *order)
+{
+    return order->state == DLS_ORDER_ANSWERED &&
+           (order->result == DLS_TX_ACCEPTED || order->result == DLS_TX_TOO_LATE ||
+            order->result == DLS_TX_TOO_EARLY);
+}
+
+static void write_sign(FILE *out, const struct dls_linker *linker)
+{
+    uint64_t total = 0;
+    uint64_t equal = 0;
+    for (size_t i = 0; i < linker->n_uplinks * DLS_WINDOW_COUNT; i++) {
+        uint32_t index = linker->uplinks[i / DLS_WINDOW_COUNT].order[i % DLS_WINDOW_COUNT];
+        if (index != DLS_NO_INDEX && has_time_answer(&linker->orders[index])) {
+            const struct dls_order *order = &linker->orders[index];
+            total++;
+            equal += dls_order_accepted(order) == (dls_order_margin(linker, order) > 0) ? 1 : 0;
+        }
+    }
+    fprintf(out, "\nSign of the margin equal to the answer: %" PRIu64 " of %" PRIu64 "\n", equal,
+            total);
+}
+
+static void write_not_used(FILE *out, const struct dls_linker *linker)
+{
+    uint64_t busy = 0;
+    for (size_t i = 0; i < linker->n_orders; i++) {
+        busy += linker->orders[i].radio_busy ? 1 : 0;
+    }
+    fprintf(out, "Accepted orders with a busy radio: %" PRIu64 "\n", busy);
+    fprintf(out,
+            "Not used: %" PRIu64 " packets with a bad CRC, %" PRIu64
+            " packets that are not uplink data, %" PRIu64 " orders without an uplink, %" PRIu64
+            " TX_ACK without an order\n",
+            linker->bad_crc, linker->not_uplink, linker->orders_without_uplink,
+            linker->answers_without_order);
+}
+
+bool dls_report_summary(const struct dls_linker *linker, FILE *out)
+{
+    /* One more element: an allocation of 0 bytes can give NULL. */
+    int64_t *margins = reallocarray(NULL, linker->n_uplinks + 1, sizeof *margins);
+    if (margins == NULL) {
+        return false;
+    }
+    write_classes(out, linker);
+    write_answers(out, linker);
+    fputs("\nMargin of the orders in ms\n", out);
+    fprintf(out, "  %-4s%10s%11s%11s%11s%11s%11s\n", "", "orders", "min", "5 %", "50 %", "95 %",
+            "max");
+    write_margins(out, linker, DLS_WINDOW_RX1, margins);
+    write_margins(out, linker, DLS_WINDOW_RX2, margins);
+    write_sign(out, linker);
+    write_not_used(out, linker);
+    free(margins);
+    return true;
+}

@@ -5,7 +5,10 @@
 #include "dls/capture.h"
 #include "dls/datagram.h"
 #include "dls/display.h"
+#include "dls/link.h"
+#include "dls/report.h"
 #include "dls/semtech.h"
+#include "dls/tmst.h"
 #include "dls/version.h"
 
 #include <errno.h>
@@ -14,17 +17,25 @@
 #include <pcap/pcap.h>
 #include <signal.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define PROGRAM "downlinkscope"
+#define NO_MEMORY PROGRAM ": no memory\n"
 #define EXIT_USAGE 2
 
 struct options {
     const char *file;
     const char *interface;
     const char *write_file;
+    const char *csv_file;
+    uint32_t rx1_delay_us;
+    int64_t lead_time_us;
+    bool summary;
     bool verbose;
     bool help;
     bool version;
@@ -34,14 +45,20 @@ struct options {
 
 static void print_usage(void)
 {
-    printf("Usage: downlinkscope -r FILE [-v]\n"
-           "       downlinkscope -i NAME [-w FILE] [-v]\n"
+    printf("Usage: downlinkscope -r FILE [-v] [-s] [-o FILE] [-R SECONDS] [-m MS]\n"
+           "       downlinkscope -i NAME [-w FILE] [-v] [-s] [-o FILE] [-R SECONDS] [-m MS]\n"
            "Passive measurement of LoRaWAN downlink losses on the\n"
            "Semtech UDP link between a gateway and a network server.\n"
            "\n"
            "  -r, --read FILE       read the packets of a capture file\n"
            "  -i, --interface NAME  capture on this interface, until SIGINT or SIGTERM\n"
            "  -w, --write FILE      with -i: write the captured packets to this file\n"
+           "  -o, --output FILE     write one CSV line for each uplink to this file, at the end\n"
+           "  -s, --summary         write the indicators at the end\n"
+           "  -R, --rx1-delay SECONDS\n"
+           "                        delay of the window RX1, 1 to 15 (default 1)\n"
+           "  -m, --lead-time MS    time that the gateway needs before a transmission,\n"
+           "                        0 to 1000, up to 3 decimals (default 42.5)\n"
            "  -v, --verbose         write one line for each decoded packet\n"
            "  -h, --help            show this help and exit\n"
            "  -V, --version         show the version and exit\n");
@@ -68,37 +85,119 @@ static bool check_options(const struct options *options, const char *extra)
     return true;
 }
 
+/* Read 1 to max_digits digits (9 at most), and move *at after them. */
+static bool parse_digits(const char **at, size_t max_digits, uint32_t *value)
+{
+    size_t n = 0;
+    *value = 0;
+    while (n < max_digits && **at >= '0' && **at <= '9') {
+        *value = *value * 10 + (uint32_t)(**at - '0');
+        (*at)++;
+        n++;
+    }
+    return n > 0;
+}
+
+static bool parse_rx1_delay(const char *text, struct options *options)
+{
+    const char *at = text;
+    uint32_t seconds = 0;
+    if (!parse_digits(&at, 2, &seconds) || *at != '\0' || seconds < 1 || seconds > 15) {
+        fprintf(stderr, PROGRAM ": -R needs a whole number from 1 to 15, not '%s'\n", text);
+        return false;
+    }
+    options->rx1_delay_us = seconds * DLS_US_PER_S;
+    return true;
+}
+
+/* The decimals of a number of milliseconds, as microseconds: ".5" is 500. No decimals: 0. */
+static bool parse_decimals(const char *at, uint32_t *value_us)
+{
+    *value_us = 0;
+    if (*at == '\0') {
+        return true;
+    }
+    const char *start = at + 1;
+    const char *end = start;
+    if (*at != '.' || !parse_digits(&end, 3, value_us) || *end != '\0') {
+        return false;
+    }
+    for (ptrdiff_t digits = end - start; digits < 3; digits++) {
+        *value_us *= 10;
+    }
+    return true;
+}
+
+/* Without "double": 42.5 is exactly 42500 us. */
+static bool parse_lead_time(const char *text, struct options *options)
+{
+    const char *at = text;
+    uint32_t whole_ms = 0;
+    uint32_t part_us = 0;
+    if (!parse_digits(&at, 4, &whole_ms) || !parse_decimals(at, &part_us) ||
+        whole_ms * 1000 + part_us > 1000000) {
+        fprintf(stderr,
+                PROGRAM ": -m needs a number from 0 to 1000 with up to 3 decimals, not '%s'\n",
+                text);
+        return false;
+    }
+    options->lead_time_us = whole_ms * 1000 + part_us;
+    return true;
+}
+
+/* false: the option is wrong, and the reason is on the standard error output. */
+static bool set_option(struct options *options, int option)
+{
+    switch (option) {
+    case 'r':
+        options->file = optarg;
+        return true;
+    case 'i':
+        options->interface = optarg;
+        return true;
+    case 'w':
+        options->write_file = optarg;
+        return true;
+    case 'o':
+        options->csv_file = optarg;
+        return true;
+    case 'R':
+        return parse_rx1_delay(optarg, options);
+    case 'm':
+        return parse_lead_time(optarg, options);
+    case 's':
+        options->summary = true;
+        return true;
+    case 'v':
+        options->verbose = true;
+        return true;
+    case 'h':
+        options->help = true;
+        return true;
+    case 'V':
+        options->version = true;
+        return true;
+    default: /* getopt_long() wrote the reason */
+        return false;
+    }
+}
+
 static bool parse_options(int argc, char **argv, struct options *options)
 {
     static const struct option names[] = {{"read", required_argument, NULL, 'r'},
                                           {"interface", required_argument, NULL, 'i'},
                                           {"write", required_argument, NULL, 'w'},
+                                          {"output", required_argument, NULL, 'o'},
+                                          {"rx1-delay", required_argument, NULL, 'R'},
+                                          {"lead-time", required_argument, NULL, 'm'},
+                                          {"summary", no_argument, NULL, 's'},
                                           {"verbose", no_argument, NULL, 'v'},
                                           {"help", no_argument, NULL, 'h'},
                                           {"version", no_argument, NULL, 'V'},
                                           {NULL, 0, NULL, 0}};
     int option = 0;
-    while ((option = getopt_long(argc, argv, "r:i:w:vhV", names, NULL)) != -1) {
-        switch (option) {
-        case 'r':
-            options->file = optarg;
-            break;
-        case 'i':
-            options->interface = optarg;
-            break;
-        case 'w':
-            options->write_file = optarg;
-            break;
-        case 'v':
-            options->verbose = true;
-            break;
-        case 'h':
-            options->help = true;
-            break;
-        case 'V':
-            options->version = true;
-            break;
-        default: /* getopt_long() wrote the reason */
+    while ((option = getopt_long(argc, argv, "r:i:w:o:R:m:svhV", names, NULL)) != -1) {
+        if (!set_option(options, option)) {
             return false;
         }
     }
@@ -146,42 +245,135 @@ static bool flush_output(void)
     return false;
 }
 
-static void show_packet(struct dls_display *display, enum dls_link link,
-                        const struct dls_captured *packet)
+/* Where the packets go. linker is NULL if no option needs it: it keeps all the uplinks. */
+struct outputs {
+    struct dls_display display;
+    struct dls_linker *linker;
+};
+
+/* false: no memory for the linker. */
+static bool use_packet(struct outputs *outputs, enum dls_link link,
+                       const struct dls_captured *packet)
 {
     static struct dls_semtech_msg msg; /* about 70 kilobytes: not on the stack */
     struct dls_datagram datagram;
     enum dls_datagram_status status =
         dls_datagram_decode(link, packet->bytes, packet->captured, packet->wire, &datagram);
+    enum dls_semtech_status decoded = DLS_SEMTECH_OK;
     if (status != DLS_DATAGRAM_OK) {
-        dls_display_bad_frame(display, packet->time_us, status, packet->captured);
-        return;
+        dls_display_bad_frame(&outputs->display, packet->time_us, status, packet->captured);
+    } else {
+        decoded = dls_semtech_decode(datagram.content, datagram.content_len, &msg);
+        dls_display_message(&outputs->display, packet->time_us, &datagram, decoded, &msg);
     }
-    enum dls_semtech_status decoded =
-        dls_semtech_decode(datagram.content, datagram.content_len, &msg);
-    dls_display_message(display, packet->time_us, &datagram, decoded, &msg);
+    if (outputs->linker == NULL) {
+        return true;
+    }
+    if (status != DLS_DATAGRAM_OK || decoded != DLS_SEMTECH_OK) {
+        dls_linker_datagram(outputs->linker, packet->time_us);
+        return true;
+    }
+    return dls_linker_message(outputs->linker, packet->time_us, &datagram, &msg);
 }
 
-/* Read until the end, a stop signal or an error. false: the source or the output failed. */
-static bool read_packets(struct dls_capture *capture, struct dls_display *display)
+/* Read until the end, a stop signal or an error. false: the source or the memory failed. */
+static bool read_packets(struct dls_capture *capture, struct outputs *outputs)
 {
     enum dls_capture_status status = DLS_CAPTURE_PACKET;
-    while (status == DLS_CAPTURE_PACKET && ferror(stdout) == 0) {
+    bool has_memory = true;
+    while (status == DLS_CAPTURE_PACKET && has_memory && ferror(stdout) == 0) {
         struct dls_captured packet;
         status = dls_capture_next(capture, &packet);
         if (status == DLS_CAPTURE_PACKET) {
-            show_packet(display, dls_capture_link(capture), &packet);
+            has_memory = use_packet(outputs, dls_capture_link(capture), &packet);
         }
     }
-    bool written = flush_output();
+    if (!has_memory) {
+        fputs(NO_MEMORY, stderr);
+    }
     if (status == DLS_CAPTURE_ERROR) {
         fprintf(stderr, PROGRAM ": %s\n", dls_capture_error(capture));
     }
-    return written && status != DLS_CAPTURE_ERROR;
+    return has_memory && status != DLS_CAPTURE_ERROR;
 }
 
-/* Open the source, and the file of -w. NULL: the reason is on the standard error output. */
-static struct dls_capture *open_source(const struct options *options)
+/* --- Files -------------------------------------------------------------- */
+
+/* The two paths lead to one file on a disk. Two times the same device is correct. */
+static bool same_file(const char *first, const char *second)
+{
+    struct stat a;
+    struct stat b;
+    return stat(first, &a) == 0 && stat(second, &b) == 0 && S_ISREG(a.st_mode) &&
+           a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+}
+
+/* The file of -o must not be the source, and not the file of -w. */
+static bool csv_file_is_free(const struct options *options)
+{
+    const char *others[] = {options->file, options->write_file};
+    for (size_t i = 0; i < sizeof others / sizeof others[0]; i++) {
+        if (others[i] != NULL && same_file(options->csv_file, others[i])) {
+            fprintf(stderr, PROGRAM ": %s and %s are the same file\n", options->csv_file,
+                    others[i]);
+            return false;
+        }
+    }
+    return true;
+}
+
+/* NULL: the reason is on the standard error output. */
+static FILE *open_csv(const struct options *options)
+{
+    if (!csv_file_is_free(options)) {
+        return NULL;
+    }
+    FILE *file = fopen(options->csv_file, "we");
+    if (file == NULL) {
+        fprintf(stderr, PROGRAM ": %s: %s\n", options->csv_file, strerror(errno));
+        return NULL;
+    }
+    /* Again: if none of the two files existed, two paths to one file are visible only now. */
+    if (!csv_file_is_free(options)) {
+        fclose(file);
+        return NULL;
+    }
+    return file;
+}
+
+/* fclose() too can fail: it writes the last bytes. */
+static bool close_csv(FILE *file, const char *path)
+{
+    bool written = ferror(file) == 0;
+    if (fclose(file) == 0 && written) {
+        return true;
+    }
+    fprintf(stderr, PROGRAM ": cannot write %s\n", path);
+    return false;
+}
+
+/* Write the CSV file (csv can be NULL) and the indicators. */
+static bool write_reports(struct dls_linker *linker, const struct options *options, FILE *csv)
+{
+    if (!dls_linker_finish(linker)) {
+        fputs(NO_MEMORY, stderr);
+        return false;
+    }
+    if (csv != NULL) {
+        dls_report_csv(linker, csv);
+    }
+    if (options->summary && !dls_report_summary(linker, stdout)) {
+        fputs(NO_MEMORY, stderr);
+        return false;
+    }
+    return true;
+}
+
+/*
+ * Open the source, then the file of -o, then the file of -w: a wrong option must
+ * not empty the file of a later one. NULL: the reason is on the standard error output.
+ */
+static struct dls_capture *open_all(const struct options *options, FILE **csv)
 {
     char error[DLS_CAPTURE_ERROR_TEXT] = "";
     struct dls_capture *capture = options->file != NULL
@@ -190,9 +382,21 @@ static struct dls_capture *open_source(const struct options *options)
     if (error[0] != '\0') { /* an error, or a warning of a capture that works */
         fprintf(stderr, PROGRAM ": %s\n", error);
     }
-    if (capture != NULL && options->write_file != NULL &&
-        !dls_capture_write_to(capture, options->write_file)) {
+    if (capture == NULL) {
+        return NULL;
+    }
+    if (options->csv_file != NULL) {
+        *csv = open_csv(options);
+        if (*csv == NULL) {
+            dls_capture_close(capture);
+            return NULL;
+        }
+    }
+    if (options->write_file != NULL && !dls_capture_write_to(capture, options->write_file)) {
         fprintf(stderr, PROGRAM ": %s: %s\n", options->write_file, dls_capture_error(capture));
+        if (*csv != NULL) {
+            fclose(*csv);
+        }
         dls_capture_close(capture);
         return NULL;
     }
@@ -201,15 +405,19 @@ static struct dls_capture *open_source(const struct options *options)
 
 static int run(const struct options *options)
 {
-    struct dls_capture *capture = open_source(options);
+    FILE *csv = NULL;
+    struct dls_capture *capture = open_all(options, &csv);
     if (capture == NULL) {
         return EXIT_FAILURE;
     }
     stop_target = capture;
     set_stop_handler(on_stop_signal);
 
-    struct dls_display display = {.out = options->verbose ? stdout : NULL};
-    bool success = read_packets(capture, &display);
+    struct dls_linker linker = {.lead_time_us = options->lead_time_us,
+                                .rx1_delay_us = options->rx1_delay_us};
+    struct outputs outputs = {.display = {.out = options->verbose ? stdout : NULL},
+                              .linker = csv != NULL || options->summary ? &linker : NULL};
+    bool success = read_packets(capture, &outputs);
     uint64_t dropped = 0;
     bool has_dropped = dls_capture_dropped(capture, &dropped);
 
@@ -218,7 +426,15 @@ static int run(const struct options *options)
         fprintf(stderr, PROGRAM ": cannot write %s\n", options->write_file);
         success = false;
     }
-    dls_display_last_line(&display, has_dropped ? &dropped : NULL, stderr);
+    if (outputs.linker != NULL) {
+        success = write_reports(&linker, options, csv) && success;
+        dls_linker_free(&linker);
+    }
+    if (csv != NULL) {
+        success = close_csv(csv, options->csv_file) && success;
+    }
+    success = flush_output() && success;
+    dls_display_last_line(&outputs.display, has_dropped ? &dropped : NULL, stderr);
     return success ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
@@ -242,7 +458,7 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
     static char name[] = PROGRAM; /* getopt_long() writes it before its errors */
-    struct options options = {0};
+    struct options options = {.rx1_delay_us = DLS_US_PER_S, .lead_time_us = 42500};
     if (argc > 0) {
         argv[0] = name;
     }

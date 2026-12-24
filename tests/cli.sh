@@ -112,6 +112,23 @@ live_tests() {
     [[ $(cat "${work}/keep") == "old" ]] || die "a wrong interface empties the file of -w"
     refuse 1 "${work}/absent/file: No such file" -i lo -w "${work}/absent/file"
 
+    # The files of -o and -w are opened in this order: a wrong -o does not empty the file of -w.
+    refuse 1 "${work}/absent/file: No such file" -i lo -w "${work}/keep" -o "${work}/absent/file"
+    refuse 1 "same file" -i lo -w "${work}/keep" -o "${work}/keep"
+    [[ $(cat "${work}/keep") == "old" ]] || die "a wrong -o empties the file of -w"
+    refuse 1 "same file" -i lo -w "${work}/new" -o "${work}/./new"
+
+    # The CSV file of a live capture is equal to the one of its own file (T8).
+    start -w "${work}/live.pcap" -o "${work}/live.csv" -s >"${work}/out"
+    replay
+    kill -s INT "${pid}"
+    finish 0 "-i -w -o"
+    [[ $(wc -l <"${work}/live.csv") -eq 11 ]] || die "-i -w -o: $(wc -l <"${work}/live.csv") lines"
+    mv "${work}/out" "${work}/live.txt"
+    run 0 -r "${work}/live.pcap" -o "${work}/file.csv" -s
+    cmp "${work}/live.csv" "${work}/file.csv" || die "-i and -r give different CSV files"
+    cmp "${work}/live.txt" "${work}/out" || die "-i and -r give different indicators"
+
     # A stop without traffic.
     start -v >"${work}/out"
     kill -s TERM "${pid}"
@@ -326,7 +343,7 @@ grep -q "impossible time" "${work}/err" || die "impossible time: $(cat "${work}/
 last_line_is "1 datagrams, 0 malformed; 0 packets, 0 malformed"
 
 # The output fails: a full disk, and a pipe that is closed.
-for arguments in "-r ${good} -v" "--help"; do
+for arguments in "-r ${good} -v" "-r ${good} -s" "--help"; do
     state=0
     # shellcheck disable=SC2086  # the words are the arguments
     "${program}" ${arguments} >/dev/full 2>"${work}/err" || state=$?
@@ -341,6 +358,88 @@ wait
 "${program}" -r "${good}" -v >&3 2>"${work}/err" || state=$?
 exec 3>&-
 [[ ${state} -eq 1 ]] || die "closed pipe: exit code ${state}"
+
+# Wrong values of -R and -m.
+for value in "" 0 16 1.5 -1 +1 " 1" 1s 4294967297; do
+    refuse 2 "-R" -r "${good}" -R "${value}"
+done
+for value in "" 1000.001 1001 42.5000 42. .5 -1 +1 " 1" 1e2 0x10 42,5 4294967296; do
+    refuse 2 "-m" -r "${good}" -m "${value}"
+done
+
+# The CSV file and the indicators of two real captures: the classes, the answers
+# and the busy radio are equal to the log of the simulated gateway. Its lead does
+# not subtract m, and its clock is not the clock of the capture: 5 ms are permitted.
+cat >"${work}/compare_log.py" <<'END'
+import csv
+import sys
+
+with open(sys.argv[1], newline="") as ours, open(sys.argv[2], newline="") as log:
+    ours, log = list(csv.DictReader(ours)), list(csv.DictReader(log))
+assert len(ours) == len(log) > 0, "number of uplinks"
+for mine, truth in zip(ours, log):
+    for name in ("dev_addr", "f_cnt", "tmst"):
+        assert mine[name] == truth[name], (name, mine, truth)
+    assert (mine["class"], mine["complete"]) == (truth["result"], "1"), (mine, truth)
+    assert mine["radio_busy"] == truth["radio_busy"], (mine, truth)
+    for window in ("rx1", "rx2"):
+        assert mine[f"{window}_answer"] == truth[f"error_{window}"], (window, mine, truth)
+        margin, lead = mine[f"{window}_margin_ms"], truth[f"lead_us_{window}"]
+        assert (margin == "") == (lead == ""), (window, mine, truth)
+        if lead:
+            assert abs(float(margin) + 42.5 - int(lead) / 1000) < 5, (window, mine, truth)
+END
+for name in smoke-d0 smoke-d380; do
+    run 0 -r "${golden}/${name}.pcap" -o "${work}/${name}.csv"
+    [[ ! -s ${work}/out ]] || die "${name}: -o writes on the standard output"
+    python3 "${work}/compare_log.py" "${work}/${name}.csv" "${golden}/${name}.refsim.csv" || die "${name}: the CSV file is not equal to the log"
+done
+[[ $(sed -n 2p "${work}/smoke-d380.csv") == "5.507461,d15c000000000001,00d15000,0,1,1861599964,868.100000,SF7BW125,21,RX2,1,1101.160,-143.660,TOO_EARLY,1863.535,93.965,NONE,0,42.500,1" ]] || die "first line: $(sed -n 2p "${work}/smoke-d380.csv")"
+
+# The indicators are the example of the specification (section 11).
+sed -n '/^    Uplinks: 10/,/^    Not used/{s/^    //;p}' "${golden}/../../docs/spec/SPEC.md" >"${work}/example"
+[[ $(wc -l <"${work}/example") -eq 29 ]] || die "the example of the specification has $(wc -l <"${work}/example") lines"
+run 0 -r "${golden}/smoke-d380.pcap" --summary
+cmp "${work}/example" "${work}/out" || die "-s is not equal to the example of the specification"
+
+# -v, -s and -o together: the lines of -v, then the indicators, and the same CSV file.
+run 0 -v -s -o "${work}/all.csv" -r "${golden}/smoke-d380.pcap"
+head -n 66 "${golden}/smoke-d380.verbose.txt" | cat - "${work}/example" | cmp - "${work}/out" || die "-v -s: the output is not equal"
+cmp "${work}/smoke-d380.csv" "${work}/all.csv" || die "-v changes the CSV file"
+
+# The limits of -R and -m. Without -o or -s, they have no effect. With R = 15 s, no
+# order has an uplink, and the capture ends less than 16 s after the first uplink.
+run 0 -r "${good}" -R 15 -m 1000
+run 0 -r "${good}" --rx1-delay 15 --lead-time 0.007 --output "${work}/other.csv"
+[[ $(sed -n 2p "${work}/other.csv") == *",NO_ORDER,0,,,,,,,0,0.007,15" ]] || die "-R 15 -m 0.007: $(sed -n 2p "${work}/other.csv")"
+run 0 -r "${good}" -R 01 -m 1000.000 -s
+grep -q "^Confirmed uplinks (R = 1 s, m = 1000.000 ms)$" "${work}/out" || die "-m 1000.000: $(cat "${work}/out")"
+run 0 -r "${good}" -m 42.05 -s
+grep -q "m = 42.050 ms" "${work}/out" || die "-m 42.05: $(cat "${work}/out")"
+
+# A capture without an uplink: only the names of the columns.
+run 0 -r "${work}/zero" -o "${work}/zero.csv"
+[[ $(wc -l <"${work}/zero.csv") -eq 1 ]] || die "a file without a packet: $(cat "${work}/zero.csv")"
+
+# A source that fails: the CSV file and the indicators show the packets before the failure.
+run 1 -r "${work}/cut" -o "${work}/cut.csv" -s
+[[ $(wc -l <"${work}/cut.csv") -eq 11 ]] || die "a file that is cut: $(wc -l <"${work}/cut.csv") lines of CSV"
+grep -q "^Uplinks: 10, " "${work}/out" || die "a file that is cut: $(cat "${work}/out")"
+
+# The file of -o cannot be written: at the start, or at the end.
+refuse 1 "${work}/absent/file: No such file" -r "${good}" -v -o "${work}/absent/file"
+run 1 -r "${good}" -o /dev/full
+[[ $(head -n 1 "${work}/err") == "downlinkscope: cannot write /dev/full" ]] || die "-o /dev/full: $(cat "${work}/err")"
+last_line_is "44 datagrams, 0 malformed; 20 packets, 0 malformed"
+
+# A wrong source does not empty the file of -o, and -o does not empty its own source.
+echo "old" >"${work}/keep"
+refuse 1 "${work}/absent: No such file" -r "${work}/absent" -o "${work}/keep"
+[[ $(cat "${work}/keep") == "old" ]] || die "a wrong source empties the file of -o"
+cp "${good}" "${work}/source"
+ln -s source "${work}/link"
+refuse 1 "same file" -r "${work}/source" -o "${work}/link"
+cmp "${good}" "${work}/source" || die "-o empties the file of -r"
 
 # Without the right to capture: the text says how to give it.
 if [[ $(id -u) -ne 0 ]]; then
