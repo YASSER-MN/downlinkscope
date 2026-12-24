@@ -75,6 +75,7 @@ test: $(TEST_BIN) $(TARGET)
 	@set -e; for t in $(TEST_BIN); do echo "== $$t"; $$t; done
 	bash tests/cli.sh $(TARGET)
 	tests/golden/check.sh $(TARGET)
+	tests/golden/live.sh $(TARGET)
 
 # Build with AddressSanitizer and UndefinedBehaviorSanitizer, then run the tests.
 # A separate folder: objects of the two builds cannot be linked together.

@@ -1,22 +1,39 @@
 /*
  * capture.c - the source of the packets, with libpcap.
+ *
+ * The kernel gives the packets of a live capture in blocks, READ_TIMEOUT_MS
+ * after the first packet of the block or later. So after a stop, the last
+ * packets are still in the kernel: see start_drain().
  */
 #include "dls/capture.h"
 
 #include <errno.h>
 #include <pcap/pcap.h>
-#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define FILTER "udp port 1700"
+#define READ_TIMEOUT_MS 100
+/* The largest IPv6 packet with the largest link header: no datagram is cut. */
+#define SNAPSHOT_LENGTH (65535 + 40 + 20)
 
 struct dls_capture {
     pcap_t *pcap;
     enum dls_link link;
+    bool live;
+    bool draining;         /* a stop came: read what the kernel still holds */
+    pcap_dumper_t *dumper; /* file of dls_capture_write_to(), or NULL */
     char error[PCAP_ERRBUF_SIZE];
 };
+
+static void keep_error(struct dls_capture *capture, const char *text)
+{
+    snprintf(capture->error, sizeof capture->error, "%s", text);
+}
+
+/* --- Opening ------------------------------------------------------------ */
 
 static bool find_link(int type, enum dls_link *link)
 {
@@ -48,13 +65,13 @@ static bool set_link_and_filter(struct dls_capture *capture)
     }
     struct bpf_program program;
     if (pcap_compile(capture->pcap, &program, FILTER, 1, PCAP_NETMASK_UNKNOWN) != 0) {
-        snprintf(capture->error, sizeof capture->error, "%s", pcap_geterr(capture->pcap));
+        keep_error(capture, pcap_geterr(capture->pcap));
         return false;
     }
     int result = pcap_setfilter(capture->pcap, &program);
     pcap_freecode(&program);
     if (result != 0) {
-        snprintf(capture->error, sizeof capture->error, "%s", pcap_geterr(capture->pcap));
+        keep_error(capture, pcap_geterr(capture->pcap));
     }
     return result == 0;
 }
@@ -95,22 +112,119 @@ struct dls_capture *dls_capture_open_file(const char *path, char *error)
     return finish_open(pcap, path, error); /* NOLINT(clang-analyzer-unix.Stream) */
 }
 
+/* Text for a result of pcap_activate() that is not 0: an error or a warning. */
+static void describe_activation(pcap_t *pcap, int result, const char *interface, char *error)
+{
+    const char *reason = pcap_geterr(pcap);
+    if (reason[0] == '\0') {
+        reason = pcap_statustostr(result);
+    }
+    const char *help = "";
+    if (result == PCAP_ERROR_PERM_DENIED) {
+        help = "\nUse sudo, or give the right one time: sudo setcap cap_net_raw+ep PROGRAM";
+    }
+    snprintf(error, DLS_CAPTURE_ERROR_TEXT, "%s: %s%s", interface, reason, help);
+}
+
+/* No immediate mode: it needs the full snapshot length for each packet, and drops a burst. */
+struct dls_capture *dls_capture_open_live(const char *interface, char *error)
+{
+    char reason[PCAP_ERRBUF_SIZE] = "";
+    error[0] = '\0';
+    pcap_t *pcap = pcap_create(interface, reason);
+    if (pcap == NULL) {
+        snprintf(error, DLS_CAPTURE_ERROR_TEXT, "%s: %s", interface, reason);
+        return NULL;
+    }
+    pcap_set_snaplen(pcap, SNAPSHOT_LENGTH);
+    pcap_set_timeout(pcap, READ_TIMEOUT_MS);
+    int result = pcap_activate(pcap);
+    if (result != 0) {
+        describe_activation(pcap, result, interface, error);
+    }
+    if (result < 0) {
+        pcap_close(pcap);
+        return NULL;
+    }
+    struct dls_capture *capture = finish_open(pcap, interface, error);
+    if (capture != NULL) {
+        capture->live = true;
+    }
+    return capture;
+}
+
+bool dls_capture_write_to(struct dls_capture *capture, const char *path)
+{
+    FILE *file = fopen(path, "wbe");
+    if (file == NULL) {
+        keep_error(capture, strerror(errno));
+        return false;
+    }
+    /* The file belongs to the dumper now, and libpcap closes it if this call fails. */
+    capture->dumper = pcap_dump_fopen(capture->pcap, file); /* NOLINT(clang-analyzer-unix.Stream) */
+    if (capture->dumper == NULL) {
+        keep_error(capture, pcap_geterr(capture->pcap));
+    }
+    return capture->dumper != NULL;
+}
+
+/* --- Reading ------------------------------------------------------------ */
+
 enum dls_link dls_capture_link(const struct dls_capture *capture)
 {
     return capture->link;
 }
 
-enum dls_capture_status dls_capture_next(struct dls_capture *capture, struct dls_captured *packet)
+/* Wait until the kernel gives its last block. A signal does not make the wait shorter. */
+static bool start_drain(struct dls_capture *capture)
 {
-    struct pcap_pkthdr *header = NULL;
-    const u_char *bytes = NULL;
-    int result = pcap_next_ex(capture->pcap, &header, &bytes);
-    if (result == PCAP_ERROR_BREAK) {
+    struct timespec left = {.tv_nsec = 2L * READ_TIMEOUT_MS * 1000000};
+    while (nanosleep(&left, &left) != 0 && errno == EINTR) {
+    }
+    capture->draining = true;
+    char reason[PCAP_ERRBUF_SIZE] = "";
+    if (pcap_setnonblock(capture->pcap, 1, reason) != 0) {
+        keep_error(capture, reason);
+        return false;
+    }
+    return true;
+}
+
+/* A result of pcap_next_ex() without a packet. PACKET means: read again. */
+static enum dls_capture_status after_no_packet(struct dls_capture *capture, int result)
+{
+    if (result == 0) { /* timeout. In the drain: the kernel has no more packets */
+        return capture->draining ? DLS_CAPTURE_END : DLS_CAPTURE_PACKET;
+    }
+    if (result != PCAP_ERROR_BREAK) {
+        keep_error(capture, pcap_geterr(capture->pcap));
+        return DLS_CAPTURE_ERROR;
+    }
+    if (!capture->live) { /* the end of the file, or a stop */
         return DLS_CAPTURE_END;
     }
-    if (result != 1) {
-        snprintf(capture->error, sizeof capture->error, "%s", pcap_geterr(capture->pcap));
-        return DLS_CAPTURE_ERROR;
+    if (capture->draining) { /* one more signal */
+        return DLS_CAPTURE_PACKET;
+    }
+    return start_drain(capture) ? DLS_CAPTURE_PACKET : DLS_CAPTURE_ERROR;
+}
+
+enum dls_capture_status dls_capture_next(struct dls_capture *capture, struct dls_captured *packet)
+{
+    if (capture->dumper != NULL && ferror(pcap_dump_file(capture->dumper)) != 0) {
+        return DLS_CAPTURE_END;
+    }
+    struct pcap_pkthdr *header = NULL;
+    const u_char *bytes = NULL;
+    int result = 0;
+    while ((result = pcap_next_ex(capture->pcap, &header, &bytes)) != 1) {
+        enum dls_capture_status status = after_no_packet(capture, result);
+        if (status != DLS_CAPTURE_PACKET) {
+            return status;
+        }
+    }
+    if (capture->dumper != NULL) {
+        pcap_dump((u_char *)capture->dumper, header, bytes);
     }
     packet->time_us = (int64_t)header->ts.tv_sec * 1000000 + header->ts.tv_usec;
     packet->bytes = bytes;
@@ -119,13 +233,36 @@ enum dls_capture_status dls_capture_next(struct dls_capture *capture, struct dls
     return DLS_CAPTURE_PACKET;
 }
 
+void dls_capture_stop(struct dls_capture *capture)
+{
+    pcap_breakloop(capture->pcap);
+}
+
+/* Only ps_drop: ps_recv counts each packet two times on the interface "lo". */
+bool dls_capture_dropped(struct dls_capture *capture, uint64_t *dropped)
+{
+    struct pcap_stat stat = {0};
+    if (!capture->live || pcap_stats(capture->pcap, &stat) != 0) {
+        return false;
+    }
+    *dropped = stat.ps_drop;
+    return true;
+}
+
 const char *dls_capture_error(const struct dls_capture *capture)
 {
     return capture->error;
 }
 
-void dls_capture_close(struct dls_capture *capture)
+bool dls_capture_close(struct dls_capture *capture)
 {
+    bool complete = true;
+    if (capture->dumper != NULL) {
+        bool flushed = pcap_dump_flush(capture->dumper) == 0;
+        complete = flushed && ferror(pcap_dump_file(capture->dumper)) == 0;
+        pcap_dump_close(capture->dumper);
+    }
     pcap_close(capture->pcap);
     free(capture);
+    return complete;
 }

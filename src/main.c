@@ -1,5 +1,6 @@
 /*
- * main.c - DownlinkScope command-line entry point: options, main loop, exit code.
+ * main.c - DownlinkScope command-line entry point: options, signals, main loop,
+ * exit code.
  */
 #include "dls/capture.h"
 #include "dls/datagram.h"
@@ -7,6 +8,7 @@
 #include "dls/semtech.h"
 #include "dls/version.h"
 
+#include <errno.h>
 #include <getopt.h>
 #include <pcap/pcap.h>
 #include <signal.h>
@@ -19,36 +21,71 @@
 
 struct options {
     const char *file;
+    const char *interface;
+    const char *write_file;
     bool verbose;
     bool help;
     bool version;
 };
 
+/* --- Options ------------------------------------------------------------ */
+
 static void print_usage(void)
 {
     printf("Usage: downlinkscope -r FILE [-v]\n"
+           "       downlinkscope -i NAME [-w FILE] [-v]\n"
            "Passive measurement of LoRaWAN downlink losses on the\n"
            "Semtech UDP link between a gateway and a network server.\n"
            "\n"
            "  -r, --read FILE       read the packets of a capture file\n"
+           "  -i, --interface NAME  capture on this interface, until SIGINT or SIGTERM\n"
+           "  -w, --write FILE      with -i: write the captured packets to this file\n"
            "  -v, --verbose         write one line for each decoded packet\n"
            "  -h, --help            show this help and exit\n"
            "  -V, --version         show the version and exit\n");
 }
 
 /* false: wrong use, and the reason is on the standard error output. */
+static bool check_options(const struct options *options, const char *extra)
+{
+    if (options->help || options->version) {
+        return true;
+    }
+    if (extra != NULL) {
+        fprintf(stderr, PROGRAM ": the argument '%s' is not expected\n", extra);
+        return false;
+    }
+    if ((options->file == NULL) == (options->interface == NULL)) {
+        fputs(PROGRAM ": exactly one source is necessary: -r FILE or -i NAME\n", stderr);
+        return false;
+    }
+    if (options->write_file != NULL && options->interface == NULL) {
+        fputs(PROGRAM ": -w is only possible with -i\n", stderr);
+        return false;
+    }
+    return true;
+}
+
 static bool parse_options(int argc, char **argv, struct options *options)
 {
     static const struct option names[] = {{"read", required_argument, NULL, 'r'},
+                                          {"interface", required_argument, NULL, 'i'},
+                                          {"write", required_argument, NULL, 'w'},
                                           {"verbose", no_argument, NULL, 'v'},
                                           {"help", no_argument, NULL, 'h'},
                                           {"version", no_argument, NULL, 'V'},
                                           {NULL, 0, NULL, 0}};
     int option = 0;
-    while ((option = getopt_long(argc, argv, "r:vhV", names, NULL)) != -1) {
+    while ((option = getopt_long(argc, argv, "r:i:w:vhV", names, NULL)) != -1) {
         switch (option) {
         case 'r':
             options->file = optarg;
+            break;
+        case 'i':
+            options->interface = optarg;
+            break;
+        case 'w':
+            options->write_file = optarg;
             break;
         case 'v':
             options->verbose = true;
@@ -63,19 +100,36 @@ static bool parse_options(int argc, char **argv, struct options *options)
             return false;
         }
     }
-    if (options->help || options->version) {
-        return true;
-    }
-    if (optind < argc) {
-        fprintf(stderr, PROGRAM ": the argument '%s' is not expected\n", argv[optind]);
-        return false;
-    }
-    if (options->file == NULL) {
-        fputs(PROGRAM ": a source is necessary: -r FILE\n", stderr);
-        return false;
-    }
-    return true;
+    return check_options(options, optind < argc ? argv[optind] : NULL);
 }
+
+/* --- Signals ------------------------------------------------------------ */
+
+static struct dls_capture *stop_target; /* written before the handler is installed */
+
+static void on_stop_signal(int number)
+{
+    (void)number;
+    int saved = errno;
+    dls_capture_stop(stop_target);
+    errno = saved;
+}
+
+/*
+ * SA_RESTART: without it, a signal during a write to a slow output makes the
+ * write fail, and stdio loses the lines. libpcap waits in poll(), which returns
+ * after a signal with SA_RESTART too. A signal that was ignored gets the
+ * handler too: a shell ignores SIGINT for a program that it starts with "&".
+ */
+static void set_stop_handler(void (*handler)(int))
+{
+    struct sigaction action = {.sa_handler = handler, .sa_flags = SA_RESTART};
+    sigemptyset(&action.sa_mask);
+    sigaction(SIGINT, &action, NULL);
+    sigaction(SIGTERM, &action, NULL);
+}
+
+/* --- Packets ------------------------------------------------------------ */
 
 /* fflush() can return 0 although an earlier write failed: ferror() is necessary too. */
 static bool flush_output(void)
@@ -104,26 +158,64 @@ static void show_packet(struct dls_display *display, enum dls_link link,
     dls_display_message(display, packet->time_us, &datagram, decoded, &msg);
 }
 
-/* Read all the packets, then write the last line. Return the exit code. */
-static int read_packets(struct dls_capture *capture, bool verbose)
+/* Read until the end, a stop signal or an error. false: the source or the output failed. */
+static bool read_packets(struct dls_capture *capture, struct dls_display *display)
 {
-    struct dls_display display = {.out = verbose ? stdout : NULL};
     enum dls_capture_status status = DLS_CAPTURE_PACKET;
     while (status == DLS_CAPTURE_PACKET && ferror(stdout) == 0) {
         struct dls_captured packet;
         status = dls_capture_next(capture, &packet);
         if (status == DLS_CAPTURE_PACKET) {
-            show_packet(&display, dls_capture_link(capture), &packet);
+            show_packet(display, dls_capture_link(capture), &packet);
         }
     }
-
-    int code = flush_output() ? EXIT_SUCCESS : EXIT_FAILURE;
+    bool written = flush_output();
     if (status == DLS_CAPTURE_ERROR) {
         fprintf(stderr, PROGRAM ": %s\n", dls_capture_error(capture));
-        code = EXIT_FAILURE;
     }
-    dls_display_last_line(&display, NULL, stderr);
-    return code;
+    return written && status != DLS_CAPTURE_ERROR;
+}
+
+/* Open the source, and the file of -w. NULL: the reason is on the standard error output. */
+static struct dls_capture *open_source(const struct options *options)
+{
+    char error[DLS_CAPTURE_ERROR_TEXT] = "";
+    struct dls_capture *capture = options->file != NULL
+                                      ? dls_capture_open_file(options->file, error)
+                                      : dls_capture_open_live(options->interface, error);
+    if (error[0] != '\0') { /* an error, or a warning of a capture that works */
+        fprintf(stderr, PROGRAM ": %s\n", error);
+    }
+    if (capture != NULL && options->write_file != NULL &&
+        !dls_capture_write_to(capture, options->write_file)) {
+        fprintf(stderr, PROGRAM ": %s: %s\n", options->write_file, dls_capture_error(capture));
+        dls_capture_close(capture);
+        return NULL;
+    }
+    return capture;
+}
+
+static int run(const struct options *options)
+{
+    struct dls_capture *capture = open_source(options);
+    if (capture == NULL) {
+        return EXIT_FAILURE;
+    }
+    stop_target = capture;
+    set_stop_handler(on_stop_signal);
+
+    struct dls_display display = {.out = options->verbose ? stdout : NULL};
+    bool success = read_packets(capture, &display);
+    uint64_t dropped = 0;
+    bool has_dropped = dls_capture_dropped(capture, &dropped);
+
+    set_stop_handler(SIG_IGN); /* the handler must not use the capture after its end */
+    if (!dls_capture_close(capture)) {
+        fprintf(stderr, PROGRAM ": cannot write %s\n", options->write_file);
+        success = false;
+    }
+    dls_display_last_line(&display, has_dropped ? &dropped : NULL, stderr);
+    return success ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
 int main(int argc, char **argv)
@@ -145,14 +237,5 @@ int main(int argc, char **argv)
         printf(PROGRAM " %s (%s)\n", DLS_VERSION, pcap_lib_version());
         return flush_output() ? EXIT_SUCCESS : EXIT_FAILURE;
     }
-
-    char error[DLS_CAPTURE_ERROR_TEXT] = "";
-    struct dls_capture *capture = dls_capture_open_file(options.file, error);
-    if (capture == NULL) {
-        fprintf(stderr, PROGRAM ": %s\n", error);
-        return EXIT_FAILURE;
-    }
-    int code = read_packets(capture, options.verbose);
-    dls_capture_close(capture);
-    return code;
+    return run(&options);
 }
