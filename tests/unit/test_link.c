@@ -364,6 +364,28 @@ static void test_link_wrap_same_value(void)
     expect_uplink_of(1, 1);
 }
 
+/* The two arrays grow at 256 and at 512 elements, and the old elements stay. */
+static void test_link_arrays_grow(void)
+{
+    const uint32_t checked[] = {0, 255, 256, 511, 512, 599};
+    for (uint32_t i = 0; i < 600; i++) {
+        uplink(i, DEVICE + i, 100 + i);
+    }
+    for (uint32_t i = 0; i < 600; i++) {
+        order(1000 + i, DEVICE + i, dls_tmst_add(100 + i, S), 1);
+    }
+    TEST_ASSERT_EQUAL_size_t(600, linker.n_uplinks);
+    TEST_ASSERT_EQUAL_size_t(600, linker.n_orders);
+    for (size_t i = 0; i < sizeof checked / sizeof checked[0]; i++) {
+        uint32_t n = checked[i];
+        TEST_ASSERT_EQUAL_INT64(n, linker.uplinks[n].time_us);
+        TEST_ASSERT_EQUAL_HEX32(DEVICE + n, linker.uplinks[n].dev_addr);
+        TEST_ASSERT_EQUAL_UINT32(100 + n, linker.uplinks[n].tmst);
+        TEST_ASSERT_EQUAL_INT64(1000 + n, linker.orders[n].time_us);
+        expect_uplink_of(n, n);
+    }
+}
+
 /* --- Answers ------------------------------------------------------------ */
 
 static void test_link_same_token_rx1_rx2(void)
@@ -922,6 +944,7 @@ int main(void)
     RUN_TEST(test_link_clock_goes_back);
     RUN_TEST(test_link_wrap_order);
     RUN_TEST(test_link_wrap_same_value);
+    RUN_TEST(test_link_arrays_grow);
     RUN_TEST(test_link_same_token_rx1_rx2);
     RUN_TEST(test_link_same_token_two_devices);
     RUN_TEST(test_link_answer_closes_older);

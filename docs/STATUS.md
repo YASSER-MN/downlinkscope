@@ -18,7 +18,7 @@ Last update: 24 December 2026.
 | Original Semtech queue in the simulated gateway, `R` and `N` as parameters | not started | |
 | Decoders: Semtech messages, base64, LoRaWAN header | done | 53 unit tests, `make fuzz` |
 | Capture source and display (`-r`, `-i`, `-w`, `-v`) | done | `make test`: 7 reference captures equal byte for byte, 2000 random datagrams equal to the second reader, live capture with a stop directly after the last packet: 66 of 66 datagrams. Not yet run on the bench |
-| Linker, margin, classes, busy radio, CSV file, indicators (`-o`, `-s`, `-R`, `-m`) | done | 74 unit tests, `make fuzz` with sequences of datagrams. `make test`: the classes, the answers and the busy radio of the two real captures are equal to the log of the simulated gateway, and a live capture gives the CSV file of its own capture file. Not yet run on the bench |
+| Linker, margin, classes, busy radio, CSV file, indicators (`-o`, `-s`, `-R`, `-m`) | done | 77 unit tests, `make fuzz` with sequences of datagrams. `make test`: the classes, the answers and the busy radio of the two real captures are equal to the log of the simulated gateway, and a live capture gives the CSV file of its own capture file. Not yet run on the bench |
 | CSV files of the reference captures from a second implementation (D8) | not started | |
 | Experiments and report | not started | |
 

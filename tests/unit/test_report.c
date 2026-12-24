@@ -385,6 +385,19 @@ static void test_report_sign(void)
     expect_part("Sign of the margin equal to the answer: 4 of 7\n");
 }
 
+/* A margin of 0 is too late: a refused order agrees with it, an accepted one does not. */
+static void test_report_sign_of_zero(void)
+{
+    add_signed(0, DLS_TX_TOO_LATE);
+    write_report(false);
+    expect_part("Sign of the margin equal to the answer: 1 of 1\n");
+    linker.n_uplinks = 0;
+    linker.n_orders = 0;
+    add_signed(0, DLS_TX_ACCEPTED);
+    write_report(false);
+    expect_part("Sign of the margin equal to the answer: 0 of 1\n");
+}
+
 /* The orders for the two windows of one uplink are two orders. */
 static void test_report_busy_orders(void)
 {
@@ -424,6 +437,7 @@ int main(void)
     RUN_TEST(test_report_margin_of_all_uplinks);
     RUN_TEST(test_report_answers);
     RUN_TEST(test_report_sign);
+    RUN_TEST(test_report_sign_of_zero);
     RUN_TEST(test_report_busy_orders);
     RUN_TEST(test_report_not_used);
     return UNITY_END();

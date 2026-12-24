@@ -64,6 +64,18 @@ static void test_airtime_coding_rates(void)
     }
 }
 
+/*
+ * SF11, 16 bytes: 128 / 36 gives 4 blocks, and 3 without the low data rate rule.
+ * SF6, 13 bytes: 116 / 24 gives 5 blocks, and 6 with the 8 bits of SF7 and above.
+ */
+static void test_airtime_rules_of_the_spreading_factor(void)
+{
+    struct dls_packet packet = lora(11, 125, 16, false);
+    TEST_ASSERT_EQUAL_INT64(659456, dls_airtime_us(&packet));
+    packet = lora(6, 125, 13, false);
+    TEST_ASSERT_EQUAL_INT64(24192, dls_airtime_us(&packet));
+}
+
 /* 128000 / 203 is 630.5, and 161 * 630 / 4 is 25357.5. */
 static void test_airtime_whole_numbers(void)
 {
@@ -77,6 +89,7 @@ int main(void)
     RUN_TEST(test_airtime_table);
     RUN_TEST(test_airtime_fsk);
     RUN_TEST(test_airtime_coding_rates);
+    RUN_TEST(test_airtime_rules_of_the_spreading_factor);
     RUN_TEST(test_airtime_whole_numbers);
     return UNITY_END();
 }
