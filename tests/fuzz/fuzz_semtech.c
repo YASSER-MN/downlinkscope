@@ -5,6 +5,7 @@
  * a false invariant stops the program, and the fuzzer stores the input.
  */
 #include "dls/base64.h"
+#include "dls/datagram.h"
 #include "dls/lorawan.h"
 #include "dls/semtech.h"
 
@@ -119,8 +120,28 @@ static void check_semtech(const uint8_t *data, size_t size)
     }
 }
 
+/* The content must be inside the input. Then it is a message for the Semtech decoder. */
+static void check_datagram(enum dls_link link, const uint8_t *data, size_t size, size_t wire)
+{
+    struct dls_datagram datagram;
+    enum dls_datagram_status status = dls_datagram_decode(link, data, size, wire, &datagram);
+    require(status < DLS_DATAGRAM_STATUS_COUNT, "datagram: status in range");
+    require(wire > size || status != DLS_DATAGRAM_TRUNCATED, "datagram: truncated");
+    if (status != DLS_DATAGRAM_OK) {
+        return;
+    }
+    require(datagram.ip_version == 4 || datagram.ip_version == 6, "datagram: version");
+    require(datagram.content >= data && datagram.content <= data + size, "datagram: start");
+    require(datagram.content_len <= (size_t)(data + size - datagram.content), "datagram: end");
+    check_semtech(datagram.content, datagram.content_len);
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
+    for (int link = 0; link < DLS_LINK_COUNT; link++) {
+        check_datagram((enum dls_link)link, data, size, size);
+        check_datagram((enum dls_link)link, data, size, size + 1);
+    }
     check_base64(data, size);
     check_lorawan(data, size);
     check_semtech(data, size);
