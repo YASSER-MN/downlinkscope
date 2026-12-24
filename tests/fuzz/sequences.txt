@@ -1,0 +1,24 @@
+# Start inputs of fuzz_sequence. The lines with one name are the datagrams of one input.
+# Each line: name, index of the time step (time_step() in fuzz_sequence.c), first bytes, text.
+
+# An uplink, RX1 refused, RX2 accepted. The two orders have one token.
+rx2 0 02000100d15c000000000001 {"rxpk":[{"tmst":100,"freq":868.1,"stat":1,"modu":"LORA","datr":"SF7BW125","codr":"4/5","size":12,"data":"gABQ0QAAAAABAgME"}]}
+rx2 7 02ab0103 {"txpk":{"imme":false,"tmst":1000100,"freq":868.1,"modu":"LORA","datr":"SF7BW125","codr":"4/5","size":12,"data":"YABQ0QAAAAABAgME"}}
+rx2 2 02ab0105d15c000000000001 {"txpk_ack":{"error":"TOO_EARLY"}}
+rx2 4 02ab0103 {"txpk":{"tmst":2000100,"freq":869.525,"modu":"LORA","datr":"SF12BW125","codr":"4/5","ncrc":true,"size":12,"data":"YABQ0QAAAAABAgME"}}
+rx2 2 02ab0105d15c000000000001
+
+# Two uplinks 15 ms apart, two accepted orders: the radio is busy. The second answer has a warning.
+busy 0 02000100d15c000000000001 {"rxpk":[{"tmst":4294967295,"freq":868.1,"modu":"LORA","datr":"SF7BW125","size":12,"data":"gABQ0QAAAAABAgME"}]}
+busy 3 02000200d15c000000000001 {"rxpk":[{"tmst":14999,"freq":868.1,"modu":"LORA","datr":"SF7BW125","size":12,"data":"gABQ0QAAAAABAgME"}]}
+busy 4 02000103 {"txpk":{"tmst":999999,"freq":868.1,"modu":"LORA","datr":"SF7BW125","size":12,"data":"YABQ0QAAAAABAgME"}}
+busy 1 02000203 {"txpk":{"tmst":1014999,"freq":868.1,"modu":"FSK","datr":50000,"size":12,"data":"YABQ0QAAAAABAgME"}}
+busy 1 02000105d15c000000000001 {"txpk_ack":{"error":"NONE"}}
+busy 1 02000205d15c000000000001 {"txpk_ack":{"warn":"TX_POWER"}}
+
+# An answer that closes an older order, then a late answer and a datagram that is not correct.
+closed 0 02000103 {"txpk":{"imme":true,"freq":868.1,"modu":"LORA","datr":"SF7BW125","size":0,"data":""}}
+closed 1 02000203 {"txpk":{"tmst":5,"freq":868.1,"modu":"LORA","datr":"SF7BW125","size":1,"data":"!"}}
+closed 1 02000205d15c000000000001 {"txpk_ack":{"error":"=,\""}}
+closed 9 02000105d15c000000000001
+closed 14 01

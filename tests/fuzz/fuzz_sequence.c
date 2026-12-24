@@ -1,0 +1,179 @@
+/*
+ * fuzz_sequence.c - fuzz target for the linker and the report (libFuzzer).
+ *
+ * The input is a sequence of datagrams. Before each one, 2 bytes: the 4 high
+ * bits select the time after the datagram before it, and the 12 low bits give
+ * the length. The direction comes from the type of the message.
+ */
+#include "dls/link.h"
+#include "dls/report.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+
+#define MAX_AGE_US (INT64_C(1) << 31)
+
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
+
+static void require(bool condition, const char *text)
+{
+    if (!condition) {
+        fprintf(stderr, "false invariant: %s\n", text);
+        abort();
+    }
+}
+
+/* The limits of section 9 and the values beside them. The clock can go back. */
+static int64_t time_step(unsigned int index)
+{
+    static const int64_t steps[16] = {0,
+                                      1,
+                                      10,
+                                      15000,
+                                      300000,
+                                      957499,
+                                      957500,
+                                      1000000,
+                                      2000000,
+                                      10000000,
+                                      10000001,
+                                      INT64_C(1) << 31,
+                                      (INT64_C(1) << 31) + 1,
+                                      INT64_C(1) << 32,
+                                      -1000000,
+                                      -INT64_C(3600000000)};
+    return steps[index & 15];
+}
+
+/* Directly after an order: all the uplinks of the array were captured before it. */
+static void check_new_order(const struct dls_linker *linker, size_t n_uplinks_before)
+{
+    const struct dls_order *order = &linker->orders[linker->n_orders - 1];
+    require(linker->n_uplinks == n_uplinks_before, "an order adds no uplink");
+    require(order->state == DLS_ORDER_WAITING, "a new order has no answer");
+    require(order->airtime_us >= 0, "time on air"); /* 0 for an impossible FSK rate */
+    if (order->uplink != DLS_NO_INDEX) {
+        require(order->uplink < n_uplinks_before, "no order belongs to a later uplink");
+        require(dls_order_arrival(linker, order) <= MAX_AGE_US, "age of the uplink");
+        require(order->window < DLS_WINDOW_COUNT, "window in range");
+    }
+}
+
+static void link_message(struct dls_linker *linker, int64_t time_us,
+                         const struct dls_semtech_msg *msg)
+{
+    const size_t n_uplinks_before = linker->n_uplinks;
+    bool down = msg->type == DLS_PULL_RESP;
+    struct dls_datagram datagram = {.ip_version = 4,
+                                    .src = {10, 0, 0, down ? 2 : 1},
+                                    .dst = {10, 0, 0, down ? 1 : 2},
+                                    .src_port = 1700,
+                                    .dst_port = 1700};
+    require(dls_linker_message(linker, time_us, &datagram, msg), "memory");
+    if (down) {
+        check_new_order(linker, n_uplinks_before);
+    }
+}
+
+/* The number of answers in the sequence. */
+static uint64_t link_sequence(struct dls_linker *linker, const uint8_t *data, size_t size)
+{
+    static struct dls_semtech_msg msg;
+    uint64_t answers = 0;
+    int64_t time_us = INT64_C(1798117200000000);
+    while (size >= 2) {
+        size_t len = ((size_t)(data[0] & 15) << 8) | data[1];
+        time_us += time_step(data[0] >> 4);
+        data += 2;
+        size -= 2;
+        len = len < size ? len : size;
+        if (dls_semtech_decode(data, len, &msg) == DLS_SEMTECH_OK) {
+            link_message(linker, time_us, &msg);
+            answers += msg.type == DLS_TX_ACK ? 1 : 0;
+        } else {
+            dls_linker_datagram(linker, time_us);
+        }
+        data += len;
+        size -= len;
+    }
+    return answers;
+}
+
+static bool window_accepted(const struct dls_linker *linker, const struct dls_uplink *uplink,
+                            enum dls_window window)
+{
+    uint32_t index = uplink->order[window];
+    return index != DLS_NO_INDEX && dls_order_accepted(&linker->orders[index]);
+}
+
+/* The class again, from the orders that count. */
+static enum dls_class expected_class(const struct dls_linker *linker,
+                                     const struct dls_uplink *uplink)
+{
+    if (window_accepted(linker, uplink, DLS_WINDOW_RX1)) {
+        return DLS_CLASS_RX1;
+    }
+    if (window_accepted(linker, uplink, DLS_WINDOW_RX2)) {
+        return DLS_CLASS_RX2;
+    }
+    bool has_order = uplink->order[DLS_WINDOW_RX1] != DLS_NO_INDEX ||
+                     uplink->order[DLS_WINDOW_RX2] != DLS_NO_INDEX;
+    return has_order ? DLS_CLASS_LOST : DLS_CLASS_NO_ORDER;
+}
+
+static void check_uplinks(const struct dls_linker *linker)
+{
+    size_t counts[DLS_CLASS_COUNT] = {0};
+    for (size_t i = 0; i < linker->n_uplinks; i++) {
+        const struct dls_uplink *uplink = &linker->uplinks[i];
+        require(uplink->class < DLS_CLASS_COUNT, "one class for each uplink");
+        counts[uplink->class]++;
+        require(uplink->class == expected_class(linker, uplink), "class of the uplink");
+        require(!uplink->open || uplink->class == DLS_CLASS_LOST ||
+                    uplink->class == DLS_CLASS_NO_ORDER,
+                "an open uplink has no accepted order");
+        for (size_t window = 0; window < DLS_WINDOW_COUNT; window++) {
+            uint32_t order = uplink->order[window];
+            require(order == DLS_NO_INDEX || linker->orders[order].uplink == i, "order and uplink");
+        }
+    }
+    require(counts[DLS_CLASS_RX1] + counts[DLS_CLASS_RX2] + counts[DLS_CLASS_LOST] +
+                    counts[DLS_CLASS_NO_ORDER] ==
+                linker->n_uplinks,
+            "the four counts add up to the uplinks");
+}
+
+/* Each answer went to exactly one order, or to none. */
+static void check_orders(const struct dls_linker *linker, uint64_t answers)
+{
+    uint64_t answered = 0;
+    uint64_t without_uplink = 0;
+    for (size_t i = 0; i < linker->n_orders; i++) {
+        const struct dls_order *order = &linker->orders[i];
+        answered += order->state == DLS_ORDER_ANSWERED ? 1 : 0;
+        without_uplink += order->uplink == DLS_NO_INDEX ? 1 : 0;
+        require(!dls_order_accepted(order) || order->state == DLS_ORDER_ANSWERED,
+                "an accepted order has an answer");
+        require(!order->radio_busy || dls_order_accepted(order), "a busy radio needs an order");
+    }
+    require(answered + linker->answers_without_order == answers, "number of answers");
+    require(without_uplink == linker->orders_without_uplink, "orders without an uplink");
+}
+
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
+{
+    static FILE *out;
+    if (out == NULL) {
+        out = fopen("/dev/null", "we");
+        require(out != NULL, "/dev/null");
+    }
+    struct dls_linker linker = {.lead_time_us = 42500, .rx1_delay_us = 1000000};
+    uint64_t answers = link_sequence(&linker, data, size);
+    require(dls_linker_finish(&linker), "memory");
+    check_uplinks(&linker);
+    check_orders(&linker, answers);
+    dls_report_csv(&linker, out);
+    require(dls_report_summary(&linker, out), "memory");
+    dls_linker_free(&linker);
+    return 0;
+}

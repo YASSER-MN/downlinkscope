@@ -45,7 +45,6 @@ CJSON_DEF := -DCJSON_NESTING_LIMIT=16
 FUZZ_CC   ?= clang
 FUZZ_TIME ?= 60
 FUZZ_DIR  := $(BUILD)/fuzz
-FUZZ_BIN  := $(FUZZ_DIR)/fuzz_semtech
 FUZZ_SAN  := -O1 -g -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer \
              -fno-sanitize-recover=all
 
@@ -82,19 +81,25 @@ test: $(TEST_BIN) $(TARGET)
 asan:
 	$(MAKE) test BUILD=build/asan OPT="$(SAN)" LDFLAGS="-fsanitize=address,undefined" HARDEN=""
 
-# Fuzz the decoders for FUZZ_TIME seconds. New inputs and findings: build/fuzz.
+# Two targets, FUZZ_TIME seconds for each one: the decoders with one datagram, then
+# the linker and the report with a sequence of datagrams. New inputs and findings:
+# build/fuzz.
 $(FUZZ_DIR)/cJSON.o: $(CJSON_DIR)/cJSON.c $(CJSON_DIR)/cJSON.h | $(FUZZ_DIR)
 	$(FUZZ_CC) $(FUZZ_SAN) $(CSTD) -Wall $(CJSON_DEF) -c -o $@ $<
 
-$(FUZZ_BIN): tests/fuzz/fuzz_semtech.c $(LIB_SRC) $(FUZZ_DIR)/cJSON.o $(wildcard include/dls/*.h)
+$(FUZZ_DIR)/fuzz_%: tests/fuzz/fuzz_%.c $(LIB_SRC) $(FUZZ_DIR)/cJSON.o $(wildcard include/dls/*.h)
 	$(FUZZ_CC) $(CPPFLAGS) -isystem $(CJSON_DIR) $(FUZZ_SAN) $(CSTD) $(WARN) $(PKG_CFLAGS) \
 	  -o $@ $(filter %.c %.o,$^) $(PKG_LIBS)
 
-fuzz: $(FUZZ_BIN)
-	mkdir -p $(FUZZ_DIR)/corpus
+fuzz: $(FUZZ_DIR)/fuzz_semtech $(FUZZ_DIR)/fuzz_sequence
+	mkdir -p $(FUZZ_DIR)/corpus $(FUZZ_DIR)/corpus_sequence
 	python3 tests/fuzz/make_seeds.py tests/fuzz/seeds.txt $(FUZZ_DIR)/seeds
-	$(FUZZ_BIN) -max_total_time=$(FUZZ_TIME) -max_len=65507 -verbosity=0 \
+	python3 tests/fuzz/make_seeds.py --sequences tests/fuzz/sequences.txt $(FUZZ_DIR)/seeds_sequence
+	$(FUZZ_DIR)/fuzz_semtech -max_total_time=$(FUZZ_TIME) -max_len=65507 -verbosity=0 \
 	  -print_final_stats=1 -artifact_prefix=$(FUZZ_DIR)/ $(FUZZ_DIR)/corpus $(FUZZ_DIR)/seeds
+	$(FUZZ_DIR)/fuzz_sequence -max_total_time=$(FUZZ_TIME) -max_len=8192 -verbosity=0 \
+	  -print_final_stats=1 -artifact_prefix=$(FUZZ_DIR)/ $(FUZZ_DIR)/corpus_sequence \
+	  $(FUZZ_DIR)/seeds_sequence
 
 # The tool is passive (requirement T13): no function that sends a packet, in the
 # source and in the symbols that the program takes from the libraries. The
@@ -153,7 +158,7 @@ help:
 	@echo "make         build $(TARGET)"
 	@echo "make test    unit tests, then tests of the program (files, live capture)"
 	@echo "make asan    the same tests with sanitizers"
-	@echo "make fuzz    fuzz the decoders with clang (FUZZ_TIME=60 seconds)"
+	@echo "make fuzz    fuzz the decoders, then the linker, with clang (FUZZ_TIME=60 seconds each)"
 	@echo "make lint    clang-format check, cppcheck, clang-tidy, shellcheck, passive program"
 	@echo "make format  format the sources in place"
 	@echo "make verify-fast  format check, build and unit tests (each commit)"
