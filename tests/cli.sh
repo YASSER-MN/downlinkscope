@@ -71,11 +71,10 @@ start() {
     die "the program is not ready: $(cat "${work}/err")"
 }
 
-# finish CODE NAME: wait for the end of the program, 20 seconds at most.
+# finish CODE NAME [SECONDS]: wait for the end of the program, 20 seconds at most.
 finish() {
-    local state=0
-    for _ in {1..400}; do
-        kill -0 "${pid}" 2>/dev/null || break
+    local state=0 tries=$((${3:-20} * 20))
+    while ((tries-- > 0)) && kill -0 "${pid}" 2>/dev/null; do
         sleep 0.05
     done
     if kill -s KILL "${pid}" 2>/dev/null; then
@@ -163,6 +162,35 @@ live_tests() {
     lines=$(wc -l <"${work}/out")
     [[ ${lines} -eq 792 ]] || die "signals with a slow output: ${lines} lines, expected 792"
     [[ $(cat "${work}/err") == "downlinkscope: 792 datagrams, 0 malformed; "*"; 0 dropped by the kernel" ]] || die "signals with a slow output: $(cat "${work}/err")"
+
+    # The traffic does not stop, and it is faster than the output: a packet that
+    # comes after the signal ends the program. The two helpers end after 12 s.
+    mkfifo "${work}/busy"
+    python3 - "${work}/busy" <<'END' &
+import sys
+import time
+
+with open(sys.argv[1], "rb", buffering=0) as pipe:
+    while pipe.read(65536):
+        time.sleep(0.05)
+END
+    reader=$!
+    start -v >"${work}/busy"
+    timeout 12 python3 - <<'END' &
+import socket
+
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+    while True:
+        sender.sendto(b"x", ("127.0.0.1", 1700))
+END
+    local sender=$!
+    sleep 1
+    kill -s INT "${pid}"
+    finish 0 "continuous traffic" 5
+    kill -0 "${sender}" 2>/dev/null || die "continuous traffic: the traffic stopped before the program"
+    kill "${sender}"
+    wait "${sender}" "${reader}" || true
+    [[ $(cat "${work}/err") == "downlinkscope: "[1-9]*" datagrams, "* ]] || die "continuous traffic: $(cat "${work}/err")"
 
     # The reader of the output stops: the program stops too, without a signal.
     mkfifo "${work}/closed"

@@ -25,6 +25,7 @@ struct dls_capture {
     enum dls_link link;
     bool live;
     bool draining;         /* a stop or an error came: read what the kernel still holds */
+    int64_t drain_end_us;  /* time of the stop or of the error */
     bool failed;           /* libpcap gave an error, and its text is in error */
     pcap_dumper_t *dumper; /* file of dls_capture_write_to(), or NULL */
     char error[PCAP_ERRBUF_SIZE];
@@ -177,9 +178,17 @@ enum dls_link dls_capture_link(const struct dls_capture *capture)
     return capture->link;
 }
 
-/* Wait until the kernel gives its last block. A signal does not make the wait shorter. */
+/*
+ * Keep the time of the stop, then wait until the kernel gives its last block. A
+ * signal does not make the wait shorter. The kernel takes the packet times from
+ * the same clock. A packet after drain_end_us ends the capture: else it never
+ * ends while the traffic is faster than the output.
+ */
 static bool start_drain(struct dls_capture *capture)
 {
+    struct timespec now = {0};
+    clock_gettime(CLOCK_REALTIME, &now);
+    capture->drain_end_us = (int64_t)now.tv_sec * 1000000 + now.tv_nsec / 1000;
     struct timespec left = {.tv_nsec = 2L * READ_TIMEOUT_MS * 1000000};
     while (nanosleep(&left, &left) != 0 && errno == EINTR) {
     }
@@ -228,10 +237,14 @@ enum dls_capture_status dls_capture_next(struct dls_capture *capture, struct dls
         keep_error(capture, "a packet has an impossible time");
         return DLS_CAPTURE_ERROR;
     }
+    int64_t time_us = (int64_t)header->ts.tv_sec * 1000000 + header->ts.tv_usec;
+    if (capture->draining && time_us > capture->drain_end_us) {
+        return capture->failed ? DLS_CAPTURE_ERROR : DLS_CAPTURE_END;
+    }
     if (capture->dumper != NULL) {
         pcap_dump((u_char *)capture->dumper, header, bytes);
     }
-    packet->time_us = (int64_t)header->ts.tv_sec * 1000000 + header->ts.tv_usec;
+    packet->time_us = time_us;
     packet->bytes = bytes;
     packet->captured = header->caplen;
     packet->wire = header->len;
