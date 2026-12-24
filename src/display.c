@@ -93,6 +93,9 @@ static void write_packet(FILE *out, bool is_order, const struct dls_packet *pack
     if (!is_order) {
         fprintf(out, " crc=%s", packet->crc > 0 ? "ok" : packet->crc < 0 ? "bad" : "none");
     }
+    if (packet->ncrc) {
+        fputs(" ncrc=1", out);
+    }
     fprintf(out, " size=%u", packet->size);
     if (error == DLS_PACKET_NO_ERROR) {
         write_lorawan(out, frame);

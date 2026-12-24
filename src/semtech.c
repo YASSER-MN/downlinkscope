@@ -134,6 +134,16 @@ static enum dls_semtech_status read_order_time(const cJSON *object, struct dls_p
     return read_tmst(object, out);
 }
 
+static enum dls_semtech_status read_ncrc(const cJSON *object, struct dls_packet *out)
+{
+    const cJSON *item = field(object, "ncrc");
+    if (item != NULL && !cJSON_IsBool(item)) {
+        return DLS_SEMTECH_WRONG_FIELD_TYPE;
+    }
+    out->ncrc = cJSON_IsTrue(item) != 0;
+    return DLS_SEMTECH_OK;
+}
+
 /* "stat" of a packet is the result of the CRC of the radio. */
 static enum dls_semtech_status read_crc(const cJSON *object, struct dls_packet *out)
 {
@@ -343,8 +353,8 @@ static enum dls_semtech_status read_push_data(const cJSON *root, struct dls_semt
 
 static enum dls_semtech_status read_pull_resp(const cJSON *root, struct dls_semtech_msg *out)
 {
-    static const field_reader readers[] = {read_order_time, read_frequency, read_modulation,
-                                           read_coding_rate, read_payload};
+    static const field_reader readers[] = {read_order_time, read_ncrc,        read_frequency,
+                                           read_modulation, read_coding_rate, read_payload};
     const cJSON *txpk = field(root, "txpk");
     if (txpk == NULL) {
         return DLS_SEMTECH_MISSING_FIELD;

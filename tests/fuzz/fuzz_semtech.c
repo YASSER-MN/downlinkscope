@@ -87,7 +87,7 @@ static bool same_packet(const struct dls_packet *a, const struct dls_packet *b)
     bool same_radio = a->has_tmst == b->has_tmst && a->imme == b->imme && a->tmst == b->tmst &&
                       a->freq_hz == b->freq_hz && a->modu == b->modu && a->sf == b->sf &&
                       a->bw_khz == b->bw_khz && a->cr == b->cr && a->fsk_bps == b->fsk_bps;
-    return same_radio && a->crc == b->crc && a->size == b->size &&
+    return same_radio && a->ncrc == b->ncrc && a->crc == b->crc && a->size == b->size &&
            a->payload_status == b->payload_status && a->payload_len == b->payload_len &&
            memcmp(a->payload, b->payload, a->payload_len) == 0;
 }

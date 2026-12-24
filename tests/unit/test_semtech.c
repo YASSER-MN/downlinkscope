@@ -551,6 +551,28 @@ static void test_pull_resp_imme(void)
     check_changed(DLS_SEMTECH_WRONG_FIELD_TYPE, DLS_PULL_RESP, old, "\"tmms\":\"1\",");
 }
 
+static void test_ncrc_values(void)
+{
+    check(DLS_SEMTECH_OK, DLS_PULL_RESP, TX_TEXT);
+    TEST_ASSERT_FALSE(msg.packets[0].ncrc);
+    check_changed(DLS_SEMTECH_OK, DLS_PULL_RESP, "\"size\":3,", "\"ncrc\":false,\"size\":3,");
+    TEST_ASSERT_FALSE(msg.packets[0].ncrc);
+    check_changed(DLS_SEMTECH_OK, DLS_PULL_RESP, "\"size\":3,", "\"ncrc\":true,\"size\":3,");
+    TEST_ASSERT_TRUE(msg.packets[0].ncrc);
+    /* It is a field of an order only. */
+    check_changed(DLS_SEMTECH_OK, DLS_PUSH_DATA, "\"size\":3,", "\"ncrc\":true,\"size\":3,");
+    TEST_ASSERT_FALSE(msg.packets[0].ncrc);
+}
+
+static void test_ncrc_wrong_type(void)
+{
+    const char *wrong[] = {"\"ncrc\":1,\"size\":3,", "\"ncrc\":\"true\",\"size\":3,",
+                           "\"ncrc\":null,\"size\":3,"};
+    for (size_t i = 0; i < sizeof wrong / sizeof wrong[0]; i++) {
+        check_changed(DLS_SEMTECH_WRONG_FIELD_TYPE, DLS_PULL_RESP, "\"size\":3,", wrong[i]);
+    }
+}
+
 static void test_malformed_size(void)
 {
     const char *wrong[] = {"\"size\":2,", "\"size\":4,", "\"size\":0,"};
@@ -736,6 +758,8 @@ int main(void)
     RUN_TEST(test_pull_resp_chirpstack_rx1);
     RUN_TEST(test_pull_resp_chirpstack_rx2);
     RUN_TEST(test_pull_resp_imme);
+    RUN_TEST(test_ncrc_values);
+    RUN_TEST(test_ncrc_wrong_type);
     RUN_TEST(test_malformed_size);
     RUN_TEST(test_malformed_fields);
     RUN_TEST(test_malformed_containers);

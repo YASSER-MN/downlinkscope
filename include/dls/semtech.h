@@ -65,6 +65,7 @@ enum dls_payload_status {
 struct dls_packet {
     bool has_tmst; /* always true for rxpk */
     bool imme;     /* txpk: transmit immediately */
+    bool ncrc;     /* txpk: transmit without the CRC of the radio */
     uint32_t tmst; /* concentrator time in microseconds, see tmst.h */
     uint32_t freq_hz;
     enum dls_modulation modu;

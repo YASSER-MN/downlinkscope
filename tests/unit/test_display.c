@@ -126,6 +126,22 @@ static void test_display_largest_values(void)
                            "(LORAWAN_SHORT 1)\n");
 }
 
+/* "ncrc=1" is between "codr" and "size", and only there if it is true. */
+static void test_display_ncrc(void)
+{
+    msg.type = DLS_PULL_RESP;
+    msg.n_packets = 1;
+    msg.packets[0] =
+        (struct dls_packet){.ncrc = true, .freq_hz = 868100000, .sf = 7, .bw_khz = 125};
+    show(0);
+    expect("   0.000000 PULL_RESP 10.0.0.1:1 > 10.0.0.2:1700 token=ab0d tmst=none freq=868.100000 "
+           "datr=SF7BW125 codr=? ncrc=1 size=0 lorawan=SHORT\n");
+    msg.packets[0].ncrc = false;
+    show(0);
+    expect("   0.000000 PULL_RESP 10.0.0.1:1 > 10.0.0.2:1700 token=ab0d tmst=none freq=868.100000 "
+           "datr=SF7BW125 codr=? size=0 lorawan=SHORT\n");
+}
+
 static void test_display_last_line(void)
 {
     uint64_t dropped = 0;
@@ -167,6 +183,7 @@ int main(void)
     RUN_TEST(test_display_ipv6);
     RUN_TEST(test_display_unknown_warning);
     RUN_TEST(test_display_largest_values);
+    RUN_TEST(test_display_ncrc);
     RUN_TEST(test_display_last_line);
     RUN_TEST(test_display_count_only);
     return UNITY_END();
