@@ -139,3 +139,26 @@ measurement 67.0 %. At 402 ms it gives 85.0 % for RX2, and the measurement
 49.5 %. In the runs with a delay, the median of `p` is 3 to 11 ms larger than at
 0 ms. The gap between two uplinks was also different: 1.2 s at 0 ms, 0.7 s in
 the other runs. So these runs do not show the cause.
+
+### Why does `p` change? A second measurement
+
+`bench/run.sh server-time`, commit `8fa296d`, 6 runs of 100 uplinks without
+loss. The settings go forward and then back. `validate.py`: 600 uplinks, 0
+differences. The files are in `data/server-time/`.
+
+| Run | Delay | Gap | `p` 5 % | `p` 50 % | `p` 95 % |
+|---|---|---|---|---|---|
+| 1 | 0 ms | 1.2 s | 312.035 ms | 336.959 ms | 357.808 ms |
+| 2 | 0 ms | 0.7 s | 327.910 ms | 340.864 ms | 358.605 ms |
+| 3 | 402 ms | 0.7 s | 326.103 ms | 343.630 ms | 357.343 ms |
+| 4 | 402 ms | 1.2 s | 326.950 ms | 342.775 ms | 356.051 ms |
+| 5 | 0 ms | 0.7 s | 324.862 ms | 339.075 ms | 356.180 ms |
+| 6 | 0 ms | 1.2 s | 328.773 ms | 342.264 ms | 355.245 ms |
+
+- Runs 1 and 6 have the same settings, and their medians differ by 5.3 ms. So
+  the median of one run is not a constant of the server.
+- Gap: the mean of the two medians at 0 ms is 339.6 ms with 1.2 s, and 340.0 ms
+  with 0.7 s. No effect is visible.
+- Delay: 343.2 ms at 402 ms, and 339.8 ms at 0 ms. This difference of 3.4 ms is
+  smaller than the difference between runs 1 and 6. An effect of the delay is
+  possible, but not proven.
