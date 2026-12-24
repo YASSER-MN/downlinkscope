@@ -17,7 +17,8 @@ cycle and the radio channel.
 
 Each uplink gives one line in the log: RX1, RX2, LOST (each order refused) or
 NO_ORDER (no order received). The column radio_busy is 1 if the accepted
-order was dropped by the second rule.
+order was dropped by the second rule. The packet log (--packets) has one line
+for each datagram that the gateway sent or received.
 
 Requirements: pip install -r bench/requirements.lock
 """
@@ -34,10 +35,14 @@ import socket
 import struct
 import sys
 import time
+from collections.abc import Callable
 
 from cryptography.hazmat.primitives.ciphers import algorithms
 from cryptography.hazmat.primitives.cmac import CMAC
 
+from airtime import airtime_us
+
+NAMES = ["PUSH_DATA", "PUSH_ACK", "PULL_DATA", "PULL_RESP", "PULL_ACK", "TX_ACK"]
 PUSH_DATA, PUSH_ACK, PULL_DATA, PULL_RESP, PULL_ACK, TX_ACK = range(6)
 MAX_ADVANCE_US = 4 * 128 * 10**6
 PULL_PERIOD_S = 10.0
@@ -61,15 +66,9 @@ def confirmed_uplink(dev_addr: bytes, key: bytes, f_cnt: int) -> bytes:
     return message + cmac(key, block + message)[:4]
 
 
-def airtime_s(sf: int, size: int) -> float:
-    """Time on air of a downlink: 125 kHz, coding rate 4/5, 8 preamble symbols, no CRC."""
-    low_rate = 2 if sf >= 11 else 0
-    symbols = max(math.ceil((8 * size - 4 * sf + 28) / (4 * (sf - low_rate))) * 5, 0)
-    return (12.25 + 8 + symbols) * 2**sf / 125000
-
-
 class Gateway:
     def __init__(self, args: argparse.Namespace) -> None:
+        self.packets: list[tuple] = []  # the lines of the packet log
         self.eui = bytes.fromhex(args.gateway_eui)
         self.min_lead_us = args.min_lead_us
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -79,9 +78,25 @@ class Gateway:
         self.radio_end = 0.0
         self.next_pull = 0.0
         self.connected = False
+        self.last_pull_answered = False
+        self.last_pull = b""
+
+    def note(self, direction: str, data: bytes) -> None:
+        """One line of the packet log. The time is the clock of the captures."""
+        name = NAMES[data[3]] if len(data) >= 4 and data[3] < len(NAMES) else "UNKNOWN"
+        self.packets.append((time.time_ns() // 1000, direction, name, data[1:3].hex(), len(data)))
 
     def send(self, kind: int, body: bytes = b"", token: bytes | None = None) -> None:
-        self.sock.send(b"\x02" + (token or random.randbytes(2)) + bytes([kind]) + self.eui + body)
+        data = b"\x02" + (token or random.randbytes(2)) + bytes([kind]) + self.eui + body
+        self.note("sent", data)
+        self.sock.send(data)
+
+    def pull(self) -> None:
+        """PULL_DATA: each second until the first answer, then each 10 seconds."""
+        self.last_pull = random.randbytes(2)
+        self.last_pull_answered = False
+        self.send(PULL_DATA, token=self.last_pull)
+        self.next_pull = time.monotonic() + (PULL_PERIOD_S if self.connected else 1.0)
 
     def uplink(self, device: dict, f_cnt: int) -> None:
         dev_addr = bytes.fromhex(device["dev_addr"])[::-1]
@@ -100,7 +115,8 @@ class Gateway:
         now = tmst_now()
         lead = (txpk["tmst"] - now) & 0xFFFFFFFF
         error = "TOO_LATE" if lead <= self.min_lead_us else "TOO_EARLY" if lead > MAX_ADVANCE_US else "NONE"
-        self.send(TX_ACK, json.dumps({"txpk_ack": {"error": error}}).encode(), token)
+        # The original gateway puts no JSON text in the answer to an accepted order.
+        self.send(TX_ACK, b"" if error == "NONE" else json.dumps({"txpk_ack": {"error": error}}).encode(), token)
         for window, offset in (("rx1", 10**6), ("rx2", 2 * 10**6)):
             row = self.uplinks.get((txpk["tmst"] - offset) & 0xFFFFFFFF)
             if row is None:
@@ -110,16 +126,15 @@ class Gateway:
             row["result"] = window.upper() if error == "NONE" else "LOST"
             if error == "NONE":
                 start = time.monotonic() + lead / 1e6
-                spreading = int(txpk["datr"].split("BW")[0][2:])
-                self.planned.append((start - 0.035, start, start + airtime_s(spreading, txpk["size"]), row))
+                self.planned.append((start - 0.035, start, start + airtime_us(txpk) / 1e6, row))
 
-    def run(self, seconds: float) -> None:
+    def run(self, seconds: float, done: Callable[[], bool] = lambda: False) -> None:
+        """Work until the time is over, or until done() is true."""
         end = time.monotonic() + seconds
-        while (now := time.monotonic()) < end:
+        while (now := time.monotonic()) < end and not done():
             if now >= self.next_pull:
-                self.send(PULL_DATA)
-                self.next_pull = now + PULL_PERIOD_S
-            for item in sorted(p for p in self.planned if p[0] <= now):
+                self.pull()
+            for item in sorted((p for p in self.planned if p[0] <= now), key=lambda p: p[:3]):
                 self.planned.remove(item)
                 if now < self.radio_end:
                     item[3]["radio_busy"] = 1
@@ -128,10 +143,24 @@ class Gateway:
             wake = min([end, self.next_pull] + [p[0] for p in self.planned])
             if select.select([self.sock], [], [], max(0.0, wake - time.monotonic()))[0]:
                 data = self.sock.recv(65535)
+                self.note("received", data)
                 if len(data) >= 4 and data[0] == 2 and data[3] == PULL_RESP:
                     self.order(data[1:3], data[4:])
                 elif len(data) >= 4 and data[3] == PULL_ACK:
                     self.connected = True
+                    self.last_pull_answered = self.last_pull_answered or data[1:3] == self.last_pull
+
+    def finish(self, drain: float) -> None:
+        """Wait for the last windows. Then one PULL_DATA is the last datagram that is sent.
+
+        Its answer comes one round trip later, and a capture can contain it. So wait
+        for it, drain seconds at the most: the packet log must contain it too.
+        """
+        self.run(drain)
+        self.pull()
+        self.next_pull = math.inf
+        self.run(drain, lambda: self.last_pull_answered)
+        self.run(0.3)
 
 
 def main() -> int:
@@ -145,26 +174,32 @@ def main() -> int:
     parser.add_argument("--gap", type=float, default=1.2, help="seconds between two uplinks (default: 1.2)")
     parser.add_argument("--min-lead-us", type=int, default=42500, help="42500: sx1302_hal, 32500: packet_forwarder")
     parser.add_argument("--first-fcnt", type=int, default=0)
+    parser.add_argument("--devices", type=int, help="use only the first DEVICES devices of the table")
+    parser.add_argument("--drain", type=float, default=4.0, help="seconds after the last uplink (default: 4)")
     parser.add_argument("--log", type=pathlib.Path, help="CSV log (default: standard output)")
+    parser.add_argument("--packets", type=pathlib.Path, help="CSV log of all the datagrams, sent and received")
     args = parser.parse_args()
 
     with args.devices_file.open(newline="", encoding="ascii") as handle:
         devices = list(csv.DictReader(handle))
+    if args.devices is not None:
+        if not 1 <= args.devices <= len(devices):
+            parser.error(f"--devices: the table has {len(devices)} devices")
+        devices = devices[: args.devices]
     if len(devices) * args.gap < 2.5 and args.count > len(devices):
         print(f"warning: a device sends again before its RX2 window ends ({len(devices)} devices)", file=sys.stderr)
 
     gateway = Gateway(args)
     try:
-        gateway.run(0.5)
-        if not gateway.connected:
-            gateway.run(5.0)
+        gateway.run(10.0, lambda: gateway.connected)
+        gateway.next_pull = time.monotonic() + PULL_PERIOD_S
         if not gateway.connected:
             print("error: no PULL_ACK from the server", file=sys.stderr)
             return 1
         for index in range(args.count):
             gateway.uplink(devices[index % len(devices)], args.first_fcnt + index // len(devices))
             gateway.run(args.gap)
-        gateway.run(4.0)
+        gateway.finish(args.drain)
     except OSError as exc:
         print(f"error: network: {exc}", file=sys.stderr)
         return 1
@@ -176,6 +211,11 @@ def main() -> int:
     writer.writerows(rows)
     if args.log:
         output.close()
+    if args.packets:
+        with args.packets.open("w", newline="", encoding="ascii") as handle:
+            lines = csv.writer(handle, lineterminator="\n")
+            lines.writerow(["time_us", "direction", "type", "token", "bytes"])
+            lines.writerows(gateway.packets)
     counts = {name: sum(row["result"] == name for row in rows) for name in ("RX1", "RX2", "LOST", "NO_ORDER")}
     print(f"{counts}, radio busy: {sum(row['radio_busy'] for row in rows)}", file=sys.stderr)
     return 0

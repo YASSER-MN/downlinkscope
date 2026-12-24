@@ -69,9 +69,11 @@ $(CJSON_OBJ): $(CJSON_DIR)/cJSON.c $(CJSON_DIR)/cJSON.h | $(BUILD)/obj
 $(BUILD)/tests/test_%: tests/unit/test_%.c $(LIB_OBJ) $(UNITY_OBJ) $(CJSON_OBJ) | $(BUILD)/tests
 	$(CC) $(CPPFLAGS) -I$(UNITY_DIR) $(ALL_CFLAGS) $(LDFLAGS) -o $@ $^ $(PKG_LIBS)
 
-# Unit tests, then the program of the same build from outside.
+# Unit tests, then the Python tools of the bench, then the program of the same
+# build from outside.
 test: $(TEST_BIN) $(TARGET)
 	@set -e; for t in $(TEST_BIN); do echo "== $$t"; $$t; done
+	DLS_PROGRAM=$(TARGET) python3 tests/bench/test_bench.py
 	bash tests/cli.sh $(TARGET)
 	tests/golden/check.sh $(TARGET)
 	tests/golden/live.sh $(TARGET)
@@ -112,7 +114,7 @@ lint: $(TARGET)
 	  --std=c11 --inline-suppr -Iinclude src include tests/unit tests/fuzz
 	clang-tidy --quiet $(filter %.c,$(LINT_SRC)) -- $(CPPFLAGS) -I$(UNITY_DIR) -isystem $(CJSON_DIR) $(CSTD) $(PKG_CFLAGS)
 	shellcheck bench/*.sh tests/*.sh tests/golden/*.sh
-	python3 -m py_compile bench/*.py tests/fuzz/*.py tests/golden/*.py
+	python3 -m py_compile bench/*.py tests/bench/*.py tests/fuzz/*.py tests/golden/*.py
 	! grep -nE '\<($(SEND_FUNCTIONS))[[:space:]]*\(' src/*.c include/dls/*.h
 	nm -D --undefined-only $(TARGET) >$(BUILD)/symbols.txt
 	grep -q 'pcap_next_ex' $(BUILD)/symbols.txt

@@ -46,6 +46,7 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 | `engine.sh` | private Docker Engine, only for WSL 2 with Docker Desktop |
 | `probe.py` | sends a Semtech `PULL_DATA` packet and waits for `PULL_ACK` |
 | `refsim.py` | reference gateway and devices in Python: first captures, and check of the C simulator |
+| `airtime.py` | time on air of an order (specification, section 9) |
 | `run.sh` | runs one scenario and stores its capture, its log and its environment in `results/` |
 | `provision.py` | creates the application, device profile, gateway and devices |
 | `chirpstack/` | Docker Compose file and configuration, see `chirpstack/UPSTREAM.md` |
