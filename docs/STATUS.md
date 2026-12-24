@@ -17,7 +17,7 @@ Last update: 24 December 2026.
 | Reference captures and a second reader (`tests/golden/`) | done | `tests/golden/README.md` |
 | Original Semtech queue in the simulated gateway, `R` and `N` as parameters | not started | |
 | Decoders: Semtech messages, base64, LoRaWAN header | done | 51 unit tests, `make fuzz` |
-| Capture source and display (`-r`, `-i`, `-v`) | next | |
+| Capture source and display (`-r`, `-i`, `-w`, `-v`) | done | `make test`: 7 reference captures equal byte for byte, 2000 random datagrams equal to the second reader, live capture with a stop directly after the last packet: 66 of 66 datagrams. Not yet run on the bench |
 | Linker, classes, CSV | not started | |
 | Experiments and report | not started | |
 

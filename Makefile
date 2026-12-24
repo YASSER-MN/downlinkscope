@@ -96,13 +96,23 @@ fuzz: $(FUZZ_BIN)
 	$(FUZZ_BIN) -max_total_time=$(FUZZ_TIME) -max_len=65507 -verbosity=0 \
 	  -print_final_stats=1 -artifact_prefix=$(FUZZ_DIR)/ $(FUZZ_DIR)/corpus $(FUZZ_DIR)/seeds
 
-lint:
+# The tool is passive (requirement T13): no function that sends a packet, in the
+# source and in the symbols that the program takes from the libraries. The
+# symbol pcap_next_ex must be there: an empty list would hide an error of nm.
+SEND_FUNCTIONS := pcap_inject|pcap_sendpacket|send|sendto|sendmsg|sendmmsg
+
+lint: $(TARGET)
 	clang-format --dry-run --Werror $(LINT_SRC)
 	cppcheck --quiet --error-exitcode=1 --enable=warning,style,performance,portability \
 	  --std=c11 --inline-suppr -Iinclude src include tests/unit tests/fuzz
 	clang-tidy --quiet $(filter %.c,$(LINT_SRC)) -- $(CPPFLAGS) -I$(UNITY_DIR) -isystem $(CJSON_DIR) $(CSTD) $(PKG_CFLAGS)
-	shellcheck bench/*.sh
-	python3 -m py_compile bench/*.py
+	shellcheck bench/*.sh tests/*.sh tests/golden/*.sh
+	python3 -m py_compile bench/*.py tests/fuzz/*.py tests/golden/*.py
+	! grep -nE '\<($(SEND_FUNCTIONS))[[:space:]]*\(' src/*.c include/dls/*.h
+	nm -D --undefined-only $(TARGET) >$(BUILD)/symbols.txt
+	grep -q 'pcap_next_ex' $(BUILD)/symbols.txt
+	! grep -E '[[:space:]]($(SEND_FUNCTIONS))(@|$$)' $(BUILD)/symbols.txt
+	@echo "lint: passive program (T13): PASS"
 
 format:
 	clang-format -i $(LINT_SRC)
@@ -141,10 +151,10 @@ clean:
 
 help:
 	@echo "make         build $(TARGET)"
-	@echo "make test    build and run the unit tests"
-	@echo "make asan    run the unit tests with sanitizers"
+	@echo "make test    unit tests, then tests of the program (files, live capture)"
+	@echo "make asan    the same tests with sanitizers"
 	@echo "make fuzz    fuzz the decoders with clang (FUZZ_TIME=60 seconds)"
-	@echo "make lint    clang-format check, cppcheck, clang-tidy"
+	@echo "make lint    clang-format check, cppcheck, clang-tidy, shellcheck, passive program"
 	@echo "make format  format the sources in place"
 	@echo "make verify-fast  format check, build and unit tests (each commit)"
 	@echo "make verify       verify-fast, lint and sanitizers (each finished step)"
