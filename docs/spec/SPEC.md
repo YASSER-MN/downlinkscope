@@ -252,7 +252,8 @@ to an uplink if the four conditions are true:
 
 If more than one uplink is possible, the last one counts. If an uplink gets
 several orders for the same window, the first accepted one counts, and without
-an accepted one the last one.
+an accepted one the last one. "First" and "last" are positions in the capture,
+for the datagrams of all the sections.
 
 ### Answers
 
@@ -287,13 +288,14 @@ with a format error (F11).
 An uplink of the class `LOST` or `NO_ORDER` is open at the end of the capture if
 the last datagram, correct or not, was captured less than `R + 1 s` after it,
 and if its order for RX2 (the one that counts) was not refused. Its class can
-still change, so it does not count in the rates.
+still change, so the indicators do not count it.
 
 ### Busy radio (T9)
 
 The gateway takes an accepted order from its queue 30 to 40 ms before the
-start, and drops it if the radio still transmits (F9). The program replays
-this. It takes the accepted orders that count, sorted by their start
+start, and drops it if the radio still transmits (F9). The program replays this
+for each gateway (the `gateway` of the uplink), because each one has its own
+radio. It takes the accepted orders that count, sorted by their start
 `cap(PUSH_DATA) + lead`; with the same start, the order that was captured first
 comes first. If `start - 35 ms` is before the end of the last transmitted order,
 the radio is busy, and the order is not transmitted. Else it is transmitted,
@@ -379,8 +381,8 @@ Example: `smoke-d380.pcap`, a real capture of the bench.
   for a margin. The line of the names has the same widths:
   `"  %-4s%10s%11s%11s%11s%11s%11s\n"`.
 - "Open at the end" counts the confirmed uplinks that are open (section 9). The
-  rates use the other confirmed uplinks. One decimal, a half is rounded up.
-  Without such an uplink, the rate is `-`.
+  four classes and their rates count the other confirmed uplinks. One decimal, a
+  half is rounded up. Without such an uplink, the rate is `-`.
 - The answers count all orders of the capture, also those without an uplink.
 - "Not used": a packet with a bad CRC counts only as such. Each other `rxpk` that
   is not an uplink is a packet that is not uplink data.
