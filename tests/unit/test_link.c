@@ -16,7 +16,8 @@
 static struct dls_linker linker;
 static struct dls_semtech_msg msg;
 static uint16_t gateway_port;
-static uint8_t server_byte; /* last byte of the address of the server */
+static uint8_t server_byte;  /* last byte of the address of the server */
+static uint8_t gateway_byte; /* last byte of the identifier of the gateway */
 
 static void restart(uint32_t rx1_delay_us)
 {
@@ -28,6 +29,7 @@ void setUp(void)
 {
     gateway_port = 40000;
     server_byte = 2;
+    gateway_byte = 1;
     linker = (struct dls_linker){0};
     restart(S);
 }
@@ -70,7 +72,8 @@ static void send_message(int64_t time_us, enum dls_semtech_type type, uint8_t to
     msg.type = type;
     msg.token[0] = 0xAB;
     msg.token[1] = token;
-    memcpy(msg.eui, "\xD1\x5C\0\0\0\0\0\x01", 8);
+    memcpy(msg.eui, "\xD1\x5C\0\0\0\0\0", 8);
+    msg.eui[7] = gateway_byte;
     TEST_ASSERT_TRUE(dls_linker_message(&linker, time_us, &datagram, &msg));
 }
 
@@ -107,7 +110,7 @@ static void answer(int64_t time_us, uint8_t token, enum dls_tx_result result)
 static void finish_at(int64_t time_us)
 {
     dls_linker_datagram(&linker, time_us);
-    dls_linker_finish(&linker);
+    TEST_ASSERT_TRUE(dls_linker_finish(&linker));
 }
 
 static void expect_uplink_of(size_t index, uint32_t expected)
@@ -679,6 +682,132 @@ static void test_class_rx2_refused_closes(void)
     expect_class(0, DLS_CLASS_LOST, false);
 }
 
+/* --- Busy radio --------------------------------------------------------- */
+
+#define SF7_TIME 41216 /* time on air of the orders of this file: SF7BW125, 12 bytes */
+
+/* An uplink with an accepted order for RX1, which starts at time_us + 1 s. */
+static void transmit(int64_t time_us, uint32_t dev_addr)
+{
+    uint32_t tmst = (uint32_t)time_us;
+    uplink(time_us, dev_addr, tmst);
+    order(time_us + 10, dev_addr, tmst + S, 1);
+    answer(time_us + 20, 1, DLS_TX_ACCEPTED);
+}
+
+static void expect_busy(size_t index, bool busy)
+{
+    TEST_ASSERT_LESS_THAN_size_t(linker.n_orders, index);
+    TEST_ASSERT_TRUE(dls_order_accepted(&linker.orders[index]));
+    TEST_ASSERT_EQUAL_INT(busy, linker.orders[index].radio_busy);
+}
+
+/* The gateway takes the order 35 ms before its start. The end of the first one is not busy. */
+static void test_busy_limit_35ms(void)
+{
+    transmit(0, DEVICE);
+    transmit(SF7_TIME + 35000, OTHER_DEVICE);
+    finish_at(10 * S);
+    expect_busy(0, false);
+    expect_busy(1, false);
+
+    restart(S);
+    transmit(0, DEVICE);
+    transmit(SF7_TIME + 35000 - 1, OTHER_DEVICE);
+    finish_at(10 * S);
+    expect_busy(0, false);
+    expect_busy(1, true);
+    expect_class(1, DLS_CLASS_RX1, false);
+}
+
+/* The second order is dropped, so the third one meets only the end of the first one. */
+static void test_busy_chain(void)
+{
+    transmit(0, DEVICE);
+    transmit(50000, OTHER_DEVICE);
+    transmit(80000, DEVICE);
+    transmit(81000, OTHER_DEVICE);
+    finish_at(10 * S);
+    expect_busy(0, false);
+    expect_busy(1, true);
+    expect_busy(2, false);
+    expect_busy(3, true);
+}
+
+/* With the same start, the order that was captured first is transmitted. */
+static void test_busy_same_start(void)
+{
+    uplink(0, DEVICE, 100);
+    uplink(0, OTHER_DEVICE, 100);
+    order(10, OTHER_DEVICE, 100 + S, 1);
+    order(11, DEVICE, 100 + S, 2);
+    answer(20, 1, DLS_TX_ACCEPTED);
+    answer(21, 2, DLS_TX_ACCEPTED);
+    finish_at(10 * S);
+    expect_uplink_of(0, 1);
+    expect_busy(0, false);
+    expect_busy(1, true);
+}
+
+/* The start counts, not the capture of the order: RX2 of the first uplink comes last. */
+static void test_busy_sorted_by_start(void)
+{
+    uplink(0, DEVICE, 0);
+    order(10, DEVICE, 2 * S, 1);
+    answer(20, 1, DLS_TX_ACCEPTED);
+    transmit(S - 1000, OTHER_DEVICE);
+    finish_at(10 * S);
+    expect_busy(0, true);
+    expect_busy(1, false);
+}
+
+static void test_busy_two_gateways(void)
+{
+    transmit(0, DEVICE);
+    gateway_byte = 2;
+    transmit(30, OTHER_DEVICE);
+    transmit(60, DEVICE);
+    gateway_byte = 1;
+    transmit(90, OTHER_DEVICE);
+    finish_at(10 * S);
+    expect_busy(0, false);
+    expect_busy(1, false);
+    expect_busy(2, true);
+    expect_busy(3, true);
+}
+
+/* A refused order, and an order that does not count, do not use the radio. */
+static void test_busy_other_orders(void)
+{
+    uplink(0, DEVICE, 0);
+    order(10, DEVICE, S, 1);
+    answer(20, 1, DLS_TX_TOO_LATE);
+    transmit(1000, OTHER_DEVICE);
+    order(1100, OTHER_DEVICE, 1000 + S, 2);
+    answer(1200, 2, DLS_TX_ACCEPTED);
+    finish_at(10 * S);
+    TEST_ASSERT_FALSE(linker.orders[0].radio_busy);
+    expect_busy(1, false);
+    expect_busy(2, false);
+}
+
+/* The order for RX1 lasts 1.155 s, and the gateway accepted the order for RX2 too. */
+static void test_busy_same_uplink(void)
+{
+    uplink(0, DEVICE, 0);
+    struct dls_packet packet = make_packet(DLS_LORAWAN_UNCONF_DOWN, DEVICE, S);
+    packet.sf = 12;
+    send_packet(10, DLS_PULL_RESP, 1, &packet);
+    answer(20, 1, DLS_TX_ACCEPTED);
+    order(30, DEVICE, 2 * S, 1);
+    answer(40, 1, DLS_TX_ACCEPTED);
+    finish_at(10 * S);
+    TEST_ASSERT_EQUAL_INT64(1155072, linker.orders[0].airtime_us);
+    expect_class(0, DLS_CLASS_RX1, false);
+    expect_busy(0, false);
+    expect_busy(1, true);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -722,5 +851,12 @@ int main(void)
     RUN_TEST(test_class_open_limit);
     RUN_TEST(test_class_final_before_limit);
     RUN_TEST(test_class_rx2_refused_closes);
+    RUN_TEST(test_busy_limit_35ms);
+    RUN_TEST(test_busy_chain);
+    RUN_TEST(test_busy_same_start);
+    RUN_TEST(test_busy_sorted_by_start);
+    RUN_TEST(test_busy_two_gateways);
+    RUN_TEST(test_busy_other_orders);
+    RUN_TEST(test_busy_same_uplink);
     return UNITY_END();
 }

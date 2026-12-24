@@ -65,6 +65,8 @@ struct dls_order {
     uint16_t server_port;
     uint16_t gateway_port;
     uint8_t token[2];
+    int64_t airtime_us;
+    bool radio_busy; /* result of dls_linker_finish(): accepted, but not transmitted */
     enum dls_order_state state;
     /* The next fields are valid if the state is ANSWERED, see struct dls_semtech_msg. */
     enum dls_tx_result result;
@@ -102,8 +104,11 @@ void dls_linker_datagram(struct dls_linker *linker, int64_t time_us);
 bool dls_linker_message(struct dls_linker *linker, int64_t time_us,
                         const struct dls_datagram *datagram, const struct dls_semtech_msg *msg);
 
-/* The end of the capture: choose the orders that count and give the classes. Call it one time. */
-void dls_linker_finish(struct dls_linker *linker);
+/*
+ * The end of the capture: choose the orders that count, give the classes, and
+ * replay the radio of each gateway. Call it one time. false: no memory.
+ */
+bool dls_linker_finish(struct dls_linker *linker);
 
 /* The gateway put the order in its queue. This does not mean "transmitted". */
 bool dls_order_accepted(const struct dls_order *order);
