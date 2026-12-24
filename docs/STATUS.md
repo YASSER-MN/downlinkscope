@@ -6,7 +6,7 @@ Last update: 24 December 2026.
 
 | Part | State | Evidence |
 |---|---|---|
-| Build, unit tests, sanitizers, lint, CI | done | CI green on commit `f531885` |
+| Build, unit tests, sanitizers, lint, CI | done | `make verify`. The page "Actions" of the repository shows each CI run |
 | `tmst` counter arithmetic | done | 5 unit tests |
 | Bench network (namespaces, `netem`) | done, validated on the bench host | `docs/JOURNAL.md`, entry 2026-11-26 |
 | ChirpStack v4 in Docker | done, validated on the bench host | cold start `ready` at the first attempt |

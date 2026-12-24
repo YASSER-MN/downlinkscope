@@ -85,7 +85,7 @@ verify-fast:
 	clang-format --dry-run --Werror $(LINT_SRC)
 	$(MAKE) all test
 
-# Full gate, for each finished slice: the quick gate, the lint and the sanitizers.
+# Full gate, for each finished step: the quick gate, the lint and the sanitizers.
 verify: verify-fast
 	$(MAKE) lint
 	$(MAKE) asan
@@ -119,7 +119,7 @@ help:
 	@echo "make lint    clang-format check, cppcheck, clang-tidy"
 	@echo "make format  format the sources in place"
 	@echo "make verify-fast  format check, build and unit tests (each commit)"
-	@echo "make verify       verify-fast, lint and sanitizers (each finished slice)"
+	@echo "make verify       verify-fast, lint and sanitizers (each finished step)"
 	@echo "make compdb  write compile_commands.json for the IDE"
 	@echo "make bench-up    start the test bench (see bench/README.md)"
 	@echo "make bench-down  stop the test bench"
