@@ -6,6 +6,8 @@
  */
 #include "dls/semtech.h"
 
+#include "dls/base64.h"
+
 #include <cJSON.h>
 #include <stdbool.h>
 #include <string.h>
@@ -34,6 +36,282 @@ static bool all_blank(const char *text, size_t len, bool nul_is_blank)
 static const cJSON *field(const cJSON *object, const char *name)
 {
     return cJSON_GetObjectItemCaseSensitive(object, name);
+}
+
+/*
+ * Read an integer from 0 to max. valuedouble is exact for these values;
+ * valueint is not used, because it stops at 2147483647.
+ */
+static enum dls_semtech_status read_uint(const cJSON *item, uint32_t max, uint32_t *value)
+{
+    if (item == NULL) {
+        return DLS_SEMTECH_MISSING_FIELD;
+    }
+    if (!cJSON_IsNumber(item)) {
+        return DLS_SEMTECH_WRONG_FIELD_TYPE;
+    }
+    double number = item->valuedouble;
+    if (!(number >= 0.0 && number <= (double)max)) {
+        return DLS_SEMTECH_BAD_VALUE;
+    }
+    *value = (uint32_t)number;
+    return (double)*value == number ? DLS_SEMTECH_OK : DLS_SEMTECH_BAD_VALUE;
+}
+
+static enum dls_semtech_status read_string(const cJSON *item, const char **text)
+{
+    if (item == NULL) {
+        return DLS_SEMTECH_MISSING_FIELD;
+    }
+    if (!cJSON_IsString(item)) {
+        return DLS_SEMTECH_WRONG_FIELD_TYPE;
+    }
+    *text = item->valuestring;
+    return DLS_SEMTECH_OK;
+}
+
+/* --- Packets: rxpk and txpk --------------------------------------------- */
+
+typedef enum dls_semtech_status (*field_reader)(const cJSON *object, struct dls_packet *out);
+
+static enum dls_semtech_status read_tmst(const cJSON *object, struct dls_packet *out)
+{
+    enum dls_semtech_status status = read_uint(field(object, "tmst"), UINT32_MAX, &out->tmst);
+    out->has_tmst = status == DLS_SEMTECH_OK;
+    return status;
+}
+
+/* The time of an order: "imme" true, a counter value "tmst", or a GPS time "tmms". */
+static enum dls_semtech_status read_order_time(const cJSON *object, struct dls_packet *out)
+{
+    const cJSON *imme = field(object, "imme");
+    const cJSON *tmms = field(object, "tmms");
+    if ((imme != NULL && !cJSON_IsBool(imme)) || (tmms != NULL && !cJSON_IsNumber(tmms))) {
+        return DLS_SEMTECH_WRONG_FIELD_TYPE;
+    }
+    out->imme = cJSON_IsTrue(imme) != 0;
+    if (field(object, "tmst") == NULL && (out->imme || tmms != NULL)) {
+        return DLS_SEMTECH_OK;
+    }
+    return read_tmst(object, out);
+}
+
+/* "stat" of a packet is the result of the CRC of the radio. */
+static enum dls_semtech_status read_crc(const cJSON *object, struct dls_packet *out)
+{
+    const cJSON *item = field(object, "stat");
+    if (item == NULL) {
+        return DLS_SEMTECH_OK;
+    }
+    if (!cJSON_IsNumber(item)) {
+        return DLS_SEMTECH_WRONG_FIELD_TYPE;
+    }
+    for (int8_t crc = -1; crc <= 1; crc++) {
+        if (item->valuedouble == (double)crc) {
+            out->crc = crc;
+            return DLS_SEMTECH_OK;
+        }
+    }
+    return DLS_SEMTECH_BAD_VALUE;
+}
+
+/* The unit is MHz. The conversion rounds: 863.00981 is not exact in binary. */
+static enum dls_semtech_status read_frequency(const cJSON *object, struct dls_packet *out)
+{
+    const cJSON *item = field(object, "freq");
+    if (item == NULL) {
+        return DLS_SEMTECH_MISSING_FIELD;
+    }
+    if (!cJSON_IsNumber(item)) {
+        return DLS_SEMTECH_WRONG_FIELD_TYPE;
+    }
+    double hz = item->valuedouble * 1e6 + 0.5;
+    if (!(hz >= 1.0 && hz < (double)UINT32_MAX + 1.0)) {
+        return DLS_SEMTECH_BAD_VALUE;
+    }
+    out->freq_hz = (uint32_t)hz;
+    return DLS_SEMTECH_OK;
+}
+
+/* Read 1 to max_digits digits, and move *at after them. */
+static bool parse_digits(const char **at, size_t max_digits, unsigned int *value)
+{
+    size_t n = 0;
+    *value = 0;
+    while (n < max_digits && **at >= '0' && **at <= '9') {
+        *value = *value * 10 + (unsigned int)(**at - '0');
+        (*at)++;
+        n++;
+    }
+    return n > 0;
+}
+
+/* For example "SF7BW125". */
+static bool parse_lora_rate(const char *text, unsigned int *sf, unsigned int *bw_khz)
+{
+    if (strncmp(text, "SF", 2) != 0) {
+        return false;
+    }
+    text += 2;
+    if (!parse_digits(&text, 2, sf) || strncmp(text, "BW", 2) != 0) {
+        return false;
+    }
+    text += 2;
+    return parse_digits(&text, 3, bw_khz) && *text == '\0';
+}
+
+static enum dls_semtech_status read_lora_rate(const cJSON *item, struct dls_packet *out)
+{
+    const char *text = NULL;
+    enum dls_semtech_status status = read_string(item, &text);
+    if (status != DLS_SEMTECH_OK) {
+        return status;
+    }
+    unsigned int sf = 0;
+    unsigned int bw_khz = 0;
+    if (!parse_lora_rate(text, &sf, &bw_khz) || sf < 5 || sf > 12 || bw_khz == 0) {
+        return DLS_SEMTECH_BAD_VALUE;
+    }
+    out->sf = (uint8_t)sf;
+    out->bw_khz = (uint16_t)bw_khz;
+    return DLS_SEMTECH_OK;
+}
+
+/* "datr" is a string for LORA and a number for FSK. */
+static enum dls_semtech_status read_modulation(const cJSON *object, struct dls_packet *out)
+{
+    const char *modu = NULL;
+    enum dls_semtech_status status = read_string(field(object, "modu"), &modu);
+    if (status != DLS_SEMTECH_OK) {
+        return status;
+    }
+    const cJSON *datr = field(object, "datr");
+    if (strcmp(modu, "LORA") == 0) {
+        out->modu = DLS_MODU_LORA;
+        return read_lora_rate(datr, out);
+    }
+    if (strcmp(modu, "FSK") == 0) {
+        out->modu = DLS_MODU_FSK;
+        return read_uint(datr, UINT32_MAX, &out->fsk_bps);
+    }
+    return DLS_SEMTECH_BAD_VALUE;
+}
+
+/* Gateways also send "OFF" and "?": the coding rate is then not known. */
+static enum dls_semtech_status read_coding_rate(const cJSON *object, struct dls_packet *out)
+{
+    static const struct {
+        const char *text;
+        uint8_t cr;
+    } rates[] = {{"4/5", 5}, {"4/6", 6}, {"2/3", 6}, {"4/7", 7}, {"4/8", 8}, {"1/2", 8}};
+    const cJSON *item = field(object, "codr");
+    if (item == NULL) {
+        return DLS_SEMTECH_OK;
+    }
+    if (!cJSON_IsString(item)) {
+        return DLS_SEMTECH_WRONG_FIELD_TYPE;
+    }
+    for (size_t i = 0; i < sizeof rates / sizeof rates[0]; i++) {
+        if (strcmp(item->valuestring, rates[i].text) == 0) {
+            out->cr = rates[i].cr;
+        }
+    }
+    return DLS_SEMTECH_OK;
+}
+
+static void decode_payload(const char *data, struct dls_packet *out)
+{
+    size_t len = 0;
+    enum dls_base64_status status = dls_base64_decode((const uint8_t *)data, strlen(data),
+                                                      out->payload, sizeof out->payload, &len);
+    if (status == DLS_BASE64_BAD_CHAR || status == DLS_BASE64_BAD_LENGTH) {
+        out->payload_status = DLS_PAYLOAD_BAD_BASE64;
+    } else if (status == DLS_BASE64_NO_SPACE || len != out->size) {
+        out->payload_status = DLS_PAYLOAD_BAD_SIZE;
+    } else {
+        out->payload_status = DLS_PAYLOAD_OK;
+        out->payload_len = out->size;
+    }
+}
+
+static enum dls_semtech_status read_payload(const cJSON *object, struct dls_packet *out)
+{
+    uint32_t size = 0;
+    enum dls_semtech_status status =
+        read_uint(field(object, "size"), DLS_SEMTECH_MAX_PAYLOAD, &size);
+    if (status != DLS_SEMTECH_OK) {
+        return status;
+    }
+    const char *data = NULL;
+    status = read_string(field(object, "data"), &data);
+    if (status != DLS_SEMTECH_OK) {
+        return status;
+    }
+    out->size = (uint8_t)size;
+    decode_payload(data, out);
+    return DLS_SEMTECH_OK;
+}
+
+static enum dls_semtech_status read_packet(const cJSON *object, const field_reader *readers,
+                                           size_t n_readers, struct dls_packet *out)
+{
+    if (!cJSON_IsObject(object)) {
+        return DLS_SEMTECH_WRONG_FIELD_TYPE;
+    }
+    enum dls_semtech_status status = DLS_SEMTECH_OK;
+    for (size_t i = 0; i < n_readers && status == DLS_SEMTECH_OK; i++) {
+        status = readers[i](object, out);
+    }
+    return status;
+}
+
+static enum dls_semtech_status read_rxpk(const cJSON *rxpk, struct dls_semtech_msg *out)
+{
+    static const field_reader readers[] = {read_tmst,       read_crc,         read_frequency,
+                                           read_modulation, read_coding_rate, read_payload};
+    if (!cJSON_IsArray(rxpk)) {
+        return DLS_SEMTECH_WRONG_FIELD_TYPE;
+    }
+    const cJSON *item = NULL;
+    cJSON_ArrayForEach(item, rxpk)
+    {
+        if (out->n_packets == DLS_SEMTECH_MAX_PACKETS) {
+            return DLS_SEMTECH_TOO_MANY_PACKETS;
+        }
+        enum dls_semtech_status status = read_packet(
+            item, readers, sizeof readers / sizeof readers[0], &out->packets[out->n_packets]);
+        if (status != DLS_SEMTECH_OK) {
+            return status;
+        }
+        out->n_packets++;
+    }
+    return DLS_SEMTECH_OK;
+}
+
+/* A PUSH_DATA has packets, or the status of the gateway ("stat"), or the two. */
+static enum dls_semtech_status read_push_data(const cJSON *root, struct dls_semtech_msg *out)
+{
+    const cJSON *stat = field(root, "stat");
+    const cJSON *rxpk = field(root, "rxpk");
+    if (stat != NULL && !cJSON_IsObject(stat)) {
+        return DLS_SEMTECH_WRONG_FIELD_TYPE;
+    }
+    if (rxpk != NULL) {
+        return read_rxpk(rxpk, out);
+    }
+    return stat != NULL ? DLS_SEMTECH_OK : DLS_SEMTECH_MISSING_FIELD;
+}
+
+static enum dls_semtech_status read_pull_resp(const cJSON *root, struct dls_semtech_msg *out)
+{
+    static const field_reader readers[] = {read_order_time, read_frequency, read_modulation,
+                                           read_coding_rate, read_payload};
+    const cJSON *txpk = field(root, "txpk");
+    if (txpk == NULL) {
+        return DLS_SEMTECH_MISSING_FIELD;
+    }
+    out->n_packets = 1;
+    return read_packet(txpk, readers, sizeof readers / sizeof readers[0], &out->packets[0]);
 }
 
 /* --- TX_ACK ------------------------------------------------------------- */
@@ -104,7 +382,10 @@ static enum dls_semtech_status read_root(const cJSON *root, struct dls_semtech_m
     if (!cJSON_IsObject(root)) {
         return DLS_SEMTECH_WRONG_FIELD_TYPE;
     }
-    return out->type == DLS_TX_ACK ? read_tx_ack(root, out) : DLS_SEMTECH_OK;
+    if (out->type == DLS_PUSH_DATA) {
+        return read_push_data(root, out);
+    }
+    return out->type == DLS_PULL_RESP ? read_pull_resp(root, out) : read_tx_ack(root, out);
 }
 
 /* Parse the JSON text, read the fields, and free the tree. */

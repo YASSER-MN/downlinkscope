@@ -7,10 +7,13 @@
 #ifndef DLS_SEMTECH_H
 #define DLS_SEMTECH_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
 #define DLS_SEMTECH_ERROR_TEXT 32 /* with the final NUL */
+#define DLS_SEMTECH_MAX_PACKETS 255
+#define DLS_SEMTECH_MAX_PAYLOAD 255
 
 enum dls_semtech_status {
     DLS_SEMTECH_OK = 0,
@@ -47,6 +50,36 @@ enum dls_tx_result {
     DLS_TX_UNKNOWN
 };
 
+enum dls_modulation { DLS_MODU_LORA = 0, DLS_MODU_FSK };
+
+enum dls_payload_status {
+    DLS_PAYLOAD_OK = 0,
+    DLS_PAYLOAD_BAD_BASE64, /* "data" is not standard base64 */
+    DLS_PAYLOAD_BAD_SIZE    /* "size" is not the number of bytes in "data" */
+};
+
+/*
+ * One received packet (rxpk) or one order (txpk). A bad payload does not refuse
+ * the datagram: the caller must read payload_status and count the bad ones.
+ */
+struct dls_packet {
+    bool has_tmst; /* always true for rxpk */
+    bool imme;     /* txpk: transmit immediately */
+    uint32_t tmst; /* concentrator time in microseconds, see tmst.h */
+    uint32_t freq_hz;
+    enum dls_modulation modu;
+    uint8_t sf;       /* LORA: spreading factor, 5 to 12 */
+    uint16_t bw_khz;  /* LORA: bandwidth */
+    uint8_t cr;       /* LORA: 5 to 8 for the coding rates 4/5 to 4/8. 0: not known */
+    uint32_t fsk_bps; /* FSK: bits for each second */
+    int8_t crc;       /* rxpk: 1 = correct, -1 = wrong, 0 = no CRC or not known */
+    uint8_t size;     /* the field "size" */
+    enum dls_payload_status payload_status;
+    uint8_t payload_len; /* equal to size, or 0 if payload_status is not OK */
+    uint8_t payload[DLS_SEMTECH_MAX_PAYLOAD];
+};
+
+/* About 70 kilobytes: use one structure again, do not make one for each datagram. */
 struct dls_semtech_msg {
     enum dls_semtech_type type;
     uint8_t token[2]; /* as received */
@@ -60,6 +93,10 @@ struct dls_semtech_msg {
     enum dls_tx_result tx_result;
     enum dls_tx_result tx_warning;
     char tx_error[DLS_SEMTECH_ERROR_TEXT]; /* text of "error", else of "warn", cut */
+
+    /* PUSH_DATA: 0 or more packets. PULL_RESP: 1 order. Other types: 0. */
+    uint16_t n_packets;
+    struct dls_packet packets[DLS_SEMTECH_MAX_PACKETS];
 };
 
 /* Decode one datagram. If the status is not OK, *out must not be used. */

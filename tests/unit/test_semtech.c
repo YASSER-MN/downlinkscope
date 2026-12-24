@@ -4,6 +4,7 @@
 #include "dls/semtech.h"
 #include "unity.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -202,6 +203,395 @@ static void test_tx_ack_malformed(void)
     check(DLS_SEMTECH_WRONG_FIELD_TYPE, DLS_TX_ACK, "{\"txpk_ack\":{\"warn\":1}}");
 }
 
+/* --- Packets ------------------------------------------------------------ */
+
+#define RX_PACKET                                                                                  \
+    "{\"tmst\":100,\"stat\":1,\"freq\":868.1,\"modu\":\"LORA\",\"datr\":\"SF7BW125\","             \
+    "\"codr\":\"4/5\",\"size\":3,\"data\":\"Zm9v\"}"
+#define RX_TEXT "{\"rxpk\":[" RX_PACKET "]}"
+#define TX_TEXT                                                                                    \
+    "{\"txpk\":{\"imme\":false,\"tmst\":100,\"freq\":868.1,\"modu\":\"LORA\","                     \
+    "\"datr\":\"SF7BW125\",\"codr\":\"4/5\",\"size\":3,\"data\":\"Zm9v\"}}"
+
+/* Replace one part of a valid text, then decode it and compare the status. */
+static void check_changed(enum dls_semtech_status expected, enum dls_semtech_type type,
+                          const char *old, const char *new)
+{
+    static char text[2000];
+    const char *valid = type == DLS_PULL_RESP ? TX_TEXT : RX_TEXT;
+    const char *at = strstr(valid, old);
+    TEST_ASSERT_NOT_NULL_MESSAGE(at, old);
+    int len =
+        snprintf(text, sizeof text, "%.*s%s%s", (int)(at - valid), valid, new, at + strlen(old));
+    TEST_ASSERT_LESS_THAN_INT(sizeof text, len);
+    check(expected, type, text);
+}
+
+/*
+ * Example of the protocol document: Lora-net/packet_forwarder, PROTOCOL.TXT,
+ * section 4. The first payload contains "-", which is not in the standard
+ * alphabet, so this payload is malformed. The second packet is FSK. The third
+ * payload has no padding.
+ */
+static void test_push_data_official_example(void)
+{
+    const uint8_t third[32] = {0xca, 0xc8, 0x11, 0x97, 0x8e, 0x76, 0xc4, 0xd2, 0xde, 0xa7, 0xd4,
+                               0xb5, 0x35, 0x32, 0x20, 0xda, 0x5a, 0x26, 0x28, 0x3c, 0x54, 0x82,
+                               0x7d, 0xc3, 0x27, 0xb0, 0xc4, 0xf9, 0xbd, 0x34, 0x02, 0xcb};
+    check(DLS_SEMTECH_OK, DLS_PUSH_DATA,
+          "{\"rxpk\":[{\"time\":\"2013-03-31T16:21:17.528002Z\",\"tmst\":3512348611,\"chan\":2,"
+          "\"rfch\":0,\"freq\":866.349812,\"stat\":1,\"modu\":\"LORA\",\"datr\":\"SF7BW125\","
+          "\"codr\":\"4/6\",\"rssi\":-35,\"lsnr\":5.1,\"size\":32,"
+          "\"data\":\"-DS4CGaDCdG+48eJNM3Vai-zDpsR71Pn9CPA9uCON84\"},"
+          "{\"time\":\"2013-03-31T16:21:17.530974Z\",\"tmst\":3512348514,\"chan\":9,\"rfch\":1,"
+          "\"freq\":869.1,\"stat\":1,\"modu\":\"FSK\",\"datr\":50000,\"rssi\":-75,\"size\":16,"
+          "\"data\":\"VEVTVF9QQUNLRVRfMTIzNA==\"},"
+          "{\"time\":\"2013-03-31T16:21:17.532038Z\",\"tmst\":3316387610,\"chan\":0,\"rfch\":0,"
+          "\"freq\":863.00981,\"stat\":1,\"modu\":\"LORA\",\"datr\":\"SF10BW125\","
+          "\"codr\":\"4/7\",\"rssi\":-38,\"lsnr\":5.5,\"size\":32,"
+          "\"data\":\"ysgRl452xNLep9S1NTIg2lomKDxUgn3DJ7DE+b00Ass\"}]}");
+    TEST_ASSERT_EQUAL_UINT16(3, msg.n_packets);
+
+    const struct dls_packet *p = &msg.packets[0];
+    TEST_ASSERT_TRUE(p->has_tmst);
+    TEST_ASSERT_EQUAL_UINT32(3512348611U, p->tmst);
+    TEST_ASSERT_EQUAL_UINT32(866349812U, p->freq_hz);
+    TEST_ASSERT_EQUAL_INT(DLS_MODU_LORA, p->modu);
+    TEST_ASSERT_EQUAL_UINT8(7, p->sf);
+    TEST_ASSERT_EQUAL_UINT16(125, p->bw_khz);
+    TEST_ASSERT_EQUAL_UINT8(6, p->cr);
+    TEST_ASSERT_EQUAL_INT8(1, p->crc);
+    TEST_ASSERT_EQUAL_INT(DLS_PAYLOAD_BAD_BASE64, p->payload_status);
+    TEST_ASSERT_EQUAL_UINT8(32, p->size);
+    TEST_ASSERT_EQUAL_UINT8(0, p->payload_len);
+
+    p = &msg.packets[1];
+    TEST_ASSERT_EQUAL_UINT32(3512348514U, p->tmst);
+    TEST_ASSERT_EQUAL_UINT32(869100000U, p->freq_hz);
+    TEST_ASSERT_EQUAL_INT(DLS_MODU_FSK, p->modu);
+    TEST_ASSERT_EQUAL_UINT32(50000U, p->fsk_bps);
+    TEST_ASSERT_EQUAL_UINT8(0, p->cr);
+    TEST_ASSERT_EQUAL_INT(DLS_PAYLOAD_OK, p->payload_status);
+    TEST_ASSERT_EQUAL_UINT8(16, p->payload_len);
+    TEST_ASSERT_EQUAL_MEMORY("TEST_PACKET_1234", p->payload, 16);
+
+    p = &msg.packets[2];
+    TEST_ASSERT_EQUAL_UINT32(3316387610U, p->tmst);
+    TEST_ASSERT_EQUAL_UINT32(863009810U, p->freq_hz);
+    TEST_ASSERT_EQUAL_UINT8(10, p->sf);
+    TEST_ASSERT_EQUAL_UINT8(7, p->cr);
+    TEST_ASSERT_EQUAL_INT(DLS_PAYLOAD_OK, p->payload_status);
+    TEST_ASSERT_EQUAL_UINT8(32, p->payload_len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(third, p->payload, 32);
+}
+
+static void test_push_data_header(void)
+{
+    check(DLS_SEMTECH_OK, DLS_PUSH_DATA, RX_TEXT);
+    TEST_ASSERT_EQUAL_INT(DLS_PUSH_DATA, msg.type);
+    TEST_ASSERT_EQUAL_HEX8(0xAB, msg.token[0]);
+    TEST_ASSERT_EQUAL_HEX8(0xCD, msg.token[1]);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(test_eui, msg.eui, 8);
+    TEST_ASSERT_EQUAL_UINT16(1, msg.n_packets);
+    TEST_ASSERT_EQUAL_MEMORY("foo", msg.packets[0].payload, 3);
+}
+
+static void test_push_data_tmst_limits(void)
+{
+    const struct {
+        const char *text;
+        uint32_t value;
+    } valid[] = {{"\"tmst\":0,", 0U},
+                 {"\"tmst\":2147483647,", 2147483647U},
+                 {"\"tmst\":2147483648,", 2147483648U},
+                 {"\"tmst\":4294967295,", 4294967295U}};
+    const char *bad[] = {"\"tmst\":-1,", "\"tmst\":4294967296,", "\"tmst\":1.5,", "\"tmst\":1e300,",
+                         "\"tmst\":1e999,"};
+    for (size_t i = 0; i < sizeof valid / sizeof valid[0]; i++) {
+        check_changed(DLS_SEMTECH_OK, DLS_PUSH_DATA, "\"tmst\":100,", valid[i].text);
+        TEST_ASSERT_EQUAL_UINT32(valid[i].value, msg.packets[0].tmst);
+        check_changed(DLS_SEMTECH_OK, DLS_PULL_RESP, "\"tmst\":100,", valid[i].text);
+        TEST_ASSERT_TRUE(msg.packets[0].has_tmst);
+        TEST_ASSERT_EQUAL_UINT32(valid[i].value, msg.packets[0].tmst);
+    }
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        check_changed(DLS_SEMTECH_BAD_VALUE, DLS_PUSH_DATA, "\"tmst\":100,", bad[i]);
+        check_changed(DLS_SEMTECH_BAD_VALUE, DLS_PULL_RESP, "\"tmst\":100,", bad[i]);
+    }
+    check_changed(DLS_SEMTECH_WRONG_FIELD_TYPE, DLS_PUSH_DATA, "\"tmst\":100,", "\"tmst\":\"12\",");
+}
+
+/* The unit is MHz. The largest value is 4294967295 Hz. */
+static void test_push_data_frequency(void)
+{
+    const char *bad[] = {"\"freq\":0,", "\"freq\":-868.1,", "\"freq\":4294.967296,",
+                         "\"freq\":1e300,", "\"freq\":0.0000001,"};
+    check_changed(DLS_SEMTECH_OK, DLS_PUSH_DATA, "\"freq\":868.1,", "\"freq\":4294.967295,");
+    TEST_ASSERT_EQUAL_UINT32(4294967295U, msg.packets[0].freq_hz);
+    check_changed(DLS_SEMTECH_OK, DLS_PUSH_DATA, "\"freq\":868.1,", "\"freq\":0.000001,");
+    TEST_ASSERT_EQUAL_UINT32(1U, msg.packets[0].freq_hz);
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        check_changed(DLS_SEMTECH_BAD_VALUE, DLS_PUSH_DATA, "\"freq\":868.1,", bad[i]);
+    }
+}
+
+static void test_push_data_datr(void)
+{
+    const char *bad[] = {"\"SF4BW125\"",  "\"SF13BW125\"", "\"SF7BW\"",     "\"SF7BW0\"",
+                         "\"BW125\"",     "\"SFBW125\"",   "\"SF7BW125 \"", "\"SF7BW1250\"",
+                         "\"SF-7BW125\"", "\"sf7bw125\"",  "\"\""};
+    check_changed(DLS_SEMTECH_OK, DLS_PUSH_DATA, "\"SF7BW125\"", "\"SF12BW500\"");
+    TEST_ASSERT_EQUAL_UINT8(12, msg.packets[0].sf);
+    TEST_ASSERT_EQUAL_UINT16(500, msg.packets[0].bw_khz);
+    check_changed(DLS_SEMTECH_OK, DLS_PUSH_DATA, "\"SF7BW125\"", "\"SF5BW250\"");
+    TEST_ASSERT_EQUAL_UINT8(5, msg.packets[0].sf);
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        check_changed(DLS_SEMTECH_BAD_VALUE, DLS_PUSH_DATA, "\"SF7BW125\"", bad[i]);
+    }
+    /* The type of "datr" depends on the modulation. */
+    check_changed(DLS_SEMTECH_WRONG_FIELD_TYPE, DLS_PUSH_DATA, "\"SF7BW125\"", "50000");
+    check_changed(DLS_SEMTECH_WRONG_FIELD_TYPE, DLS_PUSH_DATA, "\"LORA\"", "\"FSK\"");
+    check_changed(DLS_SEMTECH_BAD_VALUE, DLS_PUSH_DATA, "\"LORA\"", "\"AM\"");
+}
+
+static void test_push_data_coding_rate(void)
+{
+    const struct {
+        const char *text;
+        uint8_t cr;
+    } cases[] = {
+        {"\"codr\":\"4/5\",", 5}, {"\"codr\":\"4/6\",", 6}, {"\"codr\":\"2/3\",", 6},
+        {"\"codr\":\"4/7\",", 7}, {"\"codr\":\"4/8\",", 8}, {"\"codr\":\"1/2\",", 8},
+        {"\"codr\":\"OFF\",", 0}, {"\"codr\":\"?\",", 0},   {"", 0},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        check_changed(DLS_SEMTECH_OK, DLS_PUSH_DATA, "\"codr\":\"4/5\",", cases[i].text);
+        TEST_ASSERT_EQUAL_UINT8_MESSAGE(cases[i].cr, msg.packets[0].cr, cases[i].text);
+    }
+}
+
+static void test_push_data_crc(void)
+{
+    check_changed(DLS_SEMTECH_OK, DLS_PUSH_DATA, "\"stat\":1,", "\"stat\":-1,");
+    TEST_ASSERT_EQUAL_INT8(-1, msg.packets[0].crc);
+    check_changed(DLS_SEMTECH_OK, DLS_PUSH_DATA, "\"stat\":1,", "");
+    TEST_ASSERT_EQUAL_INT8(0, msg.packets[0].crc);
+    check_changed(DLS_SEMTECH_BAD_VALUE, DLS_PUSH_DATA, "\"stat\":1,", "\"stat\":2,");
+}
+
+static void test_push_data_stat_only(void)
+{
+    check(DLS_SEMTECH_OK, DLS_PUSH_DATA, "{\"stat\":{\"rxnb\":2,\"ackr\":100.0}}");
+    TEST_ASSERT_EQUAL_INT(DLS_PUSH_DATA, msg.type);
+    TEST_ASSERT_EQUAL_UINT16(0, msg.n_packets);
+    check(DLS_SEMTECH_OK, DLS_PUSH_DATA, "{\"rxpk\":[]}");
+    TEST_ASSERT_EQUAL_UINT16(0, msg.n_packets);
+    check(DLS_SEMTECH_OK, DLS_PUSH_DATA, "{\"rxpk\":[" RX_PACKET "],\"stat\":{\"rxnb\":2}}");
+    TEST_ASSERT_EQUAL_UINT16(1, msg.n_packets);
+    check(DLS_SEMTECH_MISSING_FIELD, DLS_PUSH_DATA, "{}");
+}
+
+/* A text with n equal packets. */
+static const char *many_packets(size_t n)
+{
+    static char text[TEXT_MAX];
+    size_t len = 9;
+    memcpy(text, "{\"rxpk\":[", len);
+    for (size_t i = 0; i < n; i++) {
+        text[len] = ',';
+        size_t start = i == 0 ? len : len + 1;
+        TEST_ASSERT_LESS_THAN_size_t(sizeof text, start + sizeof RX_PACKET + 2);
+        memcpy(text + start, RX_PACKET, sizeof RX_PACKET - 1);
+        len = start + sizeof RX_PACKET - 1;
+    }
+    memcpy(text + len, "]}", 3);
+    return text;
+}
+
+static void test_push_data_capacity(void)
+{
+    TEST_ASSERT_EQUAL_INT(DLS_SEMTECH_OK, decode_text(DLS_PUSH_DATA, many_packets(255)));
+    TEST_ASSERT_EQUAL_UINT16(255, msg.n_packets);
+    TEST_ASSERT_EQUAL_UINT32(100U, msg.packets[254].tmst);
+    TEST_ASSERT_EQUAL_INT(DLS_SEMTECH_TOO_MANY_PACKETS,
+                          decode_text(DLS_PUSH_DATA, many_packets(256)));
+}
+
+/* The largest payload has 255 bytes: 340 characters. 342 characters are 256 bytes. */
+static void test_push_data_largest_payload(void)
+{
+    char data[343];
+    char field[400];
+    memset(data, '/', sizeof data);
+    data[340] = '\0';
+    TEST_ASSERT_GREATER_THAN_INT(
+        0, snprintf(field, sizeof field, "\"size\":255,\"data\":\"%s\"", data));
+    check_changed(DLS_SEMTECH_OK, DLS_PUSH_DATA, "\"size\":3,\"data\":\"Zm9v\"", field);
+    TEST_ASSERT_EQUAL_INT(DLS_PAYLOAD_OK, msg.packets[0].payload_status);
+    TEST_ASSERT_EQUAL_UINT8(255, msg.packets[0].payload_len);
+    TEST_ASSERT_EACH_EQUAL_HEX8(0xFF, msg.packets[0].payload, 255);
+
+    data[340] = '/';
+    data[342] = '\0';
+    TEST_ASSERT_GREATER_THAN_INT(
+        0, snprintf(field, sizeof field, "\"size\":255,\"data\":\"%s\"", data));
+    check_changed(DLS_SEMTECH_OK, DLS_PUSH_DATA, "\"size\":3,\"data\":\"Zm9v\"", field);
+    TEST_ASSERT_EQUAL_INT(DLS_PAYLOAD_BAD_SIZE, msg.packets[0].payload_status);
+    TEST_ASSERT_EQUAL_UINT8(0, msg.packets[0].payload_len);
+}
+
+static size_t from_hex(const char *hex, uint8_t *out, size_t out_size)
+{
+    size_t len = strlen(hex) / 2;
+    TEST_ASSERT_LESS_OR_EQUAL_size_t(out_size, len);
+    for (size_t i = 0; i < len; i++) {
+        const char digits[3] = {hex[2 * i], hex[2 * i + 1], '\0'};
+        out[i] = (uint8_t)strtoul(digits, NULL, 16);
+    }
+    return len;
+}
+
+/*
+ * Two real orders. Source: capture of the project bench, 24 December 2026,
+ * ChirpStack 4.20.1 and Gateway Bridge 4.1.2.
+ */
+static void test_pull_resp_chirpstack_rx1(void)
+{
+    const uint8_t payload[12] = {0x60, 0, 0x50, 0xd1, 0, 0xa0, 0, 0, 0xe6, 0x7d, 0x81, 0x51};
+    uint8_t bytes[400];
+    size_t len = from_hex(
+        "021f24037b227478706b223a7b22696d6d65223a66616c73652c2272666368223a302c22706f7765223a31362c"
+        "22616e74223a302c22627264223a302c22746d7374223a313833333531333137312c2266726571223a3836382e"
+        "312c226d6f6475223a224c4f5241222c2264617472223a225346374257313235222c22636f6472223a22342f35"
+        "222c2269706f6c223a747275652c2273697a65223a31322c2264617461223a2259414251305143674141446d66"
+        "594652227d7d",
+        bytes, sizeof bytes);
+    TEST_ASSERT_EQUAL_INT(DLS_SEMTECH_OK, decode(bytes, len));
+    TEST_ASSERT_EQUAL_INT(DLS_PULL_RESP, msg.type);
+    TEST_ASSERT_EQUAL_HEX8(0x1f, msg.token[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x24, msg.token[1]);
+    TEST_ASSERT_EQUAL_UINT16(1, msg.n_packets);
+    const struct dls_packet *p = &msg.packets[0];
+    TEST_ASSERT_FALSE(p->imme);
+    TEST_ASSERT_TRUE(p->has_tmst);
+    TEST_ASSERT_EQUAL_UINT32(1833513171U, p->tmst);
+    TEST_ASSERT_EQUAL_UINT32(868100000U, p->freq_hz);
+    TEST_ASSERT_EQUAL_INT(DLS_MODU_LORA, p->modu);
+    TEST_ASSERT_EQUAL_UINT8(7, p->sf);
+    TEST_ASSERT_EQUAL_UINT16(125, p->bw_khz);
+    TEST_ASSERT_EQUAL_UINT8(5, p->cr);
+    TEST_ASSERT_EQUAL_INT(DLS_PAYLOAD_OK, p->payload_status);
+    TEST_ASSERT_EQUAL_UINT8(12, p->payload_len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(payload, p->payload, 12);
+}
+
+static void test_pull_resp_chirpstack_rx2(void)
+{
+    const uint8_t payload[12] = {0x60, 0, 0x50, 0xd1, 0, 0xa0, 0x02, 0, 0x0f, 0x5f, 0x62, 0xfe};
+    uint8_t bytes[400];
+    size_t len = from_hex(
+        "02dcec037b227478706b223a7b22696d6d65223a66616c73652c2272666368223a302c22706f7765223a32392c"
+        "22616e74223a302c22627264223a302c22746d7374223a313836333539393936342c2266726571223a3836392e"
+        "3532352c226d6f6475223a224c4f5241222c2264617472223a22534631324257313235222c22636f6472223a22"
+        "342f35222c2269706f6c223a747275652c2273697a65223a31322c2264617461223a2259414251305143674167"
+        "415058324c2b227d7d",
+        bytes, sizeof bytes);
+    TEST_ASSERT_EQUAL_INT(DLS_SEMTECH_OK, decode(bytes, len));
+    TEST_ASSERT_EQUAL_HEX8(0xdc, msg.token[0]);
+    TEST_ASSERT_EQUAL_HEX8(0xec, msg.token[1]);
+    const struct dls_packet *p = &msg.packets[0];
+    TEST_ASSERT_EQUAL_UINT32(1863599964U, p->tmst);
+    TEST_ASSERT_EQUAL_UINT32(869525000U, p->freq_hz);
+    TEST_ASSERT_EQUAL_UINT8(12, p->sf);
+    TEST_ASSERT_EQUAL_UINT8(12, p->payload_len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(payload, p->payload, 12);
+}
+
+/* An order needs a time: immediately, a counter value, or a GPS time (tmms). */
+static void test_pull_resp_imme(void)
+{
+    const char *old = "\"imme\":false,\"tmst\":100,";
+    check_changed(DLS_SEMTECH_OK, DLS_PULL_RESP, old, "\"imme\":true,");
+    TEST_ASSERT_TRUE(msg.packets[0].imme);
+    TEST_ASSERT_FALSE(msg.packets[0].has_tmst);
+    check_changed(DLS_SEMTECH_OK, DLS_PULL_RESP, old, "\"tmms\":1234567890123,");
+    TEST_ASSERT_FALSE(msg.packets[0].imme);
+    TEST_ASSERT_FALSE(msg.packets[0].has_tmst);
+    check_changed(DLS_SEMTECH_OK, DLS_PULL_RESP, old, "\"tmst\":7,");
+    TEST_ASSERT_FALSE(msg.packets[0].imme);
+    TEST_ASSERT_EQUAL_UINT32(7U, msg.packets[0].tmst);
+    check_changed(DLS_SEMTECH_MISSING_FIELD, DLS_PULL_RESP, old, "");
+    check_changed(DLS_SEMTECH_MISSING_FIELD, DLS_PULL_RESP, old, "\"imme\":false,");
+    check_changed(DLS_SEMTECH_WRONG_FIELD_TYPE, DLS_PULL_RESP, old, "\"imme\":1,\"tmst\":7,");
+    check_changed(DLS_SEMTECH_WRONG_FIELD_TYPE, DLS_PULL_RESP, old, "\"tmms\":\"1\",");
+}
+
+static void test_malformed_size(void)
+{
+    const char *wrong[] = {"\"size\":2,", "\"size\":4,", "\"size\":0,"};
+    for (size_t i = 0; i < sizeof wrong / sizeof wrong[0]; i++) {
+        check_changed(DLS_SEMTECH_OK, DLS_PUSH_DATA, "\"size\":3,", wrong[i]);
+        TEST_ASSERT_EQUAL_INT(DLS_PAYLOAD_BAD_SIZE, msg.packets[0].payload_status);
+        TEST_ASSERT_EQUAL_UINT8(0, msg.packets[0].payload_len);
+        check_changed(DLS_SEMTECH_OK, DLS_PULL_RESP, "\"size\":3,", wrong[i]);
+        TEST_ASSERT_EQUAL_INT(DLS_PAYLOAD_BAD_SIZE, msg.packets[0].payload_status);
+    }
+    check_changed(DLS_SEMTECH_BAD_VALUE, DLS_PUSH_DATA, "\"size\":3,", "\"size\":256,");
+    check_changed(DLS_SEMTECH_BAD_VALUE, DLS_PUSH_DATA, "\"size\":3,", "\"size\":-1,");
+}
+
+static void test_malformed_fields(void)
+{
+    const char *necessary[] = {"\"freq\":868.1,", "\"modu\":\"LORA\",", "\"datr\":\"SF7BW125\",",
+                               "\"size\":3,", ",\"data\":\"Zm9v\""};
+    const struct {
+        const char *old;
+        const char *new;
+    } wrong[] = {{"868.1", "\"868.1\""},
+                 {"\"LORA\"", "1"},
+                 {"\"4/5\"", "5"},
+                 {"\"size\":3", "\"size\":\"3\""},
+                 {"\"Zm9v\"", "3"}};
+    for (size_t i = 0; i < sizeof necessary / sizeof necessary[0]; i++) {
+        check_changed(DLS_SEMTECH_MISSING_FIELD, DLS_PUSH_DATA, necessary[i], "");
+        check_changed(DLS_SEMTECH_MISSING_FIELD, DLS_PULL_RESP, necessary[i], "");
+    }
+    for (size_t i = 0; i < sizeof wrong / sizeof wrong[0]; i++) {
+        check_changed(DLS_SEMTECH_WRONG_FIELD_TYPE, DLS_PUSH_DATA, wrong[i].old, wrong[i].new);
+        check_changed(DLS_SEMTECH_WRONG_FIELD_TYPE, DLS_PULL_RESP, wrong[i].old, wrong[i].new);
+    }
+    check_changed(DLS_SEMTECH_MISSING_FIELD, DLS_PUSH_DATA, "\"tmst\":100,", "");
+}
+
+static void test_malformed_containers(void)
+{
+    check(DLS_SEMTECH_WRONG_FIELD_TYPE, DLS_PUSH_DATA, "{\"rxpk\":" RX_PACKET "}");
+    check(DLS_SEMTECH_WRONG_FIELD_TYPE, DLS_PUSH_DATA, "{\"rxpk\":[1]}");
+    check(DLS_SEMTECH_WRONG_FIELD_TYPE, DLS_PUSH_DATA, "{\"stat\":1}");
+    check(DLS_SEMTECH_WRONG_FIELD_TYPE, DLS_PUSH_DATA, "[" RX_PACKET "]");
+    check(DLS_SEMTECH_WRONG_FIELD_TYPE, DLS_PULL_RESP, "{\"txpk\":[]}");
+    check(DLS_SEMTECH_MISSING_FIELD, DLS_PULL_RESP, "{}");
+}
+
+/* One bad field refuses the complete datagram, as the ChirpStack bridge does. */
+static void test_malformed_second_packet(void)
+{
+    check(DLS_SEMTECH_BAD_VALUE, DLS_PUSH_DATA,
+          "{\"rxpk\":[" RX_PACKET ",{\"tmst\":-1,\"freq\":868.1,\"modu\":\"LORA\","
+          "\"datr\":\"SF7BW125\",\"size\":3,\"data\":\"Zm9v\"}]}");
+    check(DLS_SEMTECH_MISSING_FIELD, DLS_PUSH_DATA, "{\"rxpk\":[" RX_PACKET ",{}]}");
+}
+
+static void test_malformed_cut_packets(void)
+{
+    for (size_t len = 0; len < strlen(RX_TEXT); len++) {
+        TEST_ASSERT_EQUAL_INT(DLS_SEMTECH_BAD_JSON, decode_bytes(DLS_PUSH_DATA, RX_TEXT, len));
+    }
+    for (size_t len = 0; len < strlen(TX_TEXT); len++) {
+        TEST_ASSERT_EQUAL_INT(DLS_SEMTECH_BAD_JSON, decode_bytes(DLS_PULL_RESP, TX_TEXT, len));
+    }
+}
+
 /* --- JSON text ---------------------------------------------------------- */
 
 /* The type TX_ACK without text is valid, so the cut starts after the first character. */
@@ -245,6 +635,8 @@ static void test_malformed_duplicate_key(void)
 {
     check(DLS_SEMTECH_OK, DLS_TX_ACK, "{\"txpk_ack\":{\"error\":\"TOO_LATE\",\"error\":\"NONE\"}}");
     TEST_ASSERT_EQUAL_INT(DLS_TX_TOO_LATE, msg.tx_result);
+    check_changed(DLS_SEMTECH_OK, DLS_PUSH_DATA, "\"tmst\":100,", "\"tmst\":5,\"tmst\":6,");
+    TEST_ASSERT_EQUAL_UINT32(5U, msg.packets[0].tmst);
 }
 
 int main(void)
@@ -259,6 +651,24 @@ int main(void)
     RUN_TEST(test_tx_ack_unknown_code);
     RUN_TEST(test_tx_ack_warning);
     RUN_TEST(test_tx_ack_malformed);
+    RUN_TEST(test_push_data_official_example);
+    RUN_TEST(test_push_data_header);
+    RUN_TEST(test_push_data_tmst_limits);
+    RUN_TEST(test_push_data_frequency);
+    RUN_TEST(test_push_data_datr);
+    RUN_TEST(test_push_data_coding_rate);
+    RUN_TEST(test_push_data_crc);
+    RUN_TEST(test_push_data_stat_only);
+    RUN_TEST(test_push_data_capacity);
+    RUN_TEST(test_push_data_largest_payload);
+    RUN_TEST(test_pull_resp_chirpstack_rx1);
+    RUN_TEST(test_pull_resp_chirpstack_rx2);
+    RUN_TEST(test_pull_resp_imme);
+    RUN_TEST(test_malformed_size);
+    RUN_TEST(test_malformed_fields);
+    RUN_TEST(test_malformed_containers);
+    RUN_TEST(test_malformed_second_packet);
+    RUN_TEST(test_malformed_cut_packets);
     RUN_TEST(test_malformed_cut_tx_ack);
     RUN_TEST(test_malformed_text_after_end);
     RUN_TEST(test_malformed_root);
