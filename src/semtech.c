@@ -53,6 +53,7 @@ static bool escape_is_valid(const char *text, size_t len)
  * Refuse what cJSON accepts but JSON does not: control bytes, and "\u" without
  * 4 digits. Refuse "\u0000" too: cJSON gives C strings, so a NUL would hide the
  * text after it, and "\u0000TOO_LATE" would look like an accepted order.
+ * Still accepted: text that is not UTF-8, raw TAB, CR or LF in a string, 01.
  */
 static bool text_is_clean(const char *text, size_t len)
 {

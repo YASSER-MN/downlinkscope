@@ -346,12 +346,15 @@ static void test_push_data_datr(void)
 {
     const char *bad[] = {"\"SF4BW125\"",  "\"SF13BW125\"", "\"SF7BW\"",     "\"SF7BW0\"",
                          "\"BW125\"",     "\"SFBW125\"",   "\"SF7BW125 \"", "\"SF7BW1250\"",
-                         "\"SF-7BW125\"", "\"sf7bw125\"",  "\"\""};
+                         "\"SF-7BW125\"", "\"sf7bw125\"",  "\"\"",          "\"SX7BW125\"",
+                         "\"SF7BX125\"",  "\"SF7XX125\""};
     check_changed(DLS_SEMTECH_OK, DLS_PUSH_DATA, "\"SF7BW125\"", "\"SF12BW500\"");
     TEST_ASSERT_EQUAL_UINT8(12, msg.packets[0].sf);
     TEST_ASSERT_EQUAL_UINT16(500, msg.packets[0].bw_khz);
     check_changed(DLS_SEMTECH_OK, DLS_PUSH_DATA, "\"SF7BW125\"", "\"SF5BW250\"");
     TEST_ASSERT_EQUAL_UINT8(5, msg.packets[0].sf);
+    check_changed(DLS_SEMTECH_OK, DLS_PUSH_DATA, "\"SF7BW125\"", "\"SF9BW125\"");
+    TEST_ASSERT_EQUAL_UINT8(9, msg.packets[0].sf);
     for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
         check_changed(DLS_SEMTECH_BAD_VALUE, DLS_PUSH_DATA, "\"SF7BW125\"", bad[i]);
     }
@@ -389,6 +392,7 @@ static void test_push_data_crc(void)
     TEST_ASSERT_EQUAL_INT8(0, msg.packets[0].crc);
     check_changed(DLS_SEMTECH_WRONG_FIELD_TYPE, DLS_PUSH_DATA, "\"stat\":1,", "\"stat\":\"1\",");
     check_changed(DLS_SEMTECH_BAD_VALUE, DLS_PUSH_DATA, "\"stat\":1,", "\"stat\":2,");
+    check_changed(DLS_SEMTECH_BAD_VALUE, DLS_PUSH_DATA, "\"stat\":1,", "\"stat\":-2,");
 }
 
 static void test_push_data_stat_only(void)
@@ -532,6 +536,15 @@ static void test_pull_resp_imme(void)
     check_changed(DLS_SEMTECH_OK, DLS_PULL_RESP, old, "\"tmst\":7,");
     TEST_ASSERT_FALSE(msg.packets[0].imme);
     TEST_ASSERT_EQUAL_UINT32(7U, msg.packets[0].tmst);
+    /* A counter value is also read if the order has another time. */
+    check_changed(DLS_SEMTECH_OK, DLS_PULL_RESP, old, "\"imme\":true,\"tmst\":7,");
+    TEST_ASSERT_TRUE(msg.packets[0].imme);
+    TEST_ASSERT_TRUE(msg.packets[0].has_tmst);
+    TEST_ASSERT_EQUAL_UINT32(7U, msg.packets[0].tmst);
+    check_changed(DLS_SEMTECH_OK, DLS_PULL_RESP, old, "\"tmms\":1234567890123,\"tmst\":7,");
+    TEST_ASSERT_FALSE(msg.packets[0].imme);
+    TEST_ASSERT_TRUE(msg.packets[0].has_tmst);
+    TEST_ASSERT_EQUAL_UINT32(7U, msg.packets[0].tmst);
     check_changed(DLS_SEMTECH_MISSING_FIELD, DLS_PULL_RESP, old, "");
     check_changed(DLS_SEMTECH_MISSING_FIELD, DLS_PULL_RESP, old, "\"imme\":false,");
     check_changed(DLS_SEMTECH_WRONG_FIELD_TYPE, DLS_PULL_RESP, old, "\"imme\":1,\"tmst\":7,");
@@ -606,10 +619,13 @@ static void test_malformed_cut_packets(void)
 
 /* --- JSON text ---------------------------------------------------------- */
 
-/* The type TX_ACK without text is valid, so the cut starts after the first character. */
+/*
+ * The type TX_ACK without text is valid, so the cut starts after the first
+ * character. The cut also falls inside the escape "\u005f".
+ */
 static void test_malformed_cut_tx_ack(void)
 {
-    const char *text = "{\"txpk_ack\":{\"error\":\"TOO_LATE\"}}";
+    const char *text = "{\"txpk_ack\":{\"error\":\"TOO\\u005fLATE\"}}";
     for (size_t len = 1; len < strlen(text); len++) {
         TEST_ASSERT_EQUAL_INT(DLS_SEMTECH_BAD_JSON, decode_bytes(DLS_TX_ACK, text, len));
     }
@@ -633,6 +649,9 @@ static void test_malformed_nul_in_string(void)
     check(DLS_SEMTECH_BAD_JSON, DLS_TX_ACK, "{\"txpk_ack\":{\"error\":\"\\u0000TOO_LATE\"}}");
     check(DLS_SEMTECH_BAD_JSON, DLS_TX_ACK, "{\"txpk_ack\":{\"error\":\"NONE\\uZZZZ\"}}");
     check(DLS_SEMTECH_BAD_JSON, DLS_TX_ACK, "{\"txpk_ack\":{\"error\":\"NONE\\u00\"}}");
+    check(DLS_SEMTECH_BAD_JSON, DLS_TX_ACK, "{\"txpk_ack\":{\"error\":\"NONE\\uZ000\"}}");
+    /* An escaped backslash, then the NUL escape. */
+    check(DLS_SEMTECH_BAD_JSON, DLS_TX_ACK, "{\"txpk_ack\":{\"error\":\"\\\\\\u0000TOO_LATE\"}}");
     check(DLS_SEMTECH_BAD_JSON, DLS_TX_ACK, "{\"txpk_ack\\u0000x\":{}}");
     const char raw[] = "{\"txpk_ack\":{\"error\":\"NONE\0TOO_LATE\"}}";
     TEST_ASSERT_EQUAL_INT(DLS_SEMTECH_BAD_JSON, decode_bytes(DLS_TX_ACK, raw, sizeof raw - 1));
@@ -645,6 +664,13 @@ static void test_tx_ack_escapes(void)
 {
     check(DLS_SEMTECH_OK, DLS_TX_ACK, "{\"txpk_ack\":{\"error\":\"TOO\\u005fLATE\"}}");
     TEST_ASSERT_EQUAL_INT(DLS_TX_TOO_LATE, msg.tx_result);
+    /* The "E" after the 4 digits is also a hexadecimal letter. */
+    check(DLS_SEMTECH_OK, DLS_TX_ACK, "{\"txpk_ack\":{\"error\":\"TOO\\u005fEARLY\"}}");
+    TEST_ASSERT_EQUAL_INT(DLS_TX_TOO_EARLY, msg.tx_result);
+    /* Three zeros at the start, but not a NUL. */
+    check(DLS_SEMTECH_OK, DLS_TX_ACK, "{\"txpk_ack\":{\"error\":\"\\u000aX\"}}");
+    TEST_ASSERT_EQUAL_INT(DLS_TX_UNKNOWN, msg.tx_result);
+    TEST_ASSERT_EQUAL_STRING("\nX", msg.tx_error);
     check(DLS_SEMTECH_OK, DLS_TX_ACK, "{\"txpk_ack\":{\"error\":\"\\\\u0000\"}}");
     TEST_ASSERT_EQUAL_INT(DLS_TX_UNKNOWN, msg.tx_result);
     TEST_ASSERT_EQUAL_STRING("\\u0000", msg.tx_error);
