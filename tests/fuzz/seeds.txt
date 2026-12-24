@@ -1,3 +1,17 @@
 # name, first bytes in hexadecimal ("-" for none), text
+# The texts are the valid messages of the unit tests, see tests/unit/.
 base64_padding - Zm9vYg==
 base64_no_padding - Zm9vYg
+lorawan_uplink 40f17dbe4900020001954378762b11ff0d
+lorawan_ack 600050d100a002000f5f62fe
+push_ack 02abcd01
+pull_data 02abcd02d15c000000000001
+pull_ack 02abcd04
+push_data_example 02abcd00d15c000000000001 {"rxpk":[{"time":"2013-03-31T16:21:17.528002Z","tmst":3512348611,"chan":2,"rfch":0,"freq":866.349812,"stat":1,"modu":"LORA","datr":"SF7BW125","codr":"4/6","rssi":-35,"lsnr":5.1,"size":32,"data":"-DS4CGaDCdG+48eJNM3Vai-zDpsR71Pn9CPA9uCON84"},{"time":"2013-03-31T16:21:17.530974Z","tmst":3512348514,"chan":9,"rfch":1,"freq":869.1,"stat":1,"modu":"FSK","datr":50000,"rssi":-75,"size":16,"data":"VEVTVF9QQUNLRVRfMTIzNA=="},{"time":"2013-03-31T16:21:17.532038Z","tmst":3316387610,"chan":0,"rfch":0,"freq":863.00981,"stat":1,"modu":"LORA","datr":"SF10BW125","codr":"4/7","rssi":-38,"lsnr":5.5,"size":32,"data":"ysgRl452xNLep9S1NTIg2lomKDxUgn3DJ7DE+b00Ass"}]}
+push_data_stat 02abcd00d15c000000000001 {"stat":{"rxnb":2,"ackr":100.0}}
+pull_resp_rx1 021f2403 {"txpk":{"imme":false,"rfch":0,"powe":16,"ant":0,"brd":0,"tmst":1833513171,"freq":868.1,"modu":"LORA","datr":"SF7BW125","codr":"4/5","ipol":true,"size":12,"data":"YABQ0QCgAADmfYFR"}}
+pull_resp_rx2 02dcec03 {"txpk":{"imme":false,"rfch":0,"powe":29,"ant":0,"brd":0,"tmst":1863599964,"freq":869.525,"modu":"LORA","datr":"SF12BW125","codr":"4/5","ipol":true,"size":12,"data":"YABQ0QCgAgAPX2L+"}}
+pull_resp_imme 02abcd03 {"txpk":{"imme":true,"tmms":1234567890123,"freq":868.1,"modu":"LORA","datr":"SF7BW125","codr":"4/5","size":3,"data":"Zm9v"}}
+tx_ack_empty 02abcd05d15c000000000001
+tx_ack_error 02abcd05d15c000000000001 {"txpk_ack":{"error":"TOO_LATE"}}
+tx_ack_warning 02abcd05d15c000000000001 {"txpk_ack":{"warn":"TX_POWER","value":27}}
