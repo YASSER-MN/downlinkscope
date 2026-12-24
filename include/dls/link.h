@@ -1,0 +1,120 @@
+/*
+ * link.h - link each order to its uplink and each answer to its order, then give
+ * one class to each uplink. The rules are in docs/spec/SPEC.md, section 9.
+ *
+ * All times are microseconds. An index refers to an array of the linker, because
+ * an array can move when it grows.
+ */
+#ifndef DLS_LINK_H
+#define DLS_LINK_H
+
+#include "dls/datagram.h"
+#include "dls/semtech.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define DLS_NO_INDEX UINT32_MAX
+
+/* RX1 opens R after the uplink, and RX2 one second later. */
+enum dls_window { DLS_WINDOW_RX1 = 0, DLS_WINDOW_RX2, DLS_WINDOW_COUNT };
+
+enum dls_class {
+    DLS_CLASS_RX1 = 0,
+    DLS_CLASS_RX2,
+    DLS_CLASS_LOST,
+    DLS_CLASS_NO_ORDER,
+    DLS_CLASS_COUNT
+};
+
+struct dls_uplink {
+    int64_t time_us;
+    int64_t newest_us; /* the largest time of this uplink and of those before it */
+    uint8_t gateway[8];
+    uint32_t dev_addr;
+    uint32_t tmst;
+    uint32_t freq_hz;
+    enum dls_modulation modu;
+    uint32_t fsk_bps;
+    uint16_t bw_khz;
+    uint8_t sf;
+    uint8_t size;
+    uint16_t f_cnt;
+    bool confirmed;
+    /* The next fields are the result of dls_linker_finish(). */
+    bool open;                        /* the class can still change */
+    enum dls_class class;             /* class of the uplink */
+    uint32_t order[DLS_WINDOW_COUNT]; /* index of the order that counts, or DLS_NO_INDEX */
+};
+
+enum dls_order_state {
+    DLS_ORDER_WAITING = 0,
+    DLS_ORDER_ANSWERED,
+    DLS_ORDER_CLOSED /* the gateway answered a later order: no answer can come */
+};
+
+struct dls_order {
+    int64_t time_us;
+    int64_t newest_us; /* the largest time of this order and of those before it */
+    uint32_t uplink;   /* index of the uplink, or DLS_NO_INDEX */
+    enum dls_window window;
+    uint8_t ip_version;
+    uint8_t server[16];
+    uint8_t gateway[16]; /* IP address, not the identifier */
+    uint16_t server_port;
+    uint16_t gateway_port;
+    uint8_t token[2];
+    enum dls_order_state state;
+    /* The next fields are valid if the state is ANSWERED, see struct dls_semtech_msg. */
+    enum dls_tx_result result;
+    enum dls_tx_result warning;
+    char text[DLS_SEMTECH_ERROR_TEXT];
+};
+
+/* Start value: {.lead_time_us = m, .rx1_delay_us = R}. */
+struct dls_linker {
+    int64_t lead_time_us;  /* time that the gateway needs before a transmission */
+    uint32_t rx1_delay_us; /* 1 to 15 seconds */
+
+    bool started;
+    int64_t first_us; /* time of the first datagram */
+    int64_t last_us;  /* time of the last datagram: its position counts, not its time */
+
+    struct dls_uplink *uplinks;
+    size_t n_uplinks;
+    size_t max_uplinks; /* size of the array */
+    struct dls_order *orders;
+    size_t n_orders;
+    size_t max_orders;
+
+    /* What is not used. */
+    uint64_t bad_crc;
+    uint64_t not_uplink;            /* rxpk with a CRC that is not bad, but not uplink data */
+    uint64_t orders_without_uplink; /* they are in the array too */
+    uint64_t answers_without_order;
+};
+
+/* A datagram that the decoders refused: only its time counts. */
+void dls_linker_datagram(struct dls_linker *linker, int64_t time_us);
+
+/* A decoded message, in the order of the capture. false: no memory. */
+bool dls_linker_message(struct dls_linker *linker, int64_t time_us,
+                        const struct dls_datagram *datagram, const struct dls_semtech_msg *msg);
+
+/* The end of the capture: choose the orders that count and give the classes. Call it one time. */
+void dls_linker_finish(struct dls_linker *linker);
+
+/* The gateway put the order in its queue. This does not mean "transmitted". */
+bool dls_order_accepted(const struct dls_order *order);
+
+/* cap(PULL_RESP) - cap(PUSH_DATA). The order must have an uplink. */
+int64_t dls_order_arrival(const struct dls_linker *linker, const struct dls_order *order);
+
+/* lead - m - arrival. Above 0, the order comes in time. The order must have an uplink. */
+int64_t dls_order_margin(const struct dls_linker *linker, const struct dls_order *order);
+
+/* Free the arrays. */
+void dls_linker_free(struct dls_linker *linker);
+
+#endif /* DLS_LINK_H */

@@ -1,0 +1,726 @@
+/*
+ * test_link.c - unit tests for the linker: one test for each rule of section 9
+ * of docs/spec/SPEC.md. The expected values are calculated by hand.
+ */
+#include "dls/link.h"
+#include "dls/lorawan.h"
+#include "unity.h"
+
+#include <string.h>
+
+#define S INT64_C(1000000) /* one second in microseconds */
+#define M 42500
+#define DEVICE 0x00D15000U
+#define OTHER_DEVICE 0x00D15001U
+
+static struct dls_linker linker;
+static struct dls_semtech_msg msg;
+static uint16_t gateway_port;
+static uint8_t server_byte; /* last byte of the address of the server */
+
+static void restart(uint32_t rx1_delay_us)
+{
+    dls_linker_free(&linker);
+    linker = (struct dls_linker){.lead_time_us = M, .rx1_delay_us = rx1_delay_us};
+}
+
+void setUp(void)
+{
+    gateway_port = 40000;
+    server_byte = 2;
+    linker = (struct dls_linker){0};
+    restart(S);
+}
+
+void tearDown(void)
+{
+    dls_linker_free(&linker);
+}
+
+/* --- Messages ----------------------------------------------------------- */
+
+/* A packet of 12 bytes: type, address, control, counter 0x0102, integrity code. */
+static struct dls_packet make_packet(enum dls_lorawan_type type, uint32_t dev_addr, uint32_t tmst)
+{
+    return (struct dls_packet){.has_tmst = true,
+                               .tmst = tmst,
+                               .freq_hz = 868100000,
+                               .sf = 7,
+                               .bw_khz = 125,
+                               .cr = 5,
+                               .crc = 1,
+                               .size = 12,
+                               .payload_len = 12,
+                               .payload = {(uint8_t)(type << 5), (uint8_t)dev_addr,
+                                           (uint8_t)(dev_addr >> 8), (uint8_t)(dev_addr >> 16),
+                                           (uint8_t)(dev_addr >> 24), 0, 0x02, 0x01}};
+}
+
+/* Send msg.packets, or the answer in msg. The direction comes from the type. */
+static void send_message(int64_t time_us, enum dls_semtech_type type, uint8_t token)
+{
+    struct dls_datagram datagram = {.ip_version = 4};
+    bool to_server = type != DLS_PULL_RESP;
+    const uint8_t gateway[4] = {10, 0, 0, 1};
+    const uint8_t server[4] = {10, 0, 0, server_byte};
+    memcpy(datagram.src, to_server ? gateway : server, 4);
+    memcpy(datagram.dst, to_server ? server : gateway, 4);
+    datagram.src_port = to_server ? gateway_port : 1700;
+    datagram.dst_port = to_server ? 1700 : gateway_port;
+    msg.type = type;
+    msg.token[0] = 0xAB;
+    msg.token[1] = token;
+    memcpy(msg.eui, "\xD1\x5C\0\0\0\0\0\x01", 8);
+    TEST_ASSERT_TRUE(dls_linker_message(&linker, time_us, &datagram, &msg));
+}
+
+static void send_packet(int64_t time_us, enum dls_semtech_type type, uint8_t token,
+                        const struct dls_packet *packet)
+{
+    msg.n_packets = 1;
+    msg.packets[0] = *packet;
+    send_message(time_us, type, token);
+}
+
+static void uplink(int64_t time_us, uint32_t dev_addr, uint32_t tmst)
+{
+    struct dls_packet packet = make_packet(DLS_LORAWAN_CONF_UP, dev_addr, tmst);
+    send_packet(time_us, DLS_PUSH_DATA, 0, &packet);
+}
+
+static void order(int64_t time_us, uint32_t dev_addr, uint32_t tmst, uint8_t token)
+{
+    struct dls_packet packet = make_packet(DLS_LORAWAN_UNCONF_DOWN, dev_addr, tmst);
+    send_packet(time_us, DLS_PULL_RESP, token, &packet);
+}
+
+static void answer(int64_t time_us, uint8_t token, enum dls_tx_result result)
+{
+    msg.n_packets = 0;
+    msg.tx_result = result;
+    msg.tx_warning = DLS_TX_ACCEPTED;
+    memcpy(msg.tx_error, result == DLS_TX_ACCEPTED ? "\0\0\0\0" : "TEXT", 5);
+    send_message(time_us, DLS_TX_ACK, token);
+}
+
+/* The last datagram of the capture, then the end. */
+static void finish_at(int64_t time_us)
+{
+    dls_linker_datagram(&linker, time_us);
+    dls_linker_finish(&linker);
+}
+
+static void expect_uplink_of(size_t index, uint32_t expected)
+{
+    TEST_ASSERT_LESS_THAN_size_t(linker.n_orders, index);
+    TEST_ASSERT_EQUAL_UINT32(expected, linker.orders[index].uplink);
+}
+
+static void expect_state(size_t index, enum dls_order_state state, enum dls_tx_result result)
+{
+    TEST_ASSERT_LESS_THAN_size_t(linker.n_orders, index);
+    TEST_ASSERT_EQUAL_INT(state, linker.orders[index].state);
+    if (state == DLS_ORDER_ANSWERED) {
+        TEST_ASSERT_EQUAL_INT(result, linker.orders[index].result);
+    }
+}
+
+static void expect_class(size_t index, enum dls_class class, bool open)
+{
+    TEST_ASSERT_LESS_THAN_size_t(linker.n_uplinks, index);
+    TEST_ASSERT_EQUAL_INT(class, linker.uplinks[index].class);
+    TEST_ASSERT_EQUAL_INT(open, linker.uplinks[index].open);
+}
+
+/* --- Uplinks ------------------------------------------------------------ */
+
+static void test_link_uplink_kinds(void)
+{
+    for (int type = DLS_LORAWAN_JOIN_ACCEPT; type <= DLS_LORAWAN_PROPRIETARY; type++) {
+        struct dls_packet packet = make_packet((enum dls_lorawan_type)type, DEVICE, 100);
+        send_packet(type, DLS_PUSH_DATA, 0, &packet);
+    }
+    TEST_ASSERT_EQUAL_size_t(2, linker.n_uplinks);
+    TEST_ASSERT_EQUAL_UINT64(5, linker.not_uplink);
+    TEST_ASSERT_FALSE(linker.uplinks[0].confirmed);
+    const struct dls_uplink *up = &linker.uplinks[1];
+    TEST_ASSERT_TRUE(up->confirmed);
+    TEST_ASSERT_EQUAL_INT64(DLS_LORAWAN_CONF_UP, up->time_us);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY("\xD1\x5C\0\0\0\0\0\x01", up->gateway, 8);
+    TEST_ASSERT_EQUAL_HEX32(DEVICE, up->dev_addr);
+    TEST_ASSERT_EQUAL_UINT32(100, up->tmst);
+    TEST_ASSERT_EQUAL_UINT32(868100000, up->freq_hz);
+    TEST_ASSERT_EQUAL_UINT8(7, up->sf);
+    TEST_ASSERT_EQUAL_UINT16(125, up->bw_khz);
+    TEST_ASSERT_EQUAL_UINT8(12, up->size);
+    TEST_ASSERT_EQUAL_HEX16(0x0102, up->f_cnt);
+}
+
+/* Each packet of one message counts, in its order. The arrays grow. */
+static void test_link_many_packets(void)
+{
+    msg.n_packets = DLS_SEMTECH_MAX_PACKETS;
+    for (uint32_t i = 0; i < DLS_SEMTECH_MAX_PACKETS; i++) {
+        msg.packets[i] = make_packet(DLS_LORAWAN_UNCONF_UP, DEVICE, i);
+    }
+    send_message(0, DLS_PUSH_DATA, 0);
+    TEST_ASSERT_EQUAL_size_t(255, linker.n_uplinks);
+    TEST_ASSERT_EQUAL_UINT32(0, linker.uplinks[0].tmst);
+    TEST_ASSERT_EQUAL_UINT32(254, linker.uplinks[254].tmst);
+}
+
+/* Only a bad CRC refuses an uplink, and such a packet counts only as a bad CRC. */
+static void test_link_bad_crc(void)
+{
+    struct dls_packet packet = make_packet(DLS_LORAWAN_CONF_UP, DEVICE, 100);
+    packet.crc = -1;
+    send_packet(0, DLS_PUSH_DATA, 0, &packet);
+    packet = make_packet(DLS_LORAWAN_JOIN_REQUEST, DEVICE, 100);
+    packet.crc = -1;
+    send_packet(0, DLS_PUSH_DATA, 0, &packet);
+    TEST_ASSERT_EQUAL_size_t(0, linker.n_uplinks);
+    TEST_ASSERT_EQUAL_UINT64(2, linker.bad_crc);
+    TEST_ASSERT_EQUAL_UINT64(0, linker.not_uplink);
+    packet = make_packet(DLS_LORAWAN_CONF_UP, DEVICE, 100);
+    packet.crc = 0;
+    send_packet(0, DLS_PUSH_DATA, 0, &packet);
+    TEST_ASSERT_EQUAL_size_t(1, linker.n_uplinks);
+}
+
+static void test_link_join_request(void)
+{
+    struct dls_packet packet = make_packet(DLS_LORAWAN_JOIN_REQUEST, DEVICE, 100);
+    send_packet(0, DLS_PUSH_DATA, 0, &packet);
+    TEST_ASSERT_EQUAL_size_t(0, linker.n_uplinks);
+    TEST_ASSERT_EQUAL_UINT64(1, linker.not_uplink);
+}
+
+/* --- Orders ------------------------------------------------------------- */
+
+static void test_link_windows(void)
+{
+    uplink(0, DEVICE, 100);
+    order(10, DEVICE, 100 + S, 1);
+    order(20, DEVICE, 100 + 2 * S, 2);
+    expect_uplink_of(0, 0);
+    expect_uplink_of(1, 0);
+    TEST_ASSERT_EQUAL_INT(DLS_WINDOW_RX1, linker.orders[0].window);
+    TEST_ASSERT_EQUAL_INT(DLS_WINDOW_RX2, linker.orders[1].window);
+    TEST_ASSERT_EQUAL_UINT64(0, linker.orders_without_uplink);
+
+    restart(5 * S);
+    uplink(0, DEVICE, 100);
+    order(10, DEVICE, 100 + S, 1);
+    order(20, DEVICE, 100 + 5 * S, 2);
+    order(30, DEVICE, 100 + 6 * S, 3);
+    expect_uplink_of(0, DLS_NO_INDEX);
+    TEST_ASSERT_EQUAL_INT(DLS_WINDOW_RX1, linker.orders[1].window);
+    TEST_ASSERT_EQUAL_INT(DLS_WINDOW_RX2, linker.orders[2].window);
+}
+
+static void test_link_other_address(void)
+{
+    uplink(0, DEVICE, 100);
+    order(10, OTHER_DEVICE, 100 + S, 1);
+    expect_uplink_of(0, DLS_NO_INDEX);
+    TEST_ASSERT_EQUAL_UINT64(1, linker.orders_without_uplink);
+}
+
+static void test_link_one_us_beside(void)
+{
+    const uint32_t beside[] = {S - 1, S + 1, 2 * S - 1, 2 * S + 1, 0};
+    uplink(0, DEVICE, 100);
+    for (size_t i = 0; i < sizeof beside / sizeof beside[0]; i++) {
+        order(10, DEVICE, 100 + beside[i], 1);
+        expect_uplink_of(i, DLS_NO_INDEX);
+    }
+}
+
+/* The gateway ignores "tmst" with "imme". An order can also have no "tmst". */
+static void test_link_immediate(void)
+{
+    struct dls_packet packet = make_packet(DLS_LORAWAN_UNCONF_DOWN, DEVICE, S);
+    uplink(0, DEVICE, 0);
+    packet.imme = true;
+    send_packet(10, DLS_PULL_RESP, 1, &packet);
+    packet.imme = false;
+    packet.has_tmst = false;
+    send_packet(20, DLS_PULL_RESP, 1, &packet);
+    expect_uplink_of(0, DLS_NO_INDEX);
+    expect_uplink_of(1, DLS_NO_INDEX);
+}
+
+/* An order with a payload that is not correct is an order, without an uplink. */
+static void test_link_bad_payload(void)
+{
+    struct dls_packet packet = make_packet(DLS_LORAWAN_UNCONF_DOWN, DEVICE, S);
+    uplink(0, DEVICE, 0);
+    packet.payload_status = DLS_PAYLOAD_BAD_SIZE;
+    packet.payload_len = 0;
+    send_packet(10, DLS_PULL_RESP, 1, &packet);
+    packet = make_packet(DLS_LORAWAN_UNCONF_DOWN, DEVICE, S);
+    packet.payload_len = 11;
+    send_packet(20, DLS_PULL_RESP, 2, &packet);
+    TEST_ASSERT_EQUAL_size_t(2, linker.n_orders);
+    expect_uplink_of(0, DLS_NO_INDEX);
+    expect_uplink_of(1, DLS_NO_INDEX);
+    answer(30, 2, DLS_TX_TOO_LATE);
+    expect_state(1, DLS_ORDER_ANSWERED, DLS_TX_TOO_LATE);
+}
+
+/* Only a data frame that goes down. */
+static void test_link_order_types(void)
+{
+    uplink(0, DEVICE, 0);
+    for (int type = 0; type <= DLS_LORAWAN_PROPRIETARY; type++) {
+        struct dls_packet packet = make_packet((enum dls_lorawan_type)type, DEVICE, S);
+        send_packet(10, DLS_PULL_RESP, 1, &packet);
+        bool down = type == DLS_LORAWAN_UNCONF_DOWN || type == DLS_LORAWAN_CONF_DOWN;
+        expect_uplink_of((size_t)type, down ? 0 : DLS_NO_INDEX);
+    }
+}
+
+static void test_link_order_before_uplink(void)
+{
+    order(5, DEVICE, 100 + S, 1);
+    uplink(0, DEVICE, 100);
+    finish_at(10 * S);
+    expect_uplink_of(0, DLS_NO_INDEX);
+    expect_class(0, DLS_CLASS_NO_ORDER, false);
+}
+
+/* The value can be RX2 of the first uplink or RX1 of the second one: the last uplink counts. */
+static void test_link_two_uplinks_1s_apart(void)
+{
+    uplink(0, DEVICE, 100);
+    uplink(S, DEVICE, 100 + S);
+    order(S + 10, DEVICE, 100 + 2 * S, 1);
+    expect_uplink_of(0, 1);
+    TEST_ASSERT_EQUAL_INT(DLS_WINDOW_RX1, linker.orders[0].window);
+}
+
+static void test_link_limit_2_31(void)
+{
+    const int64_t limit = INT64_C(1) << 31;
+    uplink(7, DEVICE, 100);
+    order(7 + limit, DEVICE, 100 + S, 1);
+    order(7 + limit + 1, DEVICE, 100 + S, 1);
+    expect_uplink_of(0, 0);
+    expect_uplink_of(1, DLS_NO_INDEX);
+}
+
+/* The clock goes back one hour: the uplink before this moment is still found. */
+static void test_link_clock_goes_back(void)
+{
+    const int64_t hour = INT64_C(3600) * S;
+    uplink(hour, DEVICE, 100);
+    uplink(0, OTHER_DEVICE, 500);
+    order(hour + 10, DEVICE, 100 + S, 1);
+    order(20, DEVICE, 100 + S, 2);
+    expect_uplink_of(0, 0);
+    expect_uplink_of(1, 0);
+    TEST_ASSERT_EQUAL_INT64(20 - hour, dls_order_arrival(&linker, &linker.orders[1]));
+    answer(hour + 30, 1, DLS_TX_ACCEPTED);
+    expect_state(0, DLS_ORDER_ANSWERED, DLS_TX_ACCEPTED);
+}
+
+/* The counter returns to zero between the uplink and its order. */
+static void test_link_wrap_order(void)
+{
+    uplink(0, DEVICE, UINT32_MAX - 499999);
+    order(10, DEVICE, 500000, 1);
+    order(20, DEVICE, 500000 + S, 1);
+    expect_uplink_of(0, 0);
+    expect_uplink_of(1, 0);
+    TEST_ASSERT_EQUAL_INT(DLS_WINDOW_RX1, linker.orders[0].window);
+    TEST_ASSERT_EQUAL_INT(DLS_WINDOW_RX2, linker.orders[1].window);
+}
+
+/* The counter has the same value again after 2^32 us. */
+static void test_link_wrap_same_value(void)
+{
+    const int64_t turn = INT64_C(1) << 32;
+    uplink(0, DEVICE, 100);
+    order(turn + 10, DEVICE, 100 + S, 1);
+    expect_uplink_of(0, DLS_NO_INDEX);
+    uplink(turn + 20, DEVICE, 100);
+    order(turn + 30, DEVICE, 100 + S, 2);
+    expect_uplink_of(1, 1);
+}
+
+/* --- Answers ------------------------------------------------------------ */
+
+static void test_link_same_token_rx1_rx2(void)
+{
+    uplink(0, DEVICE, 100);
+    order(10, DEVICE, 100 + S, 5);
+    answer(20, 5, DLS_TX_TOO_EARLY);
+    order(30, DEVICE, 100 + 2 * S, 5);
+    expect_state(1, DLS_ORDER_WAITING, 0);
+    answer(40, 5, DLS_TX_ACCEPTED);
+    expect_state(0, DLS_ORDER_ANSWERED, DLS_TX_TOO_EARLY);
+    expect_state(1, DLS_ORDER_ANSWERED, DLS_TX_ACCEPTED);
+    TEST_ASSERT_EQUAL_STRING("TEXT", linker.orders[0].text);
+}
+
+/* The oldest order gets the first answer. */
+static void test_link_same_token_two_devices(void)
+{
+    uplink(0, DEVICE, 100);
+    uplink(1, OTHER_DEVICE, 100);
+    order(10, DEVICE, 100 + S, 5);
+    order(11, OTHER_DEVICE, 100 + S, 5);
+    answer(20, 5, DLS_TX_TOO_LATE);
+    expect_state(0, DLS_ORDER_ANSWERED, DLS_TX_TOO_LATE);
+    expect_state(1, DLS_ORDER_WAITING, 0);
+    answer(21, 5, DLS_TX_ACCEPTED);
+    expect_state(0, DLS_ORDER_ANSWERED, DLS_TX_TOO_LATE);
+    expect_state(1, DLS_ORDER_ANSWERED, DLS_TX_ACCEPTED);
+}
+
+/* Only the older orders between the same two addresses are closed. */
+static void test_link_answer_closes_older(void)
+{
+    order(1, DEVICE, 1, 1);
+    gateway_port = 40001;
+    order(2, DEVICE, 2, 2);
+    gateway_port = 40000;
+    order(3, DEVICE, 3, 3);
+    order(4, DEVICE, 4, 4);
+    order(5, DEVICE, 5, 1);
+    answer(10, 4, DLS_TX_ACCEPTED);
+    expect_state(0, DLS_ORDER_CLOSED, 0);
+    expect_state(1, DLS_ORDER_WAITING, 0);
+    expect_state(2, DLS_ORDER_CLOSED, 0);
+    expect_state(3, DLS_ORDER_ANSWERED, DLS_TX_ACCEPTED);
+    expect_state(4, DLS_ORDER_WAITING, 0);
+    answer(11, 3, DLS_TX_ACCEPTED);
+    TEST_ASSERT_EQUAL_UINT64(1, linker.answers_without_order);
+    answer(12, 1, DLS_TX_TOO_LATE);
+    expect_state(0, DLS_ORDER_CLOSED, 0);
+    expect_state(4, DLS_ORDER_ANSWERED, DLS_TX_TOO_LATE);
+    gateway_port = 40001;
+    answer(13, 2, DLS_TX_TOO_EARLY);
+    expect_state(1, DLS_ORDER_ANSWERED, DLS_TX_TOO_EARLY);
+}
+
+/* Also an order that is older than 10 s is closed. The clock then goes back. */
+static void test_link_answer_closes_very_old(void)
+{
+    order(0, DEVICE, 1, 1);
+    order(20 * S, DEVICE, 2, 2);
+    answer(20 * S, 2, DLS_TX_ACCEPTED);
+    expect_state(0, DLS_ORDER_CLOSED, 0);
+    answer(1, 1, DLS_TX_ACCEPTED);
+    expect_state(0, DLS_ORDER_CLOSED, 0);
+    TEST_ASSERT_EQUAL_UINT64(1, linker.answers_without_order);
+}
+
+static void test_link_answer_10s_limit(void)
+{
+    order(7, DEVICE, 1, 1);
+    answer(7 + 10 * S + 1, 1, DLS_TX_ACCEPTED);
+    expect_state(0, DLS_ORDER_WAITING, 0);
+    TEST_ASSERT_EQUAL_UINT64(1, linker.answers_without_order);
+    answer(7 + 10 * S, 1, DLS_TX_ACCEPTED);
+    expect_state(0, DLS_ORDER_ANSWERED, DLS_TX_ACCEPTED);
+}
+
+static void test_link_answer_other_address(void)
+{
+    order(0, DEVICE, 1, 1);
+    gateway_port = 40001;
+    answer(10, 1, DLS_TX_ACCEPTED);
+    gateway_port = 40000;
+    server_byte = 3;
+    answer(20, 1, DLS_TX_ACCEPTED);
+    server_byte = 2;
+    expect_state(0, DLS_ORDER_WAITING, 0);
+    TEST_ASSERT_EQUAL_UINT64(2, linker.answers_without_order);
+    answer(30, 1, DLS_TX_ACCEPTED);
+    expect_state(0, DLS_ORDER_ANSWERED, DLS_TX_ACCEPTED);
+}
+
+/* Another token, a second answer, and an answer before each order. */
+static void test_link_answer_without_order(void)
+{
+    answer(0, 1, DLS_TX_ACCEPTED);
+    order(1, DEVICE, 1, 1);
+    answer(2, 2, DLS_TX_TOO_LATE);
+    expect_state(0, DLS_ORDER_WAITING, 0);
+    answer(3, 1, DLS_TX_ACCEPTED);
+    answer(4, 1, DLS_TX_TOO_LATE);
+    expect_state(0, DLS_ORDER_ANSWERED, DLS_TX_ACCEPTED);
+    TEST_ASSERT_EQUAL_UINT64(3, linker.answers_without_order);
+}
+
+/* --- Several orders for one window -------------------------------------- */
+
+/* Two orders for RX1 with these answers. The result is the index of the one that counts. */
+static uint32_t counting_order(enum dls_tx_result first, enum dls_tx_result second, bool after_both)
+{
+    restart(S);
+    uplink(0, DEVICE, 100);
+    order(10, DEVICE, 100 + S, 1);
+    if (!after_both) {
+        answer(20, 1, first);
+    }
+    order(30, DEVICE, 100 + S, 2);
+    if (after_both) {
+        answer(35, 1, first);
+    }
+    answer(40, 2, second);
+    finish_at(10 * S);
+    TEST_ASSERT_EQUAL_UINT32(DLS_NO_INDEX, linker.uplinks[0].order[DLS_WINDOW_RX2]);
+    return linker.uplinks[0].order[DLS_WINDOW_RX1];
+}
+
+static void test_link_first_accepted_counts(void)
+{
+    TEST_ASSERT_EQUAL_UINT32(0, counting_order(DLS_TX_ACCEPTED, DLS_TX_TOO_LATE, false));
+    TEST_ASSERT_EQUAL_UINT32(0, counting_order(DLS_TX_ACCEPTED, DLS_TX_ACCEPTED, false));
+    expect_class(0, DLS_CLASS_RX1, false);
+}
+
+static void test_link_second_accepted_counts(void)
+{
+    TEST_ASSERT_EQUAL_UINT32(1, counting_order(DLS_TX_TOO_LATE, DLS_TX_ACCEPTED, false));
+    expect_class(0, DLS_CLASS_RX1, false);
+}
+
+static void test_link_answers_after_two_orders(void)
+{
+    TEST_ASSERT_EQUAL_UINT32(0, counting_order(DLS_TX_ACCEPTED, DLS_TX_ACCEPTED, true));
+    TEST_ASSERT_EQUAL_UINT32(0, counting_order(DLS_TX_ACCEPTED, DLS_TX_TOO_LATE, true));
+    TEST_ASSERT_EQUAL_UINT32(1, counting_order(DLS_TX_TOO_LATE, DLS_TX_ACCEPTED, true));
+}
+
+static void test_link_last_refused_counts(void)
+{
+    TEST_ASSERT_EQUAL_UINT32(1, counting_order(DLS_TX_TOO_LATE, DLS_TX_TOO_EARLY, false));
+    expect_class(0, DLS_CLASS_LOST, false);
+}
+
+/* --- Margin ------------------------------------------------------------- */
+
+static int64_t margin_of(uint32_t tmst, uint32_t lead, int64_t arrival)
+{
+    restart(S);
+    uplink(5, DEVICE, tmst);
+    order(5 + arrival, DEVICE, tmst + lead, 1);
+    expect_uplink_of(0, 0);
+    TEST_ASSERT_EQUAL_INT64(arrival, dls_order_arrival(&linker, &linker.orders[0]));
+    return dls_order_margin(&linker, &linker.orders[0]);
+}
+
+static void test_margin_values(void)
+{
+    TEST_ASSERT_EQUAL_INT64(657500, margin_of(100, S, 300000));
+    TEST_ASSERT_EQUAL_INT64(-142500, margin_of(100, S, 1100000));
+    TEST_ASSERT_EQUAL_INT64(657500, margin_of(100, 2 * S, 1300000));
+}
+
+static void test_margin_zero(void)
+{
+    TEST_ASSERT_EQUAL_INT64(0, margin_of(100, S, 957500));
+    TEST_ASSERT_EQUAL_INT64(1, margin_of(100, S, 957499));
+    TEST_ASSERT_EQUAL_INT64(-1, margin_of(100, S, 957501));
+}
+
+static void test_margin_wrap(void)
+{
+    TEST_ASSERT_EQUAL_INT64(657500, margin_of(UINT32_MAX, S, 300000));
+    TEST_ASSERT_EQUAL_INT64(657500, margin_of(UINT32_MAX - S, 2 * S, 1300000));
+}
+
+/* --- Classes ------------------------------------------------------------ */
+
+/* One uplink at 0, with an answer for RX1 and an answer for RX2. */
+static void exchange(enum dls_tx_result rx1, enum dls_tx_result rx2)
+{
+    uplink(0, DEVICE, 100);
+    order(10, DEVICE, 100 + S, 1);
+    answer(20, 1, rx1);
+    order(30, DEVICE, 100 + 2 * S, 1);
+    answer(40, 1, rx2);
+}
+
+static void test_class_four(void)
+{
+    exchange(DLS_TX_ACCEPTED, DLS_TX_TOO_LATE);
+    finish_at(10 * S);
+    expect_class(0, DLS_CLASS_RX1, false);
+
+    restart(S);
+    exchange(DLS_TX_TOO_EARLY, DLS_TX_ACCEPTED);
+    finish_at(10 * S);
+    expect_class(0, DLS_CLASS_RX2, false);
+
+    restart(S);
+    exchange(DLS_TX_TOO_EARLY, DLS_TX_TOO_LATE);
+    finish_at(10 * S);
+    expect_class(0, DLS_CLASS_LOST, false);
+
+    restart(S);
+    uplink(0, DEVICE, 100);
+    finish_at(10 * S);
+    expect_class(0, DLS_CLASS_NO_ORDER, false);
+    TEST_ASSERT_EQUAL_UINT32(DLS_NO_INDEX, linker.uplinks[0].order[DLS_WINDOW_RX1]);
+}
+
+static void test_class_two_accepted(void)
+{
+    exchange(DLS_TX_ACCEPTED, DLS_TX_ACCEPTED);
+    finish_at(10 * S);
+    expect_class(0, DLS_CLASS_RX1, false);
+}
+
+static void test_class_unconfirmed(void)
+{
+    struct dls_packet packet = make_packet(DLS_LORAWAN_UNCONF_UP, DEVICE, 100);
+    send_packet(0, DLS_PUSH_DATA, 0, &packet);
+    order(10, DEVICE, 100 + S, 1);
+    answer(20, 1, DLS_TX_ACCEPTED);
+    finish_at(10 * S);
+    expect_class(0, DLS_CLASS_RX1, false);
+    TEST_ASSERT_FALSE(linker.uplinks[0].confirmed);
+}
+
+static void test_class_no_answer(void)
+{
+    uplink(0, DEVICE, 100);
+    order(10, DEVICE, 100 + S, 1);
+    finish_at(10 * S);
+    TEST_ASSERT_FALSE(dls_order_accepted(&linker.orders[0]));
+    expect_class(0, DLS_CLASS_LOST, false);
+}
+
+static void test_class_warning(void)
+{
+    uplink(0, DEVICE, 100);
+    order(10, DEVICE, 100 + S, 1);
+    msg.n_packets = 0;
+    msg.tx_result = DLS_TX_ACCEPTED;
+    msg.tx_warning = DLS_TX_POWER;
+    memcpy(msg.tx_error, "TX_POWER", 9);
+    send_message(20, DLS_TX_ACK, 1);
+    finish_at(10 * S);
+    expect_class(0, DLS_CLASS_RX1, false);
+    TEST_ASSERT_EQUAL_INT(DLS_TX_POWER, linker.orders[0].warning);
+    TEST_ASSERT_EQUAL_STRING("TX_POWER", linker.orders[0].text);
+}
+
+/* An order for RX1 that is refused, or an order for RX2 without an answer: LOST is not final. */
+static void test_class_open_lost(void)
+{
+    uplink(0, DEVICE, 100);
+    order(10, DEVICE, 100 + S, 1);
+    answer(20, 1, DLS_TX_TOO_LATE);
+    finish_at(30);
+    expect_class(0, DLS_CLASS_LOST, true);
+
+    restart(S);
+    uplink(0, DEVICE, 100);
+    order(10, DEVICE, 100 + 2 * S, 1);
+    finish_at(30);
+    expect_class(0, DLS_CLASS_LOST, true);
+}
+
+static void test_class_open_no_order(void)
+{
+    uplink(0, DEVICE, 100);
+    finish_at(10);
+    expect_class(0, DLS_CLASS_NO_ORDER, true);
+}
+
+/* The limit is R + 1 s. The last datagram is the last one in the capture. */
+static void test_class_open_limit(void)
+{
+    uplink(7, DEVICE, 100);
+    finish_at(7 + 2 * S - 1);
+    expect_class(0, DLS_CLASS_NO_ORDER, true);
+
+    restart(S);
+    uplink(7, DEVICE, 100);
+    finish_at(7 + 2 * S);
+    expect_class(0, DLS_CLASS_NO_ORDER, false);
+
+    restart(5 * S);
+    uplink(7, DEVICE, 100);
+    finish_at(7 + 6 * S - 1);
+    expect_class(0, DLS_CLASS_NO_ORDER, true);
+
+    restart(S);
+    uplink(7, DEVICE, 100);
+    dls_linker_datagram(&linker, 100 * S);
+    finish_at(8);
+    expect_class(0, DLS_CLASS_NO_ORDER, true);
+}
+
+/* The class RX1 or RX2 does not change any more, and a refused order for RX2 is the end. */
+static void test_class_final_before_limit(void)
+{
+    uplink(0, DEVICE, 100);
+    order(10, DEVICE, 100 + S, 1);
+    answer(20, 1, DLS_TX_ACCEPTED);
+    finish_at(30);
+    expect_class(0, DLS_CLASS_RX1, false);
+
+    restart(S);
+    exchange(DLS_TX_TOO_LATE, DLS_TX_ACCEPTED);
+    finish_at(50);
+    expect_class(0, DLS_CLASS_RX2, false);
+}
+
+static void test_class_rx2_refused_closes(void)
+{
+    exchange(DLS_TX_TOO_LATE, DLS_TX_TOO_LATE);
+    finish_at(50);
+    expect_class(0, DLS_CLASS_LOST, false);
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_link_uplink_kinds);
+    RUN_TEST(test_link_many_packets);
+    RUN_TEST(test_link_bad_crc);
+    RUN_TEST(test_link_join_request);
+    RUN_TEST(test_link_windows);
+    RUN_TEST(test_link_other_address);
+    RUN_TEST(test_link_one_us_beside);
+    RUN_TEST(test_link_immediate);
+    RUN_TEST(test_link_bad_payload);
+    RUN_TEST(test_link_order_types);
+    RUN_TEST(test_link_order_before_uplink);
+    RUN_TEST(test_link_two_uplinks_1s_apart);
+    RUN_TEST(test_link_limit_2_31);
+    RUN_TEST(test_link_clock_goes_back);
+    RUN_TEST(test_link_wrap_order);
+    RUN_TEST(test_link_wrap_same_value);
+    RUN_TEST(test_link_same_token_rx1_rx2);
+    RUN_TEST(test_link_same_token_two_devices);
+    RUN_TEST(test_link_answer_closes_older);
+    RUN_TEST(test_link_answer_closes_very_old);
+    RUN_TEST(test_link_answer_10s_limit);
+    RUN_TEST(test_link_answer_other_address);
+    RUN_TEST(test_link_answer_without_order);
+    RUN_TEST(test_link_first_accepted_counts);
+    RUN_TEST(test_link_second_accepted_counts);
+    RUN_TEST(test_link_answers_after_two_orders);
+    RUN_TEST(test_link_last_refused_counts);
+    RUN_TEST(test_margin_values);
+    RUN_TEST(test_margin_zero);
+    RUN_TEST(test_margin_wrap);
+    RUN_TEST(test_class_four);
+    RUN_TEST(test_class_two_accepted);
+    RUN_TEST(test_class_unconfirmed);
+    RUN_TEST(test_class_no_answer);
+    RUN_TEST(test_class_warning);
+    RUN_TEST(test_class_open_lost);
+    RUN_TEST(test_class_open_no_order);
+    RUN_TEST(test_class_open_limit);
+    RUN_TEST(test_class_final_before_limit);
+    RUN_TEST(test_class_rx2_refused_closes);
+    return UNITY_END();
+}

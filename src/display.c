@@ -56,6 +56,18 @@ static void write_lorawan(FILE *out, const struct dls_lorawan_frame *frame)
     }
 }
 
+static void write_order_time(FILE *out, const struct dls_packet *packet)
+{
+    if (packet->has_tmst) {
+        fprintf(out, " tmst=%" PRIu32, packet->tmst);
+    } else {
+        fputs(" tmst=none", out);
+    }
+    if (packet->imme) {
+        fputs(" imme=1", out);
+    }
+}
+
 static void write_radio(FILE *out, const struct dls_packet *packet)
 {
     fprintf(out, " freq=%" PRIu32 ".%06" PRIu32, packet->freq_hz / 1000000,
@@ -81,14 +93,7 @@ static void write_packet(FILE *out, bool is_order, const struct dls_packet *pack
         [DLS_PACKET_LORAWAN_SHORT] = "lorawan=SHORT",
         [DLS_PACKET_LORAWAN_BAD_OPTIONS] = "lorawan=BAD_OPTIONS",
     };
-    if (packet->has_tmst) {
-        fprintf(out, " tmst=%" PRIu32, packet->tmst);
-    } else {
-        fputs(" tmst=none", out);
-    }
-    if (packet->imme) {
-        fputs(" imme=1", out);
-    }
+    write_order_time(out, packet);
     write_radio(out, packet);
     if (!is_order) {
         fprintf(out, " crc=%s", packet->crc > 0 ? "ok" : packet->crc < 0 ? "bad" : "none");
