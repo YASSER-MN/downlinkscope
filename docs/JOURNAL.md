@@ -70,3 +70,40 @@ not identified. Fix: `setpriv` and not a second `sudo` (commit `2dc5b55`).
   IPv6 automatic messages. The capture filter `udp port 1700` removes them.
 - The Python libraries are fixed in `bench/requirements.lock` (commit
   `f531885`).
+
+## 2026-12-24: bench on the laptop, first captures, decoders
+
+### Environment
+
+| Item | Value |
+|---|---|
+| Laptop | Windows 11, WSL 2 with Debian 13, kernel 6.18.58.1, 8 CPUs |
+| Docker | a private engine for the bench (`bench/engine.sh`) |
+| Images | the same digests as in the entry 2026-11-26 |
+
+### Results
+
+| Test | Setting | Result |
+|---|---|---|
+| Round trip (`netns.sh verify`, 20 pings) | 100 ms in each direction | min 200.306, avg 200.753, max 201.216 ms, no loss |
+| `run.sh smoke`, 10 confirmed uplinks | 0 ms | 10 orders accepted for RX1. The order arrives 325.4 to 367.5 ms after the uplink, median 343.6 ms |
+| `run.sh smoke`, 10 confirmed uplinks | 380 ms | 10 RX1 orders refused with `TOO_EARLY`, 10 RX2 orders accepted |
+| Clock: capture time minus `tmst` | the two captures, 10.8 s each | stays inside 0.6 ms, no jump |
+
+The two captures are now reference files (`tests/golden/`). The value of `p`
+for the predictions comes later, from a longer run at 0 ms.
+
+### Defects found
+
+**1. ChirpStack did not start on the laptop.** Error: `failed to bind host
+port 127.0.0.1:1883/tcp: address already in use`. Cause: with the mirrored
+network of WSL 2, a port that opens in Linux must also be free in Windows.
+Fix: the containers publish no TCP port. They have fixed addresses in
+10.10.3.0/24 (commit `5778d8e`).
+
+**2. A refused order could look accepted.** The JSON text
+`"\u0000TOO_LATE"` contains a zero byte. The JSON library gives C strings, so
+the text looked empty, and an empty text means "accepted". The unit tests and
+60 s of fuzzing did not find it: the result was wrong, but no rule was broken.
+A review of the code found it. Fix: a text with a hidden zero byte is refused
+(commit `dfdd7b7`).

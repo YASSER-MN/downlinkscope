@@ -12,21 +12,24 @@ Last update: 24 December 2026.
 | ChirpStack v4 in Docker | done, validated on the bench host | cold start `ready` at the first attempt |
 | Semtech UDP path through the bench network | done, validated on the bench host | `probe.py`: `PULL_ACK` and `PUSH_ACK` received |
 | Provisioning (application, profile, gateway, devices) | done, validated on the bench host | first run creates, second run reuses |
-| Reference gateway in Python (`bench/refsim.py`), runner (`bench/run.sh`) | written, not yet run on the bench host | |
-| Private Docker Engine for a WSL 2 bench (`bench/engine.sh`) | written, not yet run on the laptop | |
+| Reference gateway in Python (`bench/refsim.py`), runner (`bench/run.sh`) | done, run on the laptop | `docs/JOURNAL.md`, entry 2026-12-24: 10 answers in RX1 at 0 ms, 10 in RX2 at 380 ms |
+| Private Docker Engine for a WSL 2 bench (`bench/engine.sh`) | done, used on the laptop | the same entry |
+| Reference captures and a second reader (`tests/golden/`) | done | `tests/golden/README.md` |
 | Original Semtech queue in the simulated gateway, `R` and `N` as parameters | not started | |
-| DownlinkScope decoder, linker, classifier | not started | |
+| Decoders: Semtech messages, base64, LoRaWAN header | done | 51 unit tests, `make fuzz` |
+| Capture source and display (`-r`, `-i`, `-v`) | next | |
+| Linker, classes, CSV | not started | |
 | Experiments and report | not started | |
 
-## Next milestone: J1
+## Next milestone: J2
 
-`bench/run.sh smoke` on the bench host. Exit criterion:
+Milestone J1 (first captures) is reached. J2: `downlinkscope -v` reads a
+capture file and a live interface. Exit criterion:
 
-1. At 0 ms, ChirpStack answers ten confirmed uplinks, and the gateway
-   accepts the ten answers for RX1.
-2. At 380 ms, the gateway refuses the ten RX1 orders and accepts the ten RX2
-   orders.
-3. The two captures are stored as reference files in `tests/golden/`.
+1. The output for each reference capture is equal, byte for byte, to the text
+   of the second reader.
+2. A live capture and the file that it writes give the same output.
+3. A stop signal loses no packet.
 
 The requirements are in `docs/spec/SPEC.md`.
 

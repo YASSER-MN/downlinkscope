@@ -67,12 +67,13 @@ number in this column cannot be removed.
 | T5 | Compute the margin: `cap(PUSH_DATA) + (txpk.tmst - rxpk.tmst) - m - cap(PULL_RESP)` | 4.3 | unit, with a wrap of the 32-bit counter |
 | T6 | Give one class to each confirmed uplink: `RX1`, `RX2`, `LOST`, `NO_ORDER` | 4.4 | golden capture |
 | T7 | Export CSV: one line for each uplink, with the raw `TX_ACK` text in its own column | 4.2, module 6 | golden CSV, equal byte for byte |
-| T8 | Live capture on an interface (`-i IF`) with the filter `udp port 1700`. It gives the same CSV as the capture file of the same traffic | 4.1, module 1 | bench: comparison of the two CSV files |
+| T8 | Live capture on an interface (`-i IF`) with the filter `udp port 1700`. It gives the same CSV as the capture file of the same traffic. A stop signal loses no packet (D6) | 4.1, module 1 | live test; bench: comparison of the two CSV files |
 | T9 | Mark an accepted order as `radio_busy` if its time is inside the time on air of the previous accepted order | | unit, golden capture |
 | T10 | Decode the fields of the LoRaWAN frame that are not encrypted: message type, `DevAddr`, ACK bit, `FCnt`. Nothing is decrypted | 4.2, module 3; 4.5 | unit: known frame; comparison with another decoder |
-| T11 | Display each decoded packet, one line for each packet (`-v`) | 6.1, part 3 | golden text |
+| T11 | Display each decoded packet, one line for each packet (`-v`, section 8) | 6.1, part 3 | golden text |
 | T12 | Display the indicators of a run (`-s`): rates of the four classes, number of orders for each `TX_ACK` code of the protocol, distribution of the margin | table 6, table 3 | golden text |
 | T13 | Stay passive: the program contains no function that sends a packet | 4.1 | check in `make lint` |
+| T14 | Write the packets of a live capture to a file (`-w FILE`, only with `-i`). This file gives the same result with `-r` (D7) | | live test |
 
 ### Bench
 
@@ -122,6 +123,9 @@ simulated gateway in C.
 | D3 | The capture point is `gw0`, on the gateway side | no impairment there, so capture time is gateway time |
 | D4 | `m` is a parameter, written with each result | two gateway generations have two values |
 | D5 | The class comes from the accepted order, and the error text is only reported | `TOO_EARLY` and `TOO_LATE` can both mean a late order |
+| D6 | After a stop signal, the program waits for the current block of the kernel, then reads the packets that are left | the kernel gives the packets in blocks, up to 100 ms later. Test with a stop directly after the last packet: 0 of 44 packets read without this step, 44 of 44 with it |
+| D7 | The live mode can write the packets that it receives, and `-r` reads this file | two programs that capture the same traffic have time stamps that differ by 1 us, so only this file can give an equal result |
+| D8 | A second reader in Python (`tests/golden/reader.py`) gives the expected text of the reference captures | two programs from one specification, without common code: a common error is improbable |
 
 ## 7. Predictions, written before the measurements
 
@@ -142,3 +146,79 @@ measurement) and `m` = 42.5 ms. The value of `p` that the bench measures at
 A difference between a prediction and a measurement is a result. The report
 gives its cause, or says that the cause is not known.
 
+## 8. Text of the option `-v`
+
+### Lines
+
+The program writes one line for each radio packet (`rxpk`, `txpk`), and one
+line for each message without a radio packet. One space separates the parts.
+
+    TIME NAME SOURCE > DESTINATION token=ABCD [gw=0123456789abcdef] [FIELDS]
+
+| Part | Form |
+|---|---|
+| `TIME` | seconds after the first datagram, 6 decimals, right-aligned on 11 characters. It is negative if the capture is not in the order of time |
+| `NAME` | name of the message, left-aligned on 9 characters |
+| `SOURCE`, `DESTINATION` | `10.10.1.2:40000` or `[2001:db8::2]:40000` |
+| `token` | the 2 bytes as received |
+| `gw` | identifier of the gateway: `PUSH_DATA`, `PULL_DATA`, `TX_ACK` |
+
+| Message | Fields, in this order |
+|---|---|
+| `PUSH_DATA`, one line for each `rxpk` | `tmst` `freq` `datr` `codr` `crc` `size`, then the LoRaWAN part |
+| `PUSH_DATA` without a packet | `rxpk=0` |
+| `PULL_RESP` | `tmst` `[imme=1]` `freq` `datr` `codr` `size`, then the LoRaWAN part |
+| `TX_ACK` | `result` `[warning]` `[text]` |
+| `PUSH_ACK`, `PULL_DATA`, `PULL_ACK` | none |
+
+| Field | Form |
+|---|---|
+| `tmst` | number, or `none` for an order without a counter value |
+| `freq` | MHz with 6 decimals: `freq=868.100000` |
+| `datr` | `datr=SF7BW125`, or `datr=FSK50000` (bits for each second) |
+| `codr` | `4/5`, `4/6`, `4/7` or `4/8`; `?` if it is not known |
+| `crc` | `ok`, `bad`, or `none` (no CRC, or not known) |
+| `size` | the JSON field `size` |
+| LoRaWAN part | data frame: `lorawan=CONFIRMED_UP addr=00d15000 fcnt=0 ack=0 port=1`, with `port=none` if the frame has no port, and ` opts=2` at the end if it has 2 bytes of options. Other frames: only the type |
+| | bad packet: `payload=BAD_BASE64`, `payload=BAD_SIZE`, `lorawan=SHORT` or `lorawan=BAD_OPTIONS` |
+| `result`, `warning` | `ACCEPTED`, a code of the protocol, or `UNKNOWN`. `warning` appears only if there is one |
+| `text` | only if one of the two is `UNKNOWN`: the text of the gateway, 31 bytes at most, between quotation marks. The bytes `"`, `\`, and each byte outside 0x20 to 0x7e become `\x0a`: a message must not control the terminal |
+
+The LoRaWAN types are `JOIN_REQUEST`, `JOIN_ACCEPT`, `UNCONFIRMED_UP`,
+`UNCONFIRMED_DOWN`, `CONFIRMED_UP`, `CONFIRMED_DOWN`, `REJOIN_REQUEST` and
+`PROPRIETARY`. An FSK packet can also carry LoRaWAN (EU868 data rate 7).
+
+### Malformed datagrams
+
+    TIME MALFORMED error=FRAGMENT bytes=199
+    TIME MALFORMED SOURCE > DESTINATION error=BAD_JSON bytes=156
+
+The first form is for the network headers, with the captured bytes of the
+frame. The second form is for the message, with the bytes of the datagram.
+
+| Error of the network headers | Meaning |
+|---|---|
+| `TRUNCATED` | the capture kept fewer bytes than the headers announce |
+| `NOT_UDP` | not IPv4 or IPv6 with UDP directly after it |
+| `FRAGMENT` | a part of an IP datagram. The program does not join the parts |
+| `BAD_HEADER` | lengths that do not agree |
+
+The errors of a message are the names in `include/dls/semtech.h`.
+
+### Last line and exit code
+
+The last line goes to the standard error output, after the other lines:
+
+    downlinkscope: 44 datagrams, 0 malformed; 20 packets, 0 malformed
+
+A number that is not 0 is explained, in the order of the tables and of the
+header files: `19 malformed (FRAGMENT 1, SHORT 2)`. The errors of a packet are
+`BAD_BASE64`, `BAD_SIZE`, `LORAWAN_SHORT` and `LORAWAN_BAD_OPTIONS`. The packets
+of a malformed datagram do not count. With `-i`, `; 0 dropped by the kernel`
+follows.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | end of the file, or a stop signal |
+| 1 | the source or the output failed. The packets before the failure are in the output |
+| 2 | wrong options |
