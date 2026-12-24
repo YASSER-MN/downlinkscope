@@ -162,3 +162,77 @@ differences. The files are in `data/server-time/`.
 - Delay: 343.2 ms at 402 ms, and 339.8 ms at 0 ms. This difference of 3.4 ms is
   smaller than the difference between runs 1 and 6. An effect of the delay is
   possible, but not proven.
+
+## 2026-12-24, night: campaign e0, the time `p` of the server
+
+`bench/run.sh campaign e0` on the laptop: delays 0, 100 and 200 ms, 20 runs for
+each one in random order, 50 confirmed uplinks in each run, 8 devices, gap 2.2 s,
+no loss. The files are in `data/e0/`.
+
+- 60 runs, 3000 uplinks, all in RX1. The runs started between 21:31 and 23:52
+  UTC. Commit `5ed8583` for 59 runs, `ede5e40` for the last one.
+- Load of the computer at the start of a run (1 minute): 0.03 to 1.17.
+- 70 attempts. 9 failed, all at 0 ms: the last `PULL_DATA` and its answer were not
+  in the capture. `tcpdump` can keep a datagram for 1 s before it writes it, and
+  the script stopped it about 0.8 s after the last datagram. The wait is now
+  longer (commit `ede5e40`). These two datagrams contain no value of `p`.
+- 1 attempt was replaced: the first run, `d0-l0-R1-n8-01`. The code had changes that
+  were not committed, and other programs worked during it. Its median was
+  337.786 ms. The new run started last, after 23:52, and has the highest median
+  of all, 355.256 ms. The load was 1.00 at its start, because tests had just run.
+  This is a possible cause, not a proven one. The run passed each check, so it stays.
+
+`p` of all the uplinks: min 310.684, 5 % 319.245, 50 % 341.556, 95 % 358.414,
+max 467.609 ms.
+
+Median of one run: lowest 327.652, highest 355.256, mean 341.117, standard
+deviation 5.462 ms.
+
+**Does `p` depend on the delay?** Mean of the 20 medians. The standard error is the
+standard deviation divided by the square root of 20:
+
+| Delay | Mean of the medians | Standard error |
+|---|---|---|
+| 0 ms | 342.561 ms | 1.129 ms |
+| 100 ms | 339.699 ms | 1.376 ms |
+| 200 ms | 341.091 ms | 1.117 ms |
+| 200 ms minus 0 ms | -1.470 ms | 1.589 ms |
+
+The difference is smaller than two standard errors: no effect of the delay is
+visible.
+
+**Does `p` change with the time? Yes.** Runs in the order of their start:
+
+| Runs | Mean of the medians | Standard error |
+|---|---|---|
+| first 20 | 343.814 ms | 0.772 ms |
+| last 20 | 336.743 ms | 1.353 ms |
+| last minus first | -7.071 ms | 1.558 ms |
+
+The difference is 4.5 standard errors. The cause is not known. The order of the
+delays is random, so this change does not look like an effect of the delay. But
+the runs are not independent values around one constant, and a prediction for
+another day can be wrong by several milliseconds.
+
+**Prediction** (`data/prediction-e1.csv`): `e` 0.802 ms and `k` 0.699 ms (medians).
+`p2` is not measurable here, because no order went to RX2. The value 1.604 ms comes
+from the 13 runs of the evening.
+
+| Fewer than 50 % in time from | 60 runs of e0 | 13 runs of the evening |
+|---|---|---|
+| RX1 | 307.222 ms (300.372 to 314.174) | 306.715 ms (304.618 to 310.213) |
+| RX2 | 403.010 ms (399.585 to 406.486) | 402.764 ms (401.715 to 404.513) |
+
+The interval is the lowest and the highest result of one run. It is wider with
+more runs, and with 50 uplinks and not 100 or 200 in each run.
+
+Check with the runs of the validation, which are not in e0 (only `p2` comes from
+the evening):
+
+| Delay | Window | Predicted | Measured |
+|---|---|---|---|
+| 306 ms | RX1 | 59.0 % (24.0 to 94.0) | 67.0 % |
+| 402 ms | RX2 | 64.4 % (32.0 to 96.0) | 49.5 %, then 58 % and 61 % |
+
+The measured values are inside the intervals. The intervals are wide, so this is
+a weak check near the limits.

@@ -1,0 +1,28 @@
+{
+  "commit": "5ed858395cf342fb6be23e8c715ab78fd0c913ff",
+  "date": "2026-12-24T23:16:02Z",
+  "kernel": "6.18.58.1-microsoft-standard-WSL2",
+  "load_average": "0.53 0.40 0.31",
+  "delay_ms": 100,
+  "uplinks": 50,
+  "gap_s": 2.2,
+  "modified": false,
+  "loss_pct": 0,
+  "drain_s": 3.4,
+  "round_trip_ms": {
+    "min": 200.108,
+    "avg": 200.859,
+    "max": 203.631,
+    "mdev": 0.694
+  },
+  "lead_time_ms": 42.5,
+  "rx1_delay_s": 1,
+  "tool": "downlinkscope 0.1.0 (libpcap version 1.10.5 (with TPACKET_V3))",
+  "images": [
+    "chirpstack/chirpstack:4.20.1 chirpstack/chirpstack@sha256:4ab3485f13f8413159458d9e29286dea35ca0d3ca13168d4660963c8208d3601",
+    "chirpstack/chirpstack-gateway-bridge:4.1.2 chirpstack/chirpstack-gateway-bridge@sha256:cc820a195e739fa653c6d7fd403abe73b9b0c79b5dd4ab0f4bf9c6443470121b",
+    "eclipse-mosquitto:2 eclipse-mosquitto@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4",
+    "postgres:14-alpine postgres@sha256:e7d9e6aac7fe3232f7661da103aebc0ce38b04105b46af5e9edd5ef6bc343f20",
+    "redis:7-alpine redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe"
+  ]
+}
