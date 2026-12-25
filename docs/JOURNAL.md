@@ -394,3 +394,50 @@ commit `34792d0`. The files are in `data/e1/`.
 order left the server about 0.65 s after the first uplink, before the client was ready. The answer
 to this order is its first line. The tool and the gateway are not the cause. The run was measured
 again and accepted. No run was refused because of two equal tokens (F16).
+
+## 2026-12-25: one more validation of `p`, with the log of the server
+
+**The tool and the log of ChirpStack agree about `p` for each uplink.** `p` is the time of the
+server. The tool gets it from the capture at the gateway: arrival of the order, minus the uplink,
+minus the round trip. The log of ChirpStack gives four steps of the same work (`data/e0/steps.csv`).
+The two sources have different clocks and do not know each other.
+
+[LAPTOP] `bench/run.sh steps --compare data/e0`:
+
+| Uplinks with their line in the log | Correlation | `p` minus the four steps: 5 % | 50 % | 95 % |
+|---|---|---|---|---|
+| 3000 of 3000 | 0.977 | 203.7 ms | 209.3 ms | 213.8 ms |
+
+- **Correlation:** 1 means that the two values always change together. As a control, each uplink
+  was paired with the line of the next one: the correlation is then 0.18.
+- **The difference is expected.** The four steps start after the deduplication, which is a wait of
+  200 ms. The other 9 ms are the gateway bridge and the MQTT broker, which are not in this log.
+- **The method:** in each run, one constant between the two clocks. It is the one with the smallest sum
+  of the distances between the uplinks and their lines.
+
+## 2026-12-25: the settings of the server are parameters of a run
+
+A campaign now gives the server the settings of each run and checks them in the run
+(`bench/README.md`). One short run for each new setting, 10 uplinks each, or 60 s with random times.
+They are not results, only a test of the bench:
+
+| Setting | Classes | Median of `p` |
+|---|---|---|
+| `R` = 5 s in the region and in the devices, 500 ms | 10 RX1 | 333.3 ms |
+| the same, 2250 ms | 10 RX1 | 336.6 ms |
+| the same, 2400 ms | 10 LOST | 346.4 ms |
+| `R` = 5 s only in the devices, 500 ms | 10 LOST | 4347.4 ms |
+| deduplication of 50 ms, 350 ms | 10 RX1 | 185.0 ms |
+| `rx_window` = 2, 500 ms | 10 RX2 | 340.7 ms |
+| RX2 at SF9, 380 ms | 10 RX2 | 340.9 ms |
+| `m` = 32.5 ms, 311 ms | 9 RX1, 1 RX2 | 335.9 ms |
+| 10 devices, 60 s, 100 ms | 29 RX1, 1 RX2 | 338.9 ms |
+| 50 devices, 60 s, 380 ms | 123 RX2, 27 LOST | 335.2 ms |
+
+The wait of 4 s with `R` = 5 s only in the devices (F14) was known only from the source code. This is
+its first measurement.
+
+**The test with a wrong setting found a weak check.** The server used only RX2, and the run needed
+both windows. The run was refused because of the orders of the server and of `p`, but the capture gave no
+reason: an order for RX2 is normal with both windows. Now an order for RX2 without a refused order
+for RX1 is also a reason. The test was repeated: the capture alone shows the wrong setting.
