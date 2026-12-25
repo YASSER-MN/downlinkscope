@@ -131,7 +131,7 @@ def delay(data: pathlib.Path):
         percent_axis(ax, "part des messages")
         ax.set_xlim(0, 1000)
     axes[1].text(SATELLITE_MS - 8, 50, "liaison par satellite\n(Stiri et al., 2026)", rotation=90, ha="right", va="center", fontsize=7.5, linespacing=1.1)
-    add_key(axes[0], loc="lower right", bbox_to_anchor=(1, 1.0))
+    add_key(axes[0], loc="center right", bbox_to_anchor=(1, 0.62))
     axes[1].set_xticks(range(0, 1001, 100), [french(value) for value in range(0, 1001, 100)])
     axes[1].set_xlabel("délai de la liaison dans un sens, en ms")
     return figure
@@ -162,7 +162,7 @@ def limits(data: pathlib.Path):
         numbers = [[french(float(limit[key]), 1) for key in keys] for keys in (
             ("predicted_ms", "predicted_low_ms", "predicted_high_ms"), ("limit_ms", "limit_low_ms", "limit_high_ms"))]  # fmt: skip
         for place, word, (value, start, end) in zip((0.31, 0.13), ("prédit", "mesuré"), numbers, strict=True):
-            ax.text(0.03, place, f"{word}\n{value}\u00a0ms [{start}\u00a0; {end}]", transform=ax.transAxes, va="center",
+            ax.text(0.03, place, f"{word}\u00a0: {value}\u00a0ms\n[{start}\u00a0; {end}]", transform=ax.transAxes, va="center",
                     fontweight="bold" if word == "mesuré" else "normal", fontsize=7.5, linespacing=1.25)  # fmt: skip
         ax.set_xlim(centre - 21, centre + 21)
         ax.set_title(title)
