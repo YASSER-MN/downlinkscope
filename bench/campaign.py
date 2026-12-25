@@ -299,11 +299,11 @@ class Campaign:
 
 
 # The section of the specification with the prediction of a campaign, for those that wait for its publication.
-SECTIONS = dict.fromkeys(("e11", "e12", "e13", "e14", "e15", "e16"), 14) | {"e17": 15}
+SECTIONS = dict.fromkeys(("e11", "e12", "e13", "e14", "e15", "e16"), 14) | {"e17": 15, "e18": 16}
 
 
 def waits_for_publication(name: str, specification: pathlib.Path) -> bool:
-    """True for e11 to e17 if the section is missing, or has the word DATE in the place of its date. For the other
+    """True for e11 to e18 if the section is missing, or has the word DATE in the place of its date. For the other
     campaigns, the file is not read."""
     if name not in SECTIONS:
         return False

@@ -145,7 +145,8 @@ Ces deux valeurs ne sont pas dans les paquets.
   seulement, le serveur attend la différence avant de répondre, et la liaison ne
   gagne pas de temps.
 - `m` vient de la passerelle : 42,5 ms pour le programme `sx1302_hal`, et 32,5 ms
-  pour l'ancien programme `packet_forwarder`.
+  pour l'ancien programme `packet_forwarder`. La passerelle simulée d'ELoRa, écrite par une autre équipe, demande
+  aussi 32,5 ms : `bench/elora.sh` lance l'outil avec elle (`bench/README.md`).
 
 Avec un mauvais `R`, presque tous les messages sont `NO_ORDER`.
 

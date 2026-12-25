@@ -100,10 +100,13 @@ predictions: $(GATEWAY_LIB)
 
 # The predictions, the analysis of each stored experiment, then the figures of the report in
 # figures/. 'git diff data' must then show nothing. e0 and e0-tts have no prediction: they are their source.
+# e18 has other runs (the emulator ELoRa), so its own program makes its table.
 # Without the data of a figure: only a message. Needs matplotlib in bench/.venv.
 reproduce: predictions
 	@set -e; for f in data/*/runs.csv; do n=$$(basename $$(dirname $$f)); \
-	  [ $$n = e0 ] || [ $$n = e0-tts ] || { echo "== $$n"; python3 bench/analyse.py $$n; python3 bench/causes.py data/$$n; }; done
+	  case $$n in e0|e0-tts) continue;; esac; echo "== $$n"; \
+	  if [ $$n = e18 ]; then python3 bench/elora/experiment.py --table data/e18; \
+	  else python3 bench/analyse.py $$n; python3 bench/causes.py data/$$n; fi; done
 	bench/.venv/bin/python bench/figures.py
 
 # Unit tests, then the Python tools of the bench, then the program of the same
@@ -113,6 +116,7 @@ test: $(TEST_BIN) $(TARGET) $(GATEWAY_LIB)
 	DLS_PROGRAM=$(TARGET) python3 tests/bench/test_bench.py
 	python3 tests/bench/test_queue.py
 	python3 tests/bench/test_analyse.py
+	python3 tests/bench/test_elora.py
 	bash tests/cli.sh $(TARGET)
 	tests/golden/check.sh $(TARGET)
 	tests/golden/live.sh $(TARGET)
@@ -160,7 +164,7 @@ lint: $(TARGET)
 	  --std=c11 --inline-suppr -Iinclude src include tests/unit tests/fuzz
 	clang-tidy --quiet $(filter %.c,$(LINT_SRC)) -- $(CPPFLAGS) -I$(UNITY_DIR) -isystem $(CJSON_DIR) $(CSTD) $(PKG_CFLAGS)
 	shellcheck bench/*.sh tests/*.sh tests/golden/*.sh
-	PYTHONPYCACHEPREFIX=$(BUILD)/pycache python3 -m py_compile bench/*.py tests/*.py tests/bench/*.py tests/fuzz/*.py tests/golden/*.py
+	PYTHONPYCACHEPREFIX=$(BUILD)/pycache python3 -m py_compile bench/*.py bench/elora/*.py tests/*.py tests/bench/*.py tests/fuzz/*.py tests/golden/*.py
 	! grep -nE '\<($(SEND_FUNCTIONS))[[:space:]]*\(' src/*.c include/dls/*.h
 	nm -D --undefined-only $(TARGET) >$(BUILD)/symbols.txt
 	grep -q 'pcap_next_ex' $(BUILD)/symbols.txt

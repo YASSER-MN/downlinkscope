@@ -31,3 +31,6 @@ __pycache__/
 /bench/tts/.env
 /bench/tts/.api_key
 /bench/tts/devices.csv
+
+# The emulator ELoRa and ns-3 (bench/elora.sh build)
+/bench/elora/.build/

@@ -63,6 +63,7 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 | `relay.py` | TCP relay to the MQTT broker, for the runs with the bridge on the gateway |
 | `settings.py` | gives the server the settings that a run needs, and checks them in the run |
 | `tts.sh`, `tts/` | the second server, The Things Stack: containers, configuration, and its own `provision.py` |
+| `elora.sh`, `elora/` | the emulator ELoRa behind a slow link: build, one run, and the experiment E18 |
 | `wrong_setting.py` | test on the bench: a run with a wrong setting must be refused |
 | `steps.py` | time of each step of ChirpStack, from its log (`run.sh server-log`, then `run.sh steps`) |
 | `diagnose.py` | says which part of the link to a server is broken: name, path, service or delay (`docs/NOTICE.md`, section 8) |
@@ -71,7 +72,7 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 
 Files that the scripts create, and that are not in the repository:
 `chirpstack/.env` (API secret), `.api_key` (API key), `devices.csv`
-(device session keys).
+(device session keys). `tts/` has the same three files. `elora/.build/` has the emulator.
 
 ## Procedure
 
@@ -284,6 +285,26 @@ There are differences in the check of a run:
 
 `runs.csv` has all the 55 uplinks of a run. `analyse.py e17` leaves the first 5 out, because the server uses the round trip
 only after 5 answers of a gateway. `predict.sh` makes the prediction of E17 from `data/e0-tts`.
+
+### The emulator ELoRa
+
+[ELoRa](https://github.com/Orange-OpenSource/elora) simulates devices, a radio channel and gateways on ns-3, and
+sends the traffic of its gateways to a real server. So E18 repeats a part of E17 with a gateway that this project did not
+write. ELoRa is not modified: `elora/link.py` adds the delay between its gateway and The Things Stack.
+
+```sh
+bench/elora.sh build        # one time: ns-3 and ELoRa at two fixed commits, 250 MB in bench/elora/.build
+bench/tts.sh up             # after bench/bench.sh down
+bench/elora.sh pilot4       # one run of 2 minutes for each delay, 10 minutes. It is not a result
+bench/elora.sh e18          # 12 runs of 5 minutes, about 65 minutes. Only after the publication of section 16
+bench/tts.sh down
+```
+
+- It needs `cmake`, `g++`, the headers of libcurl (`libcurl4-openssl-dev`) and `/dev/net/tun` with rights for all users. It
+  needs no root rights: the emulator runs in its own network namespace. The delay of `netns.sh` has no effect on it.
+- `downlinkscope` captures live, on the side of the gateway, with `-m 32.5`: ELoRa has the queue of the older gateway (F28).
+- `campaign.py` and `analyse.py` do not know these runs. `elora/experiment.py` checks them, and
+  `make reproduce` makes `data/e18/points.csv` again with it.
 
 ### Slow program of the gateway
 

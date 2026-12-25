@@ -32,6 +32,7 @@ the experiments.
   `make reproduce`, which makes the analysis and the figures again from the stored data.
 - A diagnosis of the link to the server (`bench/diagnose.py`).
 - The Things Stack 3.37.0 as a second server. It is not used on the bench yet.
+- The emulator ELoRa as a second gateway, behind a slow link (`bench/elora.sh`). It is not used yet.
 
 ### Results
 
