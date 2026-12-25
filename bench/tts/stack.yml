@@ -1,0 +1,35 @@
+# The Things Stack 3.37.0 on the test bench. The secrets and the addresses of the database come from the
+# environment (docker-compose.yml). All the values that decide when a downlink leaves are the default ones.
+is:
+  email:
+    provider: ""
+  oauth:
+    ui:
+      canonical-url: "http://10.10.4.10:1885/oauth"
+      is:
+        base-url: "http://10.10.4.10:1885/api/v3"
+http:
+  listen: ":1885"
+  listen-tls: ""
+grpc:
+  listen: ":1884"
+  listen-tls: ""
+interop:
+  listen: ""
+  listen-tls: ""
+frequency-plans:
+  config-source: "directory"
+  directory: "/srv/ttn-lorawan/lorawan-frequency-plans"
+gs:
+  udp:
+    listeners:
+      ":1700": "EU_863_870_TTN"
+  ttigw: {listen: "", listen-tls: ""}
+  mqtt: {listen: "", listen-tls: "", public-address: "", public-tls-address: ""}
+  mqtt-v2: {listen: "", listen-tls: "", public-address: "", public-tls-address: ""}
+  basic-station: {listen: "", listen-tls: ""}
+as:
+  mqtt: {listen: "", listen-tls: "", public-address: "", public-tls-address: ""}
+skip-version-check: true
+log:
+  level: "warn"

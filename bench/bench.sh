@@ -83,6 +83,9 @@ copy_bridge() {
 cmd_up() {
     ip -4 -o addr show | grep -q -F " ${SERVER_IP}/" ||
         die "the address ${SERVER_IP} does not exist. Run 'sudo bench/netns.sh up' first."
+    local other
+    other="$(docker ps --quiet --filter label=com.docker.compose.project=dls-tts)" || die "the Docker Engine does not answer"
+    [[ -z ${other} ]] || die "the second server runs, and it has the same address and port. Run 'bench/tts.sh down' first."
     ensure_env
     compose up -d
     echo -n "waiting for the ChirpStack web interface"

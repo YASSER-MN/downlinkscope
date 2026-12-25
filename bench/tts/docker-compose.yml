@@ -1,0 +1,79 @@
+# The Things Stack 3.37.0, a second server for the DownlinkScope test bench (experiment E17).
+#
+# Four components of one program are enough: Identity Server, Gateway Server, Network Server and
+# Application Server, with the Join Server that the program needs at its start. The two servers
+# of the bench never run at the same time: both use UDP 1700 on the address of the bench.
+#
+#   - UDP 1700 is published only on the address of the bench network;
+#   - no TCP port is published. The HTTP interface has a fixed address on the private network;
+#   - HTTP without TLS: nothing leaves this computer;
+#   - the frequency plans come from the image, and not from the network;
+#   - no automatic restart, so nothing starts again without a command;
+#   - the image of the server has its digest. The two other tags can move: each run stores the digests.
+#
+# Start this file with bench/tts.sh, not directly: the script writes the file .env with random
+# secrets, prepares the database, and stores the API key in a private file.
+
+name: dls-tts
+
+services:
+  stack:
+    image: thethingsnetwork/lorawan-stack:3.37.0@sha256:9feaf5f431b07d6c26dda326821b22737d793143e19f7122672693fb9e402323
+    entrypoint: ["ttn-lw-stack", "-c", "/config/stack.yml"]
+    command: ["start", "is", "gs", "ns", "as", "js"]
+    restart: "no"
+    ports:
+      - "${DLS_SERVER_IP:?run bench/tts.sh up}:1700:1700/udp"
+    volumes:
+      - ./stack.yml:/config/stack.yml:ro
+    environment:
+      - TTN_LW_IS_DATABASE_URI=postgres://ttn:ttn@postgres:5432/ttn_lorawan?sslmode=disable
+      - TTN_LW_REDIS_ADDRESS=redis:6379
+      - TTN_LW_CLUSTER_KEYS=${TTS_CLUSTER_KEY:?run bench/tts.sh up}
+      - TTN_LW_HTTP_COOKIE_BLOCK_KEY=${TTS_COOKIE_BLOCK_KEY:?run bench/tts.sh up}
+      - TTN_LW_HTTP_COOKIE_HASH_KEY=${TTS_COOKIE_HASH_KEY:?run bench/tts.sh up}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      default:
+        ipv4_address: 10.10.4.10 # HTTP interface on port 1885
+
+  postgres:
+    image: postgres:14-alpine
+    restart: "no"
+    volumes:
+      - postgresqldata:/var/lib/postgresql/data
+    environment:
+      - POSTGRES_USER=ttn
+      - POSTGRES_PASSWORD=ttn
+      - POSTGRES_DB=ttn_lorawan
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "ttn", "-d", "ttn_lorawan"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    restart: "no"
+    command: redis-server --appendonly yes
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 10.10.4.0/24
+
+volumes:
+  postgresqldata:
+  redisdata:

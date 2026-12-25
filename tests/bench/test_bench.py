@@ -41,6 +41,7 @@ from test_settings import (  # noqa: E402, F401
     Causes, Columns, Commands, CompareSteps, Environment, Execute, Figures, Lists, Night, Provision, RealRun, Secondary, Seen,
     Server, Stored, Times,
 )  # fmt: skip
+from test_tts import Scripts, SecondProvision  # noqa: E402, F401
 
 PROGRAM = ROOT / os.environ.get("DLS_PROGRAM", "build/downlinkscope")
 CAPTURE = ROOT / "tests/golden/smoke-d380.pcap"
