@@ -24,6 +24,8 @@
 #   status                             show addresses, netem settings, counters
 #   exec   COMMAND [ARG...]            run a command in the gateway namespace
 #   capture FILE SECONDS               capture UDP port 1700 on gw0 with tcpdump
+#   live   PROGRAM [ARG...]            run a program that captures on gw0: it gets
+#                                      the right to capture, and no other right
 #   down                               remove the topology
 
 set -euo pipefail
@@ -51,7 +53,7 @@ die() {
 }
 
 usage() {
-    sed -n '3,29p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,30p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 require_root() {
@@ -247,24 +249,45 @@ cmd_status() {
     ip netns exec "${NS_WAN}" tc -s qdisc show dev "${IF_WAN_SRV}"
 }
 
+# Run a program in the gateway namespace, as the user who called sudo and not as
+# root. $1 = "capture": the program gets the right to open a packet socket
+# (CAP_NET_RAW), and no other right. $1 = "": no right.
+#
+# setpriv and not a second sudo: for a directory account in a container,
+# 'sudo -u' can fail to set the group list ("unable to set runas group
+# vector"). setpriv does not change the environment, so HOME, USER and
+# LOGNAME are set here.
+run_as_user() {
+    local rights=() home
+    [[ $1 != capture ]] || rights=("--inh-caps=-all,+net_raw" "--ambient-caps=-all,+net_raw" "--bounding-set=-all,+net_raw")
+    shift
+    command -v setpriv >/dev/null || die "setpriv is not installed (package util-linux)"
+    home="$(getent passwd "${SUDO_UID}" | cut -d: -f6)"
+    exec ip netns exec "${NS_GW}" \
+        setpriv --reuid="${SUDO_UID}" --regid="${SUDO_GID}" --init-groups "${rights[@]}" \
+        env HOME="${home:-/}" USER="${SUDO_USER}" LOGNAME="${SUDO_USER}" "$@"
+}
+
+called_by_a_user() {
+    [[ -n ${SUDO_UID:-} && -n ${SUDO_GID:-} && ${SUDO_UID} != "0" ]]
+}
+
 cmd_exec() {
     require_root
     topology_exists || die "the topology does not exist. Use 'up' first."
     [[ $# -ge 1 ]] || die "exec needs a command"
-    # Run the command as the user who called sudo, not as root.
-    # setpriv and not a second sudo: for a directory account in a container,
-    # 'sudo -u' can fail to set the group list ("unable to set runas group
-    # vector"). setpriv does not change the environment, so HOME, USER and
-    # LOGNAME are set here.
-    if [[ -n ${SUDO_UID:-} && -n ${SUDO_GID:-} && ${SUDO_UID} != "0" ]]; then
-        command -v setpriv >/dev/null || die "setpriv is not installed (package util-linux)"
-        local home
-        home="$(getent passwd "${SUDO_UID}" | cut -d: -f6)"
-        exec ip netns exec "${NS_GW}" \
-            setpriv --reuid="${SUDO_UID}" --regid="${SUDO_GID}" --init-groups \
-            env HOME="${home:-/}" USER="${SUDO_USER}" LOGNAME="${SUDO_USER}" "$@"
+    if called_by_a_user; then
+        run_as_user "" "$@"
     fi
     exec ip netns exec "${NS_GW}" "$@"
+}
+
+cmd_live() {
+    require_root
+    topology_exists || die "the topology does not exist. Use 'up' first."
+    [[ $# -ge 1 ]] || die "live needs a program"
+    called_by_a_user || die "live needs sudo from a normal user"
+    run_as_user capture "$@"
 }
 
 cmd_capture() {
@@ -305,6 +328,7 @@ main() {
     status) cmd_status ;;
     exec) cmd_exec "$@" ;;
     capture) cmd_capture "$@" ;;
+    live) cmd_live "$@" ;;
     down) cmd_down ;;
     -h | --help | help) usage ;;
     *) die "unknown command: ${cmd} (use --help)" ;;

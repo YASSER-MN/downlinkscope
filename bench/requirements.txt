@@ -1,2 +1,3 @@
 chirpstack-api==4.20.0
 grpcio>=1.60
+matplotlib>=3.10
