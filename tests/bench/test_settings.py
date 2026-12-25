@@ -182,6 +182,20 @@ class Server(unittest.TestCase):
             weights.append([command[-1] for command in steps if "--priority" in command])
         self.assertEqual(weights, [[], ["1", "1"], ["100", "1"], [], ["1", "1"], []])
 
+    def test_bridge_of_the_container_forgets_the_gateway(self):
+        """This bridge keeps a gateway for 60 s without PULL_DATA, and it looks each 60 s: 120 s at the most. During this
+        time it also gets the orders. So the campaign waits before the first run with the bridge on the gateway."""
+        near, far = RUN | {"bridge": "gateway"}, RUN | {"bridge": ""}
+        steps = []
+        self.server = settings.Server(self.path, lambda step: steps.append(step[1]))
+        waits = []
+        for run in (near, near, far, far, near, near | {"rx1_delay_s": "5"}, near | {"rx1_delay_s": "5"}):
+            steps.clear()
+            self.server.prepare(run)
+            waits.append([command for command in steps[-1:] if command[0] == "sleep"])
+        wait = [["sleep", "125"]]
+        self.assertEqual(waits, [wait, [], [], [], wait, wait, []])
+
     def test_defaults_at_the_end(self):
         self.server.prepare(RUN | {"rx_window": "2"})
         self.take()
@@ -530,10 +544,12 @@ class Environment(unittest.TestCase):
                          [[], [], ["--repeat", "1", "--repeat-after", "3.5", "--first-fcnt", "300"]])  # fmt: skip
 
     def test_bridge_on_the_gateway(self):
-        """This place of the bridge is not ready: run.sh must not measure with the other place."""
-        with self.assertRaises(subprocess.CalledProcessError) as error:
-            self.options(bridge="gateway")
-        self.assertIn("bridge", error.exception.stderr)
+        """The gateway then sends to its own address. Another place, or a second gateway, is an error."""
+        self.assertEqual(self.options(bridge="gateway"), [[], [], ["--server", "10.10.1.2"]])
+        for changes in ({"bridge": "moon"}, {"bridge": "gateway", "second_delay_ms": "100"}):
+            with self.assertRaises(subprocess.CalledProcessError) as error:
+                self.options(**changes)
+            self.assertIn("bridge", error.exception.stderr)
 
     def test_names(self):
         self.assertEqual([plan.name_part(value) for value in (32.5, 5, "-1,8", "100,1")], ["32", "5", "m1x8", "100x1"])

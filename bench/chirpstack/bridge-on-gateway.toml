@@ -1,0 +1,24 @@
+# Configuration of the ChirpStack Gateway Bridge when it runs in the namespace of the gateway (bench/run.sh,
+# column "bridge" of a list). The program is a copy of the one in the container (bench/bench.sh up).
+#
+# The topics are those of docker-compose.yml. The other values are the default ones of the program.
+
+[backend]
+type="semtech_udp"
+
+[backend.semtech_udp]
+udp_bind="10.10.1.2:1700"
+
+[integration]
+marshaler="protobuf"
+
+[integration.mqtt]
+event_topic_template="eu868/gateway/{{ .GatewayID }}/event/{{ .EventType }}"
+state_topic_template="eu868/gateway/{{ .GatewayID }}/state/{{ .StateType }}"
+command_topic_template="eu868/gateway/{{ .GatewayID }}/command/#"
+
+# bench/relay.py, on the other side of the slow link.
+[integration.mqtt.auth.generic]
+servers=["tcp://10.10.2.2:1883"]
+username=""
+password=""

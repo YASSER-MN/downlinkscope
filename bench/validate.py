@@ -65,6 +65,7 @@ STATUSES = [
 OK = 1
 # Not an event: the broker sends it when the client is ready (bench.sh events).
 READY_TOPIC = "$SYS/broker/version"
+EMPTY_CAPTURE_BYTES = 24  # the header of a pcap file
 # Before the start of an order: the first and the last moment when the gateway can take it from its
 # queue (sx1302_hal, a look each 10 ms), and the moment that the tool uses.
 FIRST_LOOK_US, LAST_LOOK_US, TOOL_LOOK_US = 40_000, 30_000, 35_000
@@ -504,6 +505,8 @@ def check_run(base: pathlib.Path, program: pathlib.Path) -> tuple[dict, dict[str
         "uplinks": compare_uplinks(gateway, tool),
         "events": compare_events(events, tool, env["loss_pct"], read_event_gateways(events_text) if "second_delay_ms" in env else None),
     }
+    if env.get("bridge") == "gateway" and (size := file(".gw0.cap").stat().st_size) != EMPTY_CAPTURE_BYTES:
+        differences["packets"].append(f"the capture of gw0 has {size} bytes: another bridge took part, or there was no capture")
     if len(gateway) != expected_lines(env):
         differences["uplinks"].append(f"the run has {expected_lines(env)} uplinks, and the log {len(gateway)}")
     not_received = sum(row["result"] == "NOT_RECEIVED" for row in gateway)

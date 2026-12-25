@@ -60,6 +60,7 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 | `figures.py` | figures of the report, from `data/` (`make reproduce`) |
 | `plan.py` | list of the runs of a campaign, in `campaigns/` |
 | `campaign.sh`, `campaign.py` | measure and check all the runs of a campaign, and continue after a stop |
+| `relay.py` | TCP relay to the MQTT broker, for the runs with the bridge on the gateway |
 | `settings.py` | gives the server the settings that a run needs, and checks them in the run |
 | `wrong_setting.py` | test on the bench: a run with a wrong setting must be refused |
 | `steps.py` | time of each step of ChirpStack, from its log (`run.sh server-log`, then `run.sh steps`) |
@@ -209,7 +210,7 @@ These columns are empty in a run with one gateway and one constant delay. The ol
 | `signal` | signal-to-noise ratio at the two gateways in dB, `-1,8`: `refsim.py` |
 | `priority` | weights of the two gateways, `100,1`: `provision.py --gateway-eui EUI --priority N`. Empty: equal |
 | `delay_down_ms`, `jitter_ms` | delay of the other direction, and standard deviation of random delays: `netns.sh` |
-| `bridge` | `gateway`: not ready, `run.sh` refuses it |
+| `bridge` | `gateway`: the Gateway Bridge runs on the gateway, and its MQTT connection crosses the slow link. See below |
 | `half_duplex`, `stat` | the gateway hears nothing while it transmits, and it sends its report each 30 s: `refsim.py` |
 | `repeat`, `repeat_after_s` | each device sends the same frame again: `refsim.py` |
 | `fcnt_check` | the server refuses a frame counter that it already saw: `provision.py --update --fcnt-check` |
@@ -219,6 +220,13 @@ delays start after this. With two gateways, `p` is the arrival of the order minu
 link, where the server gets the first copy, and minus one direction of the link of the order. With `fcnt_check`,
 the counters of each attempt start 100 later than those of the attempt before, because the server refuses the
 old ones.
+
+With `bridge` = `gateway`, `run.sh` starts a copy of the program of the container (`build/chirpstack-gateway-bridge`,
+from `bench.sh up`) in the namespace of the gateway, with `chirpstack/bridge-on-gateway.toml`, for each run a new
+process. `relay.py` copies its MQTT connection to the broker, which has an address only in the network of the
+containers. The capture is on `lo`. A second capture on `gw0` must stay empty: else the bridge of the container
+also took part, and the run is refused. This bridge forgets a gateway after 60 to 120 s, so the campaign waits 125 s
+before the first of these runs.
 
 `campaign.py` applies all the settings at the start of each call, and after a run that shows a wrong
 one. Else it changes a setting only if the last run had another one (`results/server.json`). After

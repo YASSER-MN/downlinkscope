@@ -54,6 +54,10 @@ SETTINGS="{}"
 LINK=()    # netns.sh: the delays that are not --delay
 JITTER=()  # netns.sh: only after the measurement of the round trip, which needs constant delays
 GATEWAY=() # refsim.py
+# The Gateway Bridge on the gateway: the copy of bench.sh up, and its configuration.
+readonly BRIDGE_PROGRAM="build/chirpstack-gateway-bridge"
+readonly BRIDGE_CONFIG="bench/chirpstack/bridge-on-gateway.toml"
+BRIDGE_ON_GATEWAY=false
 # The root-owned copy needs no password (see bench/README.md).
 if [[ -x /usr/local/sbin/dls-netns ]]; then
     NETNS=(sudo -n /usr/local/sbin/dls-netns)
@@ -115,23 +119,58 @@ print_validation_env() {
 }
 
 CAPTURE_FILE=""
+SECOND_CAPTURE_FILE=""
 EVENTS_PID=""
+RELAY_PID=""
+BRIDGE_PID=""
 # The program that captures: tcpdump, or the tool itself in the scenario live.
 LISTENER="tcpdump"
 
 # Stop the capture and the events of the current run, if they still work. Only the
 # program with this file: it has no root rights, so this user can stop it.
 stop_listeners() {
-    [[ -z ${CAPTURE_FILE} ]] || pkill -INT -u "$(id -u)" -f "^${LISTENER} .*${CAPTURE_FILE}" || true
+    local file
+    for file in "${CAPTURE_FILE}" "${SECOND_CAPTURE_FILE}"; do
+        [[ -z ${file} ]] || pkill -INT -u "$(id -u)" -f "^${LISTENER} .*${file}" || true
+    done
     # The client has its own process group, because docker is a child of bench.sh.
     [[ -z ${EVENTS_PID} ]] || kill -- "-${EVENTS_PID}" 2>/dev/null || true
     CAPTURE_FILE=""
+    SECOND_CAPTURE_FILE=""
     EVENTS_PID=""
+}
+
+# start_bridge BASE: the bridge in the namespace of the gateway. Its connection to the broker crosses the slow
+# link. A new process for each run, so that a run does not depend on the one before.
+start_bridge() {
+    [[ -x ${BRIDGE_PROGRAM} ]] || die "no ${BRIDGE_PROGRAM}: run 'bench/bench.sh up'"
+    python3 bench/relay.py --listen 10.10.2.2:1883 --connect 10.10.3.11:1883 >"$1.relay.log" 2>&1 &
+    RELAY_PID=$!
+    local i
+    for i in {1..50}; do
+        [[ ! -s $1.relay.log ]] || break
+        sleep 0.1
+    done
+    [[ $(cat "$1.relay.log") == "relay: "* ]] || die "the relay is not ready after $((i / 10)) s: $(cat "$1.relay.log")"
+    "${NETNS[@]}" exec "${PWD}/${BRIDGE_PROGRAM}" -c "${PWD}/${BRIDGE_CONFIG}" >"$1.bridge.log" 2>&1 &
+    BRIDGE_PID=$!
+}
+
+stop_bridge() {
+    if [[ -n ${BRIDGE_PID} ]]; then
+        # The program has no root rights, so this user can stop it. $! is the process of sudo.
+        pkill -TERM -u "$(id -u)" -f "^${PWD}/${BRIDGE_PROGRAM} -c ${PWD}/${BRIDGE_CONFIG}\$" || true
+        wait "${BRIDGE_PID}" || true
+    fi
+    [[ -z ${RELAY_PID} ]] || kill "${RELAY_PID}" 2>/dev/null || true
+    BRIDGE_PID=""
+    RELAY_PID=""
 }
 
 # For the end of the script, also after an error.
 leave_network() {
     stop_listeners
+    stop_bridge
     "${NETNS[@]}" set --delay 0 --loss 0
 }
 
@@ -184,8 +223,11 @@ read_settings() {
     SETTINGS="$1"
     LEAD_TIME_MS="$(setting lead_time_ms)"
     RX1_DELAY_S="$(setting rx1_delay_s)"
-    [[ -z $(setting bridge) ]] || die "the bridge on the gateway is not ready"
     local text
+    text="$(setting bridge)"
+    [[ ${text} =~ ^(gateway)?$ ]] || die "unknown place of the bridge: ${text}"
+    [[ -z ${text} || -z $(setting second_delay_ms) ]] || die "the bridge on the gateway: only with one gateway"
+    [[ -z ${text} ]] || BRIDGE_ON_GATEWAY=true
     text="$(jq -r 'if .duration_s then "\(.duration_s) \(.seed)" else "" end' <<<"$1")"
     read -r -a RANDOM_TIMES <<<"${text}"
     text="$(jq -r '[(.delay_down_ms | values | "--delay-down \(.)"), (.second_delay_ms | values | "--second-delay \(.)")]
@@ -196,7 +238,8 @@ read_settings() {
     text="$(jq -r '[(.second_delay_ms | values | "--second-gateway d15c000000000002"), (.signal | values | "--signal=\(.)"),
                     (.half_duplex | values | "--half-duplex"), (.stat | values | "--stat"),
                     (.repeat | values | "--repeat \(.)"), (.repeat_after_s | values | "--repeat-after \(.)"),
-                    (.first_f_cnt | values | "--first-fcnt \(.)")] | join(" ")' <<<"$1")"
+                    (.first_f_cnt | values | "--first-fcnt \(.)"),
+                    (.bridge | values | "--server 10.10.1.2")] | join(" ")' <<<"$1")"
     read -r -a GATEWAY <<<"${text}"
 }
 
@@ -210,13 +253,21 @@ print_options() {
 
 # validate_run DIR DELAY LOSS COUNT GAP [NAME] [DEVICES]
 validate_run() {
-    local base="$1/${6:-d$2-l$3}" drain seconds verified round_trips links=1
+    local base="$1/${6:-d$2-l$3}" drain seconds verified round_trips links=1 pause interface=() second=""
     echo "--- delay $2 ms, loss $3 %, $4 uplinks, one each $5 s"
     local traffic=(--count "$4" --gap "$5") sending
     sending="$(awk -v n="$4" -v g="$5" 'BEGIN { print n * g }')"
     if [[ ${#RANDOM_TIMES[@]} -gt 0 ]]; then
         traffic=(--duration "${RANDOM_TIMES[0]}" --seed "${RANDOM_TIMES[1]}")
         sending="${RANDOM_TIMES[0]}"
+    fi
+    if ${BRIDGE_ON_GATEWAY}; then
+        # The bridge answers PULL_DATA when it is connected. Then its subscription crosses the link, and the
+        # server can send an order. Three round trips are enough for the connection and the subscription.
+        pause="$(awk -v d="$2" 'BEGIN { print 6 * d / 1000 + 1 }')"
+        traffic+=(--pause "${pause}")
+        sending="$(awk -v t="${sending}" -v p="${pause}" 'BEGIN { print t + p }')"
+        interface=(lo)
     fi
     sending="$(jq -r --argjson t "${sending}" '$t + (.repeat // 0) * (.repeat_after_s // 0)' <<<"${SETTINGS}")"
     drain="$(drain_s "${RX1_DELAY_S}" "$2" "$(setting delay_down_ms)" "$(setting second_delay_ms)" "$(setting jitter_ms)")"
@@ -238,8 +289,15 @@ validate_run() {
     EVENTS_PID=$!
     wait_for_events "${base}.events.txt"
     CAPTURE_FILE="${PWD}/${base}.pcap"
+    if ${BRIDGE_ON_GATEWAY}; then
+        # This capture must stay empty: the bridge of the container must not take part (validate.py).
+        SECOND_CAPTURE_FILE="${PWD}/${base}.gw0.cap"
+        "${NETNS[@]}" capture "${SECOND_CAPTURE_FILE}" "${seconds}" &
+        second=$!
+        start_bridge "${base}"
+    fi
     if [[ ${LISTENER} == tcpdump ]]; then
-        "${NETNS[@]}" capture "${CAPTURE_FILE}" "${seconds}" &
+        "${NETNS[@]}" capture "${CAPTURE_FILE}" "${seconds}" "${interface[@]}" &
     else
         capture_live "${base}" "${seconds}" &
     fi
@@ -255,7 +313,9 @@ validate_run() {
     # of 29 attempts at 0 ms lost the last two. If the stop fails, the capture ends alone.
     sleep 1.5
     stop_listeners
+    stop_bridge
     wait "${capture}"
+    [[ -z ${second} ]] || wait "${second}"
     wait "${events}" || true
     "${TOOL}" -r "${base}.pcap" -o "${base}.tool.csv" -s \
         -m "${LEAD_TIME_MS}" -R "${RX1_DELAY_S}" >"${base}.summary.txt"

@@ -34,6 +34,9 @@ DEVICES = 50  # the largest number of devices of an experiment: all of them get 
 RX1_SF = 7
 # With the check of the counter, each attempt starts this much later: more than one device sends in a run.
 COUNTER_STEP = 100
+# The bridge of the container keeps a gateway for 60 s without PULL_DATA, and looks each 60 s (registry.go, backend.go
+# of the Gateway Bridge 4.1.2). Until then it also gets the orders, and sends them over the link.
+FORGET_S = 125
 # The median of p of a run with the default settings. The runs of e0 and e1: 325.8 to 355.3 ms.
 P_RANGE_MS = (300, 400)
 
@@ -94,6 +97,7 @@ class Server:
         self.is_used = False
         self.is_warm = False
         self.attempts = 0  # since the last activation of the devices, which sets their counters to 0
+        self.is_known = False  # the bridge of the container knows the gateway
 
     def last(self) -> dict[str, str] | None:
         try:
@@ -156,7 +160,12 @@ class Server:
         if not self.is_warm:
             counter = [str(self.first_counter())] if has_check else []
             self.execute(({}, ["bench/run.sh", "warm-up", needed["rx1_delay_s"], *counter]))
-            self.is_warm = True
+            self.is_warm = self.is_known = True
+        if run.get("bridge", "") != "gateway":
+            self.is_known = True
+        elif self.is_known:
+            self.execute(({}, ["sleep", str(FORGET_S)]))
+            self.is_known = False
         return self.first_counter() if has_check else 0
 
     def restore(self) -> None:

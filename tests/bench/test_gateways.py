@@ -499,6 +499,25 @@ class Status(unittest.TestCase):
             self.assertEqual(radio.taken, 2)
 
 
+class Pause(unittest.TestCase):
+    """The bridge on the gateway answers PULL_DATA before the server can send it an order."""
+
+    def test_first_uplink(self):
+        for options, pause in (((), 0), (("--pause", 4.6), 4.6)):
+            world = World({FIRST: 10})
+            log, _ = run_program(world, "--count", 5, "--gap", 2.2, *options)
+            connected = world.sent[0][0] + 20_000
+            self.assertAlmostEqual(uplinks_of(world)[0][0] - connected, pause * 10**6, delta=2)
+            self.assertEqual([row["result"] for row in table(log)], ["RX1"] * 5)
+
+    def test_long_pause(self):
+        """The gateway sends its PULL_DATA each 10 s also during the pause."""
+        world = World({FIRST: 10})
+        run_program(world, "--count", 1, "--pause", 25)
+        first = uplinks_of(world)[0][0]
+        self.assertEqual(sum(data[3] == refsim.PULL_DATA and time < first for time, _, data in world.sent), 3)
+
+
 class Repeated(unittest.TestCase):
     """The device gets no answer, and sends the same frame again."""
 
@@ -713,7 +732,17 @@ class Compared(unittest.TestCase):
         content = json.loads(env.read_text(encoding="ascii"))
         for bridge, p2 in (({}, "-599.000"), ({"bridge": "gateway"}, "1.000")):
             env.write_text(json.dumps(content | {"round_trip_ms": {"avg": 600}} | bridge), encoding="ascii")
+            base.with_name("a.gw0.cap").write_bytes(bytes(24))
             self.assertEqual(validate.check_run(base, PROGRAM)[0]["p2_50_ms"], p2)
+
+    def test_two_bridges(self):
+        """With the bridge on the gateway, no datagram crosses the link: a second capture must have only its header."""
+        base = self.files(World({FIRST: 0}), "--count", 20, "--gap", 2.2, env={"bridge": "gateway"})
+        with self.assertRaises(OSError):
+            self.differences(base)
+        for size, names in ((24, []), (25, ["packets"]), (0, ["packets"])):
+            base.with_name("a.gw0.cap").write_bytes(bytes(size))
+            self.assertEqual(list(self.differences(base)), names)
 
 
 class TokensOfTwoGateways(unittest.TestCase):

@@ -453,6 +453,7 @@ def main() -> int:
     )
     parser.add_argument("--first-fcnt", type=int, default=0)
     parser.add_argument("--devices", type=int, help="use only the first DEVICES devices of the table")
+    parser.add_argument("--pause", type=float, default=0, help="seconds between the first PULL_ACK and the first uplink (default: 0)")
     parser.add_argument("--drain", type=float, help="seconds after the last uplink (default: R + 3)")
     parser.add_argument("--log", type=pathlib.Path, help="CSV log (default: standard output)")
     parser.add_argument("--packets", type=pathlib.Path, help="CSV log of all the datagrams, sent and received")
@@ -500,6 +501,8 @@ def main() -> int:
         if not all(gateway.connected for gateway in gateways):
             print("error: no PULL_ACK from the server", file=sys.stderr)
             return 1
+        if args.pause > 0:
+            run(gateways, args.pause)
         if times is None:
             for index in range(args.count):
                 device, f_cnt = devices[index % len(devices)], args.first_fcnt + index // len(devices)

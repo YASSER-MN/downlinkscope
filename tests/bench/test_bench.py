@@ -30,8 +30,9 @@ import validate  # noqa: E402
 # The Makefile starts only this file: these tests are a part of it.
 from event_bytes import ack, down  # noqa: E402
 from test_gateways import (  # noqa: E402, F401
-    Compared, HalfDuplex, Repeated, Status, TokensOfTwoGateways, TwoGateways, Unchanged,
+    Compared, HalfDuplex, Pause, Repeated, Status, TokensOfTwoGateways, TwoGateways, Unchanged,
 )  # fmt: skip
+from test_relay import Relay, SecondPlace  # noqa: E402, F401
 from test_settings import (  # noqa: E402, F401
     Causes, Columns, Commands, CompareSteps, Environment, Execute, Figures, Lists, Night, Provision, RealRun, Secondary, Seen,
     Server, Stored, Times,

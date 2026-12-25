@@ -27,6 +27,7 @@ readonly BENCH_DIR
 readonly CS_DIR="${BENCH_DIR}/chirpstack"
 readonly ENV_FILE="${CS_DIR}/.env"
 readonly API_KEY_FILE="${BENCH_DIR}/.api_key"
+readonly BRIDGE_COPY="${BENCH_DIR}/../build/chirpstack-gateway-bridge"
 # DLS_SERVER_IP=127.0.0.1 starts ChirpStack without the bench network, for a
 # functional test on a development computer. No delay experiment is possible then.
 readonly SERVER_IP="${DLS_SERVER_IP:-10.10.2.2}"
@@ -68,6 +69,17 @@ require_env() {
     [[ -f ${ENV_FILE} ]] || die "no ${ENV_FILE}. Run 'bench/bench.sh up' first."
 }
 
+# A copy of the program of the gateway bridge, for the runs where it works on the gateway (run.sh). The file is
+# linked without libraries, so it starts outside of its container.
+copy_bridge() {
+    mkdir -p "$(dirname "${BRIDGE_COPY}")"
+    if compose cp chirpstack-gateway-bridge:/usr/bin/chirpstack-gateway-bridge "${BRIDGE_COPY}.new" >/dev/null 2>&1; then
+        mv "${BRIDGE_COPY}.new" "${BRIDGE_COPY}"
+    else
+        echo "bench.sh: warning: no copy of the gateway bridge. Only the runs with the bridge on the gateway need it" >&2
+    fi
+}
+
 cmd_up() {
     ip -4 -o addr show | grep -q -F " ${SERVER_IP}/" ||
         die "the address ${SERVER_IP} does not exist. Run 'sudo bench/netns.sh up' first."
@@ -78,6 +90,7 @@ cmd_up() {
     for i in $(seq 1 60); do
         if curl -s -o /dev/null --max-time 2 "${UI_URL}"; then
             echo " ready (${i} s)"
+            copy_bridge
             echo "web interface: ${UI_URL} (default login admin / admin, change the password)"
             return 0
         fi
