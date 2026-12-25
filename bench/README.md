@@ -32,7 +32,7 @@ no ARP exchange occurs during an experiment.
   something is missing.
 - Docker Engine with the Compose plugin. The user is in the `docker` group.
   On WSL 2 with Docker Desktop, use the private engine (see "WSL 2").
-- Python 3.11 or later, for `probe.py` and `provision.py`.
+- Python 3.11 or later, for the programs in Python.
 - `openssl` and `curl`.
 
 Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
@@ -64,6 +64,7 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 | `settings.py` | gives the server the settings that a run needs, and checks them in the run |
 | `wrong_setting.py` | test on the bench: a run with a wrong setting must be refused |
 | `steps.py` | time of each step of ChirpStack, from its log (`run.sh server-log`, then `run.sh steps`) |
+| `diagnose.py` | says which part of the link to a server is broken: name, path, service or delay (`docs/NOTICE.md`, section 8) |
 | `provision.py` | creates the application, device profile, gateway and devices |
 | `chirpstack/` | Docker Compose file and configuration, see `chirpstack/UPSTREAM.md` |
 
