@@ -175,6 +175,8 @@ class Radio:
 
 
 class Gateway:
+    """One gateway: its socket, its counter, its radio and its PULL_DATA. The function run() serves it."""
+
     def __init__(self, args: argparse.Namespace) -> None:
         self.packets: list[tuple] = []  # the lines of the packet log
         self.eui = bytes.fromhex(args.gateway_eui)
@@ -205,11 +207,9 @@ class Gateway:
         self.send(PULL_DATA, token=self.last_pull)
         self.next_pull = time.monotonic() + (PULL_PERIOD_S if self.connected else 1.0)
 
-    def uplink(self, device: dict, f_cnt: int) -> None:
-        dev_addr = bytes.fromhex(device["dev_addr"])[::-1]
-        frame = confirmed_uplink(dev_addr, bytes.fromhex(device["nwk_s_key"]), f_cnt)
-        while (tmst := clock_us() % 2**32) in self.uplinks:
-            pass  # the value identifies the uplink
+    def uplink(self, frame: bytes, device: dict, f_cnt: int, moment: int) -> None:
+        """The end of a frame arrives at this gateway. moment: from clock_us()."""
+        tmst = moment % 2**32
         row = dict.fromkeys(FIELDS, "") | {"dev_addr": device["dev_addr"], "f_cnt": f_cnt, "tmst": tmst}
         self.uplinks[tmst] = row | {"result": "NO_ORDER", "radio_busy": 0}
         rxpk = {
@@ -235,35 +235,58 @@ class Gateway:
             row["result"] = window.upper() if error == "NONE" else "LOST"
             row["airtime_us"] = airtime_us(txpk) if error == "NONE" else ""
 
-    def run(self, seconds: float, done: Callable[[], bool] = lambda: False) -> None:
-        """Work until the time is over, or until done() is true."""
-        end = time.monotonic() + seconds
-        while (now := time.monotonic()) < end and not done():
-            if now >= self.next_pull:
-                self.pull()
-            self.radio.looks(clock_us())
-            look = self.radio.next_look()
-            wake = min(end, self.next_pull, math.inf if look is None else look / US_PER_S)
-            if select.select([self.sock], [], [], max(0.0, wake - time.monotonic()))[0]:
-                data = self.sock.recv(65535)
-                self.note("received", data)
-                if len(data) >= 4 and data[0] == 2 and data[3] == PULL_RESP:
-                    self.order(data[1:3], data[4:])
-                elif len(data) >= 4 and data[3] == PULL_ACK:
-                    self.connected = True
-                    self.last_pull_answered = self.last_pull_answered or data[1:3] == self.last_pull
+    def work(self) -> float:
+        """Do all that is due now. The result: the time of the next work, for time.monotonic()."""
+        if time.monotonic() >= self.next_pull:
+            self.pull()
+        self.radio.looks(clock_us())
+        look = self.radio.next_look()
+        return min(self.next_pull, math.inf if look is None else look / US_PER_S)
 
-    def finish(self, drain: float) -> None:
-        """Wait for the last windows. Then one PULL_DATA is the last datagram that is sent.
+    def receive(self) -> None:
+        """One datagram that is ready."""
+        data = self.sock.recv(65535)
+        self.note("received", data)
+        if len(data) >= 4 and data[0] == 2 and data[3] == PULL_RESP:
+            self.order(data[1:3], data[4:])
+        elif len(data) >= 4 and data[3] == PULL_ACK:
+            self.connected = True
+            self.last_pull_answered = self.last_pull_answered or data[1:3] == self.last_pull
 
-        Its answer comes one round trip later, and a capture can contain it. So wait
-        for it, drain seconds at the most: the packet log must contain it too.
-        """
-        self.run(drain)
-        self.pull()
-        self.next_pull = math.inf
-        self.run(drain, lambda: self.last_pull_answered)
-        self.run(0.3)
+
+def run(gateways: list[Gateway], seconds: float, done: Callable[[], bool] = lambda: False) -> None:
+    """Work until the time is over, or until done() is true."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end and not done():
+        wake = min(end, *(gateway.work() for gateway in gateways))
+        ready = select.select([gateway.sock for gateway in gateways], [], [], max(0.0, wake - time.monotonic()))[0]
+        for gateway in gateways:
+            if gateway.sock in ready:
+                gateway.receive()
+
+
+def transmit(gateways: list[Gateway], device: dict, f_cnt: int) -> None:
+    """A device sends one frame. All the gateways receive the end of it at the same moment."""
+    frame = confirmed_uplink(bytes.fromhex(device["dev_addr"])[::-1], bytes.fromhex(device["nwk_s_key"]), f_cnt)
+    moment = clock_us()
+    while any(moment % 2**32 in gateway.uplinks for gateway in gateways):  # the value identifies the uplink
+        moment = clock_us()
+    for gateway in gateways:
+        gateway.uplink(frame, device, f_cnt, moment)
+
+
+def finish(gateways: list[Gateway], drain: float) -> None:
+    """Wait for the last windows. Then one PULL_DATA is the last datagram that each gateway sends.
+
+    Its answer comes one round trip later, and a capture can contain it. So wait
+    for it, drain seconds at the most: the packet log must contain it too.
+    """
+    run(gateways, drain)
+    for gateway in gateways:
+        gateway.pull()
+        gateway.next_pull = math.inf
+    run(gateways, drain, lambda: all(gateway.last_pull_answered for gateway in gateways))
+    run(gateways, 0.3)
 
 
 def redirect_original_texts(path: pathlib.Path | None):
@@ -323,24 +346,25 @@ def main() -> int:
     standard_output = redirect_original_texts(args.queue_log)
     cmac(bytes(16), b"")  # loads the library now, and not at the first uplink
     try:
-        gateway = Gateway(args)
-        gateway.run(10.0, lambda: gateway.connected)
-        gateway.next_pull = time.monotonic() + PULL_PERIOD_S
-        if not gateway.connected:
+        gateways = [Gateway(args)]
+        run(gateways, 10.0, lambda: all(gateway.connected for gateway in gateways))
+        for gateway in gateways:
+            gateway.next_pull = time.monotonic() + PULL_PERIOD_S
+        if not all(gateway.connected for gateway in gateways):
             print("error: no PULL_ACK from the server", file=sys.stderr)
             return 1
         if times is None:
             for index in range(args.count):
-                gateway.uplink(devices[index % len(devices)], args.first_fcnt + index // len(devices))
-                gateway.run(args.gap)
+                transmit(gateways, devices[index % len(devices)], args.first_fcnt + index // len(devices))
+                run(gateways, args.gap)
         else:
             start = clock_us()
             f_cnt = [args.first_fcnt] * len(devices)
             for moment, device in times:
-                gateway.run((start + moment - clock_us()) / US_PER_S)
-                gateway.uplink(devices[device], f_cnt[device])
+                run(gateways, (start + moment - clock_us()) / US_PER_S)
+                transmit(gateways, devices[device], f_cnt[device])
                 f_cnt[device] += 1
-        gateway.finish(args.rx1_delay + 3 if args.drain is None else args.drain)
+        finish(gateways, args.rx1_delay + 3 if args.drain is None else args.drain)
     except FileNotFoundError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -351,7 +375,7 @@ def main() -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    rows = list(gateway.uplinks.values())
+    rows = list(gateways[0].uplinks.values())
     with args.log.open("w", newline="", encoding="ascii") if args.log else standard_output as output:
         writer = csv.DictWriter(output, FIELDS, lineterminator="\n")
         writer.writeheader()
@@ -360,7 +384,7 @@ def main() -> int:
         with args.packets.open("w", newline="", encoding="ascii") as handle:
             lines = csv.writer(handle, lineterminator="\n")
             lines.writerow(["time_us", "direction", "type", "token", "bytes"])
-            lines.writerows(gateway.packets)
+            lines.writerows(gateways[0].packets)
     counts = {name: sum(row["result"] == name for row in rows) for name in ("RX1", "RX2", "LOST", "NO_ORDER")}
     ends = {name: sum(row["radio"] == name for row in rows) for name in ("SENT", "EMITTING", "OVERWRITTEN", "MISSED")}
     print(f"{counts}, radio: {ends}", file=sys.stderr)
