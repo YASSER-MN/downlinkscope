@@ -28,7 +28,8 @@ first receive window (RX1) to the second (RX2), and which are lost?
 
 `TOO_EARLY` for a late order is not an error of this table. The gateway
 compares unsigned 32-bit counters, so an order in the past looks like an order
-far in the future.
+far in the future. This text is known since 2017: `packet_forwarder`, issue 47,
+"TOO_EARLY when TOO_LATE". The project did not find it. It measures it.
 
 **Small terms.** The bench shows three more times, each one shorter than 2 ms.
 The predictions of section 7 contain them.
@@ -69,6 +70,7 @@ the configuration decides it (F1, F14):
 ## 3. Facts from the source code
 
 Versions: ChirpStack 4.20.1, Gateway Bridge 4.1.2, `sx1302_hal` 2.1.0.
+F23 to F26 are about another server, The Things Stack 3.37.0 (commit 0bfcfcd2e).
 
 | # | Fact | Source |
 |---|---|---|
@@ -94,6 +96,10 @@ Versions: ChirpStack 4.20.1, Gateway Bridge 4.1.2, `sx1302_hal` 2.1.0.
 | F20 | The gateway reports `txnb`, the number of packets that it transmitted since the last report, in each `stat` (each 30 s by default). The program adds one only after the test of the busy radio (F9). While the gateway is connected, the bridge replaces this number by its own count of accepted orders, so ChirpStack does not get it | `lora_pkt_fwd.c`, `thread_jit`, lines 3288 and 3318, and lines 80, 1773 and 1788; `PROTOCOL.md`, line 231; `semtechudp/backend.go`, `handleTXACK`, line 434, and `handleStats`, line 491 |
 | F21 | A confirmed uplink with the last counter that the server already saw is a "retransmission". The server writes a warning and stops: there is no second answer. So if the answer is lost, the repetitions of the device cannot help. Exception: a device with `skip_fcnt_check`, as all the devices of the bench, gets a new answer | `uplink/data.rs`, `handle_retransmission_reset`, lines 487 to 543, before `start_downlink_data_flow`; `storage/device.rs`, lines 479 to 487 |
 | F22 | ChirpStack asks for a radio CRC on the answers (`no_crc: false`), and the bridge never sends `ncrc`. LoRaWAN puts no CRC on a downlink. An ACK at SF12 lasts 1155 ms with it, and 991 ms without it | `downlink/helpers.rs`, `set_tx_info_data_rate`, line 175; `packets/pull_resp.go`, `GetPullRespPacket`, lines 83 to 157; times: calculation of section 9 |
+| F23 | The Things Stack: the server knows the time of the gateway from the uplink: `tmst` = the time when the `PUSH_DATA` arrived. So its estimate is late by the delay `d` of the uplink. It is not corrected with the round trip | `scheduling/clock.go`, `Sync`, `FromServerTime`; `io/io.go`, `HandleUp` (the correction exists there, but only for the text of the metadata) |
+| F24 | The Things Stack: the server refuses a window if less than `RTT/2 + 32.5 ms` remains, with the 90th percentile of the last 20 round trips (before 5 round trips: 132.5 ms). RX1 first, then RX2, on one gateway. It sends one order, and it does not try again after a refusal | `scheduling/scheduler.go`, `ScheduleAt`; `io/io.go`, `ScheduleDown` |
+| F25 | The Things Stack: the right test with the estimate of F23 is `RTT + m`: one `d` for the late estimate, one `d` for the order. Until v3.8 the line was `np + QueueDelay`. A change of 4 August 2020 made it `np/2 + QueueDelay`, in all versions since v3.9.0 | `scheduling/scheduler.go`, commit dea69047; `CHANGELOG.md`, version 3.9.0 (6 August 2020), list "Fixed": "RTT usage for calculating downlink delta" |
+| F26 | The Things Stack: an order leaves the server 200 ms (deduplication) + 200 ms (`nsScheduleWindow`) after the first copy of the uplink, and then waits for the task queue. The queue is a blocking read of Redis, and an idle Redis (`hz` 10) looks at its timers each 100 ms. So `p` is not constant: 408 to 509 ms, equally distributed. One exception: until the first `TX_ACK` of a gateway, the server keeps each order and sends it 800 ms before its transmission | `networkserver/config.go`, `utils.go`, `downlink.go`; `pkg/redis/redis.go`, `dispatchTask`; `gatewayserver/io/udp/udp.go`, `receivedTxAck`; `udp/config.go`, `ScheduleLateTime`; `p`: observed on 25 December 2026 with this version, not on the bench |
 | F27 | After each `PUSH_DATA`, the gateway waits for the `PUSH_ACK`, two times 50 ms at the most, before it reads its radio again. So with a round trip above 100 ms, its status has `ackr` = 0 %, although no datagram is lost. A frame that the radio receives during this wait goes to the server up to 100 ms later. Its orders then have a smaller margin than the capture shows, because the tool does not see this wait | `lora_pkt_fwd.c`, `thread_up`, lines 2013 and 2457 to 2485; the time: lines 81, 165 and 1997; `ackr`: lines 1760 to 1764 |
 
 F6 and F7 decide the second ground truth (requirement V2). F8 is the reason
