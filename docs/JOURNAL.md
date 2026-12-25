@@ -359,3 +359,38 @@ Four results were not in the proposal:
   their acknowledgements. Without RX2 they get 82 %, and with RX2 at SF9 93 %. An
   acknowledgement that collides in RX1 goes to RX2 and blocks the radio for
   1.155 s. Experiment E8 was added to measure this.
+
+## 2026-12-25: experiment E1, the delay from 0 to 1000 ms
+
+**The prediction was right: the two measured limits are 0.4 ms and 0.2 ms from the predicted
+ones.** `bench/run.sh campaign e1` on the laptop: 230 runs, 11 500 uplinks, 46 delays with 5 runs
+each, `R` = 1 s, 8 devices, no loss. The runs started between 03:46 and 11:56 UTC. All have the
+commit `34792d0`. The files are in `data/e1/`.
+
+| Limit | Measured, interval at 95 % | Predicted, interval | Equation with the `p` of `e1` |
+|---|---|---|---|
+| RX1 | 307.6 ms, 307.2 to 308.4 | 307.2 ms, 300.4 to 314.2 | 307.2 ms, difference 0.3 ms, confirmed (limit 2.5 ms) |
+| RX1 or RX2 | 402.8 ms, 402.3 to 403.1 | 403.0 ms, 399.6 to 406.5 | 403.0 ms, difference -0.2 ms, confirmed (limit 1.5 ms) |
+
+- **Rates of the single runs:** 458 of 460 are in their interval. The two others have too many
+  RX2: 44 % at 408 ms (`d408-l0-R1-n8-01`, limit 36 %) and 18 % at 410 ms (`d410-l0-R1-n8-03`,
+  limit 14 %). The first one has the lowest median `p` of the campaign, 325.8 ms.
+- **`p`:** the median of the 230 medians is 341.5 ms, and it was 341.6 ms for all the uplinks of
+  `e0`. So the median of the campaign is in the range of the runs of `e0` (327.7 to 355.3 ms,
+  rule 6). The medians of the runs go from 325.8 to 347.6 ms. Only one is below the range of `e0`.
+- **The delay has no visible effect on `p`:** 1000 ms minus 0 ms gives -0.2 ms, with a standard
+  error of 1.3 ms. The last 20 runs are 2.6 ms above the first 20, with a standard error of 1.0 ms.
+- **The curve of RX1 ends later than predicted.** From 314 to 320 ms, the mean rate is above the
+  predicted one, for example 14.4 % and not 3.3 % at 320 ms. Each run is still in its interval.
+  The short values of `p` explain it: 5 % of the uplinks of a run have a `p` below 312.3 to
+  316.3 ms in all the runs of `e1`, and below 311.8 to 335.9 ms in the runs of `e0`. The cause of
+  this difference between the two nights is not known.
+- **Checks:** no difference between the tool, the log of the gateway and the events of ChirpStack
+  in the 230 runs. `boundary`, `OVERWRITTEN` and `MISSED` are 0. The longest wait of the gateway
+  program is 7.3 ms (limit 10 ms), and 5 runs have more than 5 ms.
+
+**Refused attempts: 1 of 231.** `d310-l0-R1-n8-04`, attempt 1: "an answer to the unknown downlink
+3846296109". The client of the events listened too late: it has 49 orders and 50 answers. The first
+order left the server about 0.65 s after the first uplink, before the client was ready. The answer
+to this order is its first line. The tool and the gateway are not the cause. The run was measured
+again and accepted. No run was refused because of two equal tokens (F16).
