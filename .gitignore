@@ -18,6 +18,7 @@ compile_commands.json
 # The captures of the validation: the comparison can be repeated without a bench
 !/data/validation/*.pcap
 !/data/live/*.pcap
+!/data/token/*.pcap
 
 # Python
 __pycache__/
