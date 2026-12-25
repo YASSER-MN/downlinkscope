@@ -43,6 +43,11 @@ def round_trips_us(env: dict) -> RoundTrip:
     return dict(zip(GATEWAYS, (first, to_us(str(env["second_round_trip_ms"]["avg"]))), strict=True))
 
 
+def refusal_way_us(env: dict) -> RoundTrip:
+    """The round trip between the gateway and the bridge, which sends the order for RX2 after a refusal."""
+    return 0 if env.get("bridge") == "gateway" else round_trips_us(env)
+
+
 def of_gateway(round_trip: RoundTrip, eui: str) -> int:
     return round_trip if isinstance(round_trip, int) else round_trip[eui]
 

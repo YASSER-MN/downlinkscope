@@ -35,6 +35,9 @@ VENV = ROOT / "bench/.venv/bin/python"
 DEFAULTS = settings.DEFAULTS
 RUN = {"rx1_delay_s": "1", "region_delay_s": "1", "dedup_ms": "200", "rx2_sf": "12", "rx_window": "0",
        "fcnt_check": "", "priority": ""}  # fmt: skip
+# The columns that came with several gateways. They are empty in a run without them.
+NEW = ("second_delay_ms", "signal", "priority", "delay_down_ms", "jitter_ms", "bridge", "half_duplex", "stat", "repeat",
+       "repeat_after_s", "fcnt_check")  # fmt: skip
 
 
 class Commands(unittest.TestCase):
@@ -165,6 +168,19 @@ class Server(unittest.TestCase):
     def test_too_many_uplinks_for_the_counters(self):
         with self.assertRaisesRegex(ValueError, "counters"):
             self.server.prepare(RUN | {"fcnt_check": "1", "uplinks": "801", "devices": "8"})
+
+    def test_weights_of_two_gateways(self):
+        """A run with two gateways and no priority needs equal weights, also after a run with other ones. The program that
+        sets the priority also creates the second gateway."""
+        steps = []
+        self.server = settings.Server(self.path, lambda step: steps.append(step[1]))
+        weights = []
+        for changes in ({}, {"second_delay_ms": "350"}, {"second_delay_ms": "350", "priority": "100,1"}, {}, {"second_delay_ms": "400"},
+                        {"second_delay_ms": "350"}):  # fmt: skip
+            steps.clear()
+            self.server.prepare(RUN | changes)
+            weights.append([command[-1] for command in steps if "--priority" in command])
+        self.assertEqual(weights, [[], ["1", "1"], ["100", "1"], [], ["1", "1"], []])
 
     def test_defaults_at_the_end(self):
         self.server.prepare(RUN | {"rx_window": "2"})
@@ -324,7 +340,7 @@ class Lists(unittest.TestCase):
     def test_complete(self):
         old = {"run": "a", "rx1_delay_s": "1"}
         extra = {"region_delay_s": "1", "dedup_ms": "200", "rx2_sf": "12", "rx_window": "0", "lead_time_ms": "42.5",
-                 "duration_s": "", "fcnt_check": "", "priority": ""}  # fmt: skip
+                 "duration_s": "", **dict.fromkeys(NEW, "")}  # fmt: skip
         self.assertEqual(plan.complete(old), old | extra)
         self.assertEqual(plan.complete(old | {"rx_window": "2"}), old | extra | {"rx_window": "2"})
 
@@ -334,8 +350,8 @@ class Times(unittest.TestCase):
 
     LONGEST_P_MS = 800  # e0, e1 and data/validation: 760 ms
 
-    def drain(self, rx1_delay, delay):
-        command = ["bash", ROOT / "bench/run.sh", "drain", str(rx1_delay), str(delay)]
+    def drain(self, rx1_delay, delay, *others):
+        command = ["bash", ROOT / "bench/run.sh", "drain", *map(str, (rx1_delay, delay, *others))]
         return float(subprocess.run(command, check=True, capture_output=True, text=True).stdout)
 
     def test_each_list(self):
@@ -351,6 +367,15 @@ class Times(unittest.TestCase):
             last_order = 4 * delay / 1000 + self.LONGEST_P_MS / 1000 + max(0, rx1_delay - region_delay)
             for time in (last_order, rx1_delay + 1):
                 self.assertGreaterEqual(self.drain(rx1_delay, delay), time + 0.5, (rx1_delay, delay))
+
+
+    def test_other_links(self):
+        """The order for RX2 crosses the link four times: the slowest gateway, or the sum of the two directions. With random
+        delays, the sum of four of them has a standard deviation of 2 J, and the reserve is four times this value."""
+        self.assertEqual(self.drain(1, 100), self.drain(1, 100, "", "", ""))
+        for others, slowest in ((("", 500, ""), 4 * 500), (("", 50, ""), 4 * 100), ((510, "", ""), 2 * 610), ((0, "", ""), 2 * 100)):
+            self.assertAlmostEqual(self.drain(1, 100, *others), 1 + 1 + slowest / 1000 + 1, 6, others)
+        self.assertAlmostEqual(self.drain(1, 400, "", "", 40) - self.drain(1, 400), 8 * 0.040, 6)
 
 
 class Columns(unittest.TestCase):
@@ -476,9 +501,39 @@ class Environment(unittest.TestCase):
                                          "lead_time_ms", "duration_s", "seed"])  # fmt: skip
 
     def test_optional_settings(self):
-        run = plan.complete(dict.fromkeys(plan.FIELDS[:8], "1")) | {"fcnt_check": "1", "priority": "100,1", "first_f_cnt": 300}
+        new = {"second_delay_ms": "350", "signal": "-1,8", "priority": "100,1", "delay_down_ms": "0", "jitter_ms": "40",
+               "bridge": "gateway", "half_duplex": "1", "stat": "1", "repeat": "1", "repeat_after_s": "3.5", "fcnt_check": "1"}  # fmt: skip
+        self.assertEqual(sorted(new), sorted(NEW))
+        run = plan.complete(dict.fromkeys(plan.FIELDS[:8], "1")) | new | {"first_f_cnt": 300}
         content = json.loads(campaign.settings_text(run))
-        self.assertEqual((content["fcnt_check"], content["priority"], content["first_f_cnt"]), (1, "100,1", 300))
+        self.assertEqual({name: content[name] for name in (*NEW, "first_f_cnt")}, {
+            "second_delay_ms": 350, "signal": "-1,8", "priority": "100,1", "delay_down_ms": 0, "jitter_ms": 40,
+            "bridge": "gateway", "half_duplex": 1, "stat": 1, "repeat": 1, "repeat_after_s": 3.5, "fcnt_check": 1,
+            "first_f_cnt": 300,
+        })  # fmt: skip
+
+    def options(self, **settings_of_run):
+        """What run.sh gives to the network, to the network after the measurement of the round trip, and to the gateway."""
+        run = plan.complete(dict.fromkeys(plan.FIELDS[:8], "1")) | settings_of_run
+        command = ["bash", ROOT / "bench/run.sh", "options", campaign.settings_text(run)]
+        lines = subprocess.run(command, check=True, capture_output=True, text=True).stdout.splitlines()
+        return [line.split()[1:] for line in lines]
+
+    def test_options(self):
+        self.assertEqual(self.options(), [[], [], []])
+        self.assertEqual(self.options(second_delay_ms="350", signal="-1,8", priority="100,1"),
+                         [["--second-delay", "350"], [], ["--second-gateway", "d15c000000000002", "--signal=-1,8"]])  # fmt: skip
+        self.assertEqual(self.options(delay_down_ms="0"), [["--delay-down", "0"], [], []])
+        self.assertEqual(self.options(jitter_ms="40"), [[], ["--jitter", "40"], []])
+        self.assertEqual(self.options(half_duplex="1", stat="1", duration_s="300"), [[], [], ["--half-duplex", "--stat"]])
+        self.assertEqual(self.options(repeat="1", repeat_after_s="3.5", fcnt_check="1", first_f_cnt=300),
+                         [[], [], ["--repeat", "1", "--repeat-after", "3.5", "--first-fcnt", "300"]])  # fmt: skip
+
+    def test_bridge_on_the_gateway(self):
+        """This place of the bridge is not ready: run.sh must not measure with the other place."""
+        with self.assertRaises(subprocess.CalledProcessError) as error:
+            self.options(bridge="gateway")
+        self.assertIn("bridge", error.exception.stderr)
 
     def test_names(self):
         self.assertEqual([plan.name_part(value) for value in (32.5, 5, "-1,8", "100,1")], ["32", "5", "m1x8", "100x1"])
@@ -772,7 +827,8 @@ class Night(unittest.TestCase):
             writer = csv.DictWriter(handle, plan.FIELDS, lineterminator="\n")
             writer.writeheader()
             for name in ("a", "b"):
-                line = dict.fromkeys(plan.FIELDS, "1") | self.NOTE | {"run": name, "lead_time_ms": "42.5", "duration_s": ""}
+                line = dict.fromkeys(plan.FIELDS, "1") | dict.fromkeys(NEW, "") | self.NOTE
+                line |= {"run": name, "lead_time_ms": "42.5", "duration_s": ""}
                 writer.writerow(line)
         self.note = self.root / "results/server.json"
         self.enterContext(mock.patch.multiple(campaign, ROOT=self.root, measure=self.measure, check=self.check))
@@ -859,6 +915,17 @@ class Night(unittest.TestCase):
             self.assertEqual(self.main(), 0)
         self.assertEqual(self.done[-3:], [*self.END])
 
+    def test_results_of_an_older_version(self):
+        """The list and the results of e1 have fewer columns. All the runs are finished: nothing is measured or written."""
+        shutil.copy(ROOT / "bench/campaigns/e1.csv", self.root / "bench/campaigns")
+        (self.root / "results/e1").mkdir()
+        shutil.copy(ROOT / "data/e1/runs.csv", self.root / "results/e1")
+        with mock.patch.object(sys, "argv", ["campaign.py", "e1"]), contextlib.redirect_stdout(io.StringIO()) as text:
+            self.assertEqual(campaign.main(), 0)
+        self.assertEqual(self.done, [])
+        self.assertIn("230 of 230 runs finished\nmedians of p in ms: 230 runs", text.getvalue())
+        self.assertEqual((self.root / "results/e1/runs.csv").read_bytes(), (ROOT / "data/e1/runs.csv").read_bytes())
+
     def test_old_results(self):
         """runs.csv with other columns: an error, and the file does not change."""
         path = self.root / "results/night/runs.csv"
@@ -896,6 +963,23 @@ class RealRun(unittest.TestCase):
             self.assertTrue(any(reason.startswith(text) for reason in found), (changes, found))
         with self.assertRaisesRegex(ValueError, "an order with a delay of 1 s"):
             self.reasons(rx1_delay_s="5", region_delay_s="5")
+
+
+class Stored(unittest.TestCase):
+    """The programs of the analysis read an old experiment, and write the same files again."""
+
+    def test_e1(self):
+        folder = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for path in (ROOT / "data").glob("prediction-*.csv"):
+            shutil.copy(path, folder)
+        shutil.copytree(ROOT / "data/e1", folder / "e1")
+        written = ("points.csv", "limits.csv", "causes.csv")
+        for name in written:
+            (folder / "e1" / name).unlink()
+        for command in (["bench/analyse.py", "e1", "--data", folder], ["bench/causes.py", folder / "e1"]):
+            subprocess.run([sys.executable, "-B", *command], check=True, capture_output=True, cwd=ROOT)
+        for name in written:
+            self.assertEqual((folder / "e1" / name).read_bytes(), (ROOT / "data/e1" / name).read_bytes(), name)
 
 
 class Execute(unittest.TestCase):

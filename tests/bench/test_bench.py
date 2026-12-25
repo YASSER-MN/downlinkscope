@@ -34,7 +34,7 @@ from test_gateways import (  # noqa: E402, F401
 )  # fmt: skip
 from test_settings import (  # noqa: E402, F401
     Causes, Columns, Commands, CompareSteps, Environment, Execute, Figures, Lists, Night, Provision, RealRun, Secondary, Seen,
-    Server, Times,
+    Server, Stored, Times,
 )  # fmt: skip
 
 PROGRAM = ROOT / os.environ.get("DLS_PROGRAM", "build/downlinkscope")
@@ -609,6 +609,35 @@ class Checks(unittest.TestCase):
         for change in changes:
             with self.subTest(change=change):
                 self.assertEqual(len(self.problems(**change)), 1)
+
+    def two(self, **changes):
+        """A run with another link: the reasons for the round trips of the environment."""
+        new = changes.pop("run")
+        run = plan.complete(self.RUN) | {name: str(value) for name, value in new.items()}
+        line = self.LINE | {"uplinks": 50 * (2 if "second_delay_ms" in new else 1)}
+        return campaign.problems(run, self.ENV | new | changes, line, self.SAME, 0)
+
+    def test_two_round_trips(self):
+        run = {"second_delay_ms": 350}
+        for first, second, count in ((200, 700, 0), (203, 703, 0), (199.9, 700, 1), (200, 699.9, 1), (200, 703.1, 1), (700, 200, 2)):
+            with self.subTest(first=first, second=second):
+                self.assertEqual(len(self.two(run=run, round_trip_ms={"avg": first}, second_round_trip_ms={"avg": second})), count)
+
+    def test_two_directions(self):
+        for average, count in ((610, 0), (613, 0), (609.9, 1), (200, 1)):
+            self.assertEqual(len(self.two(run={"delay_down_ms": 510}, round_trip_ms={"avg": average})), count)
+
+    def test_number_of_uplinks(self):
+        """Each gateway and each repetition gives a line of the tool, but not an uplink that the gateway did not hear."""
+        for new, env, lines, not_received in (
+            ({"second_delay_ms": 100}, {"second_round_trip_ms": {"avg": 200}}, 100, 0),
+            ({"repeat": 1, "repeat_after_s": 3.0}, {}, 100, 0), ({"half_duplex": 1}, {}, 30, 20),
+            ({"half_duplex": 1, "second_delay_ms": 100}, {"second_round_trip_ms": {"avg": 200}}, 90, 10),
+        ):  # fmt: skip
+            run = self.RUN | {name: str(value) for name, value in new.items()}
+            for wrong in (0, 1):
+                line = self.LINE | {"uplinks": lines + wrong, "not_received": not_received}
+                self.assertEqual(len(campaign.problems(run, self.ENV | new | env, line, self.SAME, 0)), wrong, new)
 
     def test_slow_gateway_program(self):
         """The largest accepted wait is 10 ms. A run without an order has no lead time, and stays good."""

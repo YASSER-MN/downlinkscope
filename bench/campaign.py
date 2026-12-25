@@ -31,10 +31,10 @@ import time
 from collections.abc import Callable
 
 import settings
-from measures import number_columns, p2_samples_us, p_samples_us, read_csv, to_us
+from measures import number_columns, p2_samples_us, p_samples_us, read_csv, refusal_way_us, round_trips_us, to_us
 from plan import FIELDS as PLAN_FIELDS
 from plan import complete
-from validate import check_run, read_commands
+from validate import check_run, expected_lines, read_commands
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MAX_TRIES = 3
@@ -43,9 +43,9 @@ MAX_CLOCK_SPREAD_US = 5000
 MAX_EXTRA_ROUND_TRIP_US = 3000
 # Fixed before e1, from 67 stored runs (bench/README.md): the largest wait was 3.5 ms.
 MAX_GATEWAY_WAIT_US = 10_000
-CLASSES = ("RX1", "RX2", "LOST", "NO_ORDER")
+CLASSES = ("RX1", "RX2", "LOST", "NO_ORDER", "COPY")
 # radio_busy: from the tool. The others: from the log of the gateway, and its comparison with the tool.
-RADIO = ("radio_busy", "sent", "overwritten", "missed", "boundary")
+RADIO = ("radio_busy", "sent", "overwritten", "missed", "boundary", "not_received")
 # Lead time of the gateway minus lead time of the tool. A large negative value: the program of the
 # gateway was slow.
 LEADS = ("lead_min_us", "lead_50_us")
@@ -54,7 +54,7 @@ FIELDS = [
     *(f"{name}_{part}_ms" for name in ("p", "p2", "rx1_margin", "rx2_margin") for part in ("min", "5", "50", "95", "max")),
     "round_trip_min_ms", "round_trip_avg_ms", "round_trip_max_ms", *LEADS, "load_average", "commit", "modified", "tries",
     # p comes from the orders of this window. The other two: number of orders with each delay and data rate.
-    "p_window", "seen_capture", "seen_mqtt",
+    "p_window", "seen_capture", "seen_mqtt", "second_round_trip_avg_ms",
 ]  # fmt: skip
 
 
@@ -62,7 +62,10 @@ FIELDS = [
 
 
 # Settings that are only in the text if the run uses them, so that the other runs have the same RUN.json as before.
-OPTIONAL = {"fcnt_check": int, "priority": str, "first_f_cnt": int}
+OPTIONAL = {
+    "second_delay_ms": int, "signal": str, "priority": str, "delay_down_ms": int, "jitter_ms": int, "bridge": str,
+    "half_duplex": int, "stat": int, "repeat": int, "repeat_after_s": float, "fcnt_check": int, "first_f_cnt": int,
+}  # fmt: skip
 
 
 def settings_text(run: dict) -> str:
@@ -80,19 +83,26 @@ def problems(run: dict, env: dict, line: dict, differences: dict[str, list[str]]
     found = [f"{name}: {len(texts)} differences, first: {texts[0]}" for name, texts in differences.items() if texts]
     if env["modified"]:
         found.append("the code had changes that are not committed")
+    content = json.loads(settings_text(run))
     for name in ("delay_ms", "loss_pct", "uplinks", "gap_s"):
         if float(env[name]) != float(run[name]):
             found.append(f"{name}: {env[name]}, and the list has {run[name]}")
-    for name, value in json.loads(settings_text(run)).items():
+    for name, value in content.items():
         if env[name] != value:
             found.append(f"{name}: {env[name]}, and the list has {value}")
-    if line["uplinks"] != int(run["uplinks"]):
-        found.append(f"the tool has {line['uplinks']} uplinks, and the list {run['uplinks']}")
+    uplinks = expected_lines(content | {"uplinks": int(run["uplinks"])}) - line.get("not_received", 0)
+    if line["uplinks"] != uplinks:
+        found.append(f"the tool has {line['uplinks']} uplinks, and the list {uplinks}")
     if n_open > 0:
         found.append(f"{n_open} open uplinks")
-    extra = to_us(str(env["round_trip_ms"]["avg"])) - 2 * to_us(run["delay_ms"])
-    if not 0 <= extra <= MAX_EXTRA_ROUND_TRIP_US:
-        found.append(f"round trip: {extra} us more than two delays")
+    # delay_ms and one more delay: of the other direction, which is the same without delay_down_ms
+    links = {"round_trip_ms": int(run["delay_ms"]) + content.get("delay_down_ms", int(run["delay_ms"]))}
+    if "second_delay_ms" in content:
+        links["second_round_trip_ms"] = 2 * content["second_delay_ms"]
+    for name, delays_ms in links.items():
+        extra = to_us(str(env[name]["avg"])) - 1000 * delays_ms
+        if not 0 <= extra <= MAX_EXTRA_ROUND_TRIP_US:
+            found.append(f"{name.removesuffix('_ms').replace('_', ' ')}: {extra} us more than two delays")
     if line["malformed"] != 0:
         found.append(f"{line['malformed']} malformed datagrams or packets")
     for name in ("overwritten", "missed"):
@@ -120,7 +130,7 @@ def wrong_parameters(run: dict, tool: list[dict]) -> list[str]:
 
 
 def result_line(run: dict, env: dict, line: dict, tool: list[dict], tries: int, seen: dict[str, str]) -> dict:
-    round_trip = to_us(str(env["round_trip_ms"]["avg"]))
+    round_trip = round_trips_us(env)
     p_window = 2 if run["rx_window"] == "2" else 1
 
     def margins(window: str) -> list[int]:
@@ -131,13 +141,14 @@ def result_line(run: dict, env: dict, line: dict, tool: list[dict], tries: int, 
         "date": env["date"],
         **{name: line[name] for name in (*CLASSES, *RADIO)},
         **number_columns("p", p_samples_us(tool, round_trip, p_window)),
-        **number_columns("p2", p2_samples_us(tool, round_trip)),
+        **number_columns("p2", p2_samples_us(tool, refusal_way_us(env))),
         **number_columns("rx1_margin", margins("rx1")),
         **number_columns("rx2_margin", margins("rx2")),
         **{f"round_trip_{part}_ms": env["round_trip_ms"][part] for part in ("min", "avg", "max")},
         **{name: line[name] for name in LEADS},
         "load_average": env["load_average"], "commit": env["commit"], "modified": env["modified"], "tries": tries,
         "p_window": p_window, **seen,
+        "second_round_trip_avg_ms": env.get("second_round_trip_ms", {}).get("avg", ""),
     }  # fmt: skip
 
 

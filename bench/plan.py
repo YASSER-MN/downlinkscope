@@ -18,8 +18,16 @@ a campaign that stops early has nearly the same number of runs for each setting.
 
 The columns that came with several gateways are empty if a run does not use them:
 
+  second_delay_ms              a second gateway receives the same frames, and this is the delay of its link
+  signal                       "-1,8": signal-to-noise ratio at the two gateways in dB. Empty: 8 for both
+  priority                     "100,1": weights of the two gateways, if both can answer. Empty: equal
+  delay_down_ms                delay from the server to the gateway. delay_ms is then only the other direction
+  jitter_ms                    random delays, with this standard deviation in each direction
+  bridge                       "gateway": the Gateway Bridge runs on the gateway, and not next to the server
+  half_duplex                  1: a gateway does not hear an uplink while it transmits
+  stat                         1: the gateway sends its report each 30 s
+  repeat, repeat_after_s       each device sends the same frame again, N times, each S seconds
   fcnt_check                   1: the server refuses a frame counter that it already saw
-  priority                     "100,1": weights of the two gateways, if both can answer
 """
 
 import csv
@@ -32,7 +40,9 @@ FIRST_FIELDS = ["run", "delay_ms", "loss_pct", "rx1_delay_s", "devices", "uplink
 ADDED = {
     "region_delay_s": ("r", 1), "dedup_ms": ("u", 200), "rx2_sf": ("s", 12), "rx_window": ("w", 0),
     "lead_time_ms": ("m", 42.5), "duration_s": ("t", ""),
-    "fcnt_check": ("f", ""), "priority": ("v", ""),
+    "second_delay_ms": ("g", ""), "signal": ("e", ""), "priority": ("v", ""), "delay_down_ms": ("b", ""),
+    "jitter_ms": ("j", ""), "bridge": ("i", ""), "half_duplex": ("h", ""), "stat": ("c", ""), "repeat": ("a", ""),
+    "repeat_after_s": ("o", ""), "fcnt_check": ("f", ""),
 }  # fmt: skip
 FIELDS = [*FIRST_FIELDS, *ADDED]
 SEED = 20261224

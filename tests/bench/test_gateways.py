@@ -32,7 +32,9 @@ PROGRAM = ROOT / os.environ.get("DLS_PROGRAM", "build/downlinkscope")
 sys.path.insert(0, str(ROOT / "bench"))
 sys.dont_write_bytecode = True
 
+import campaign  # noqa: E402
 import event_bytes  # noqa: E402
+import plan  # noqa: E402
 import refsim  # noqa: E402
 import settings  # noqa: E402
 import test_queue  # noqa: E402
@@ -688,6 +690,19 @@ class Compared(unittest.TestCase):
         base = self.run_two(290, 330)
         packets = validate.check_run(base, PROGRAM)[2]["packets"]
         self.assertEqual(settings.orders_of_capture(packets), {(1.0, 7): 20, (2.0, 12): 20})
+
+    def test_line_of_the_results(self):
+        """runs.csv: the same p as in the validation, the copies, and the second round trip."""
+        base = self.run_two(290, 330)
+        run = plan.complete(dict.fromkeys(plan.FIELDS, "") | {"run": "a", "rx_window": "0", "delay_ms": "290", "second_delay_ms": "330"})
+        env = json.loads(base.with_name("a.json").read_text(encoding="ascii"))
+        env |= {"date": "", "load_average": "", "commit": "", "modified": False}
+        line = validate.check_run(base, PROGRAM)[0]
+        tool = validate.read_csv(base.with_name("a.tool.csv"))
+        result = campaign.result_line(run, env, line, tool, 1, {"seen_capture": "", "seen_mqtt": ""})
+        self.assertEqual(list(result), campaign.FIELDS)
+        names = ("RX2", "COPY", "not_received", "p_50_ms", "p2_50_ms", "round_trip_avg_ms", "second_round_trip_avg_ms")
+        self.assertEqual([result[name] for name in names], [20, 20, 0, "340.000", "1.000", 580, 660])
 
     def test_bridge_on_the_gateway(self):
         """The refusal does not cross the link, so p2 has no round trip in it."""

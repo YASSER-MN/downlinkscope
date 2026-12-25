@@ -50,6 +50,7 @@ from measures import (
     p2_samples_us,
     p_samples_us,
     read_csv,
+    refusal_way_us,
     round_trips_us,
     to_us,
 )
@@ -496,7 +497,7 @@ def check_run(base: pathlib.Path, program: pathlib.Path) -> tuple[dict, dict[str
     log = read_csv(file(".packets.csv"))
     packets = read_verbose(verbose.stdout)
     round_trip = round_trips_us(env)
-    refusal_way = 0 if env.get("bridge") == "gateway" else round_trip  # between the gateway and the bridge
+    refusal_way = refusal_way_us(env)
 
     differences = {
         "packets": compare_packets(log, packets),

@@ -50,6 +50,10 @@ RX1_DELAY_S=1
 # Times of the uplinks: --count and --gap, or --duration and --seed. Empty: --count and --gap.
 RANDOM_TIMES=()
 SETTINGS="{}"
+# Options of a run with several gateways or another link, from SETTINGS. Empty for the other runs.
+LINK=()    # netns.sh: the delays that are not --delay
+JITTER=()  # netns.sh: only after the measurement of the round trip, which needs constant delays
+GATEWAY=() # refsim.py
 # The root-owned copy needs no password (see bench/README.md).
 if [[ -x /usr/local/sbin/dls-netns ]]; then
     NETNS=(sudo -n /usr/local/sbin/dls-netns)
@@ -96,18 +100,18 @@ code_is_committed() {
     git diff --quiet HEAD -- bench src include third_party Makefile
 }
 
-# print_validation_env DELAY LOSS COUNT GAP DRAIN ROUND_TRIP
+# print_validation_env DELAY LOSS COUNT GAP DRAIN ROUND_TRIP [SECOND_ROUND_TRIP]
 # ROUND_TRIP: the four numbers of ping, "min/avg/max/mdev"
 print_validation_env() {
     local modified=false
     code_is_committed || modified=true
-    print_env "$1" "$3" "$4" | jq --argjson loss_pct "$2" --argjson drain_s "$5" --arg rtt "$6" \
+    print_env "$1" "$3" "$4" | jq --argjson loss_pct "$2" --argjson drain_s "$5" --arg rtt "$6" --arg second "${7:-}" \
         --argjson m "${LEAD_TIME_MS}" --argjson r "${RX1_DELAY_S}" --argjson modified "${modified}" \
         --argjson settings "${SETTINGS}" --arg tool "$("${TOOL}" --version)" --arg images "$(bench/bench.sh versions)" \
-        '. + {modified: $modified, loss_pct: $loss_pct, drain_s: $drain_s,
-              round_trip_ms: ($rtt | split("/") | map(tonumber)
-                              | {min: .[0], avg: .[1], max: .[2], mdev: .[3]}),
-              lead_time_ms: $m, rx1_delay_s: $r, tool: $tool, images: ($images | split("\n"))} + $settings'
+        'def times: split("/") | map(tonumber) | {min: .[0], avg: .[1], max: .[2], mdev: .[3]};
+         . + {modified: $modified, loss_pct: $loss_pct, drain_s: $drain_s, round_trip_ms: ($rtt | times),
+              lead_time_ms: $m, rx1_delay_s: $r, tool: $tool, images: ($images | split("\n"))} + $settings
+           + if $second == "" then {} else {second_round_trip_ms: ($second | times)} end'
 }
 
 CAPTURE_FILE=""
@@ -159,15 +163,54 @@ compare_live() {
     echo "live: the CSV file and the indicators are equal to those of the capture file: PASS"
 }
 
-# drain_s R DELAY: seconds from the last uplink to the end. The last window, then the longest exchange (the
-# order for RX2 arrives 4 d + p after its uplink), and 1 s.
+# drain_s R DELAY [DOWN SECOND JITTER]: seconds from the last uplink to the end. The last window, then the longest
+# exchange (the order for RX2 arrives 4 d + p after its uplink), and 1 s. DOWN: the delay of the other direction.
+# SECOND: the delay of the second gateway. JITTER: the sum of four random delays has a standard deviation of 2 J, and
+# the reserve is four times this value. An empty text: the run does not have it.
 drain_s() {
-    awk -v r="$1" -v d="$2" 'BEGIN { print r + 1 + 4 * d / 1000 + 1 }'
+    awk -v r="$1" -v d="$2" -v down="${3:-$2}" -v second="${4:-0}" -v jitter="${5:-0}" 'BEGIN {
+        slowest = 2 * (d + down)
+        if (4 * second > slowest) slowest = 4 * second
+        print r + 1 + (slowest + 8 * jitter) / 1000 + 1 }'
+}
+
+# setting NAME: one value of SETTINGS, or an empty text
+setting() {
+    jq -r --arg name "$1" '.[$name] | values' <<<"${SETTINGS}"
+}
+
+# read_settings SETTINGS: the parameters and the options of a run of a campaign
+read_settings() {
+    SETTINGS="$1"
+    LEAD_TIME_MS="$(setting lead_time_ms)"
+    RX1_DELAY_S="$(setting rx1_delay_s)"
+    [[ -z $(setting bridge) ]] || die "the bridge on the gateway is not ready"
+    local text
+    text="$(jq -r 'if .duration_s then "\(.duration_s) \(.seed)" else "" end' <<<"$1")"
+    read -r -a RANDOM_TIMES <<<"${text}"
+    text="$(jq -r '[(.delay_down_ms | values | "--delay-down \(.)"), (.second_delay_ms | values | "--second-delay \(.)")]
+                   | join(" ")' <<<"$1")"
+    read -r -a LINK <<<"${text}"
+    text="$(jq -r '.jitter_ms | values | "--jitter \(.)"' <<<"$1")"
+    read -r -a JITTER <<<"${text}"
+    text="$(jq -r '[(.second_delay_ms | values | "--second-gateway d15c000000000002"), (.signal | values | "--signal=\(.)"),
+                    (.half_duplex | values | "--half-duplex"), (.stat | values | "--stat"),
+                    (.repeat | values | "--repeat \(.)"), (.repeat_after_s | values | "--repeat-after \(.)"),
+                    (.first_f_cnt | values | "--first-fcnt \(.)")] | join(" ")' <<<"$1")"
+    read -r -a GATEWAY <<<"${text}"
+}
+
+# print_options SETTINGS: for the tests
+print_options() {
+    read_settings "$1"
+    echo "link: ${LINK[*]}"
+    echo "jitter: ${JITTER[*]}"
+    echo "gateway: ${GATEWAY[*]}"
 }
 
 # validate_run DIR DELAY LOSS COUNT GAP [NAME] [DEVICES]
 validate_run() {
-    local base="$1/${6:-d$2-l$3}" drain seconds verified round_trip
+    local base="$1/${6:-d$2-l$3}" drain seconds verified round_trips links=1
     echo "--- delay $2 ms, loss $3 %, $4 uplinks, one each $5 s"
     local traffic=(--count "$4" --gap "$5") sending
     sending="$(awk -v n="$4" -v g="$5" 'BEGIN { print n * g }')"
@@ -175,17 +218,21 @@ validate_run() {
         traffic=(--duration "${RANDOM_TIMES[0]}" --seed "${RANDOM_TIMES[1]}")
         sending="${RANDOM_TIMES[0]}"
     fi
-    drain="$(drain_s "${RX1_DELAY_S}" "$2")"
+    sending="$(jq -r --argjson t "${sending}" '$t + (.repeat // 0) * (.repeat_after_s // 0)' <<<"${SETTINGS}")"
+    drain="$(drain_s "${RX1_DELAY_S}" "$2" "$(setting delay_down_ms)" "$(setting second_delay_ms)" "$(setting jitter_ms)")"
     # Wait below, PULL_DATA up to 10 times, uplinks, drain, last PULL_ACK, reserve.
     seconds="$(awk -v t="${sending}" -v w="${drain}" 'BEGIN { printf "%d", 2 + 10 + t + 2 * w + 8 }')"
 
     # The round trip is measured without loss. A wrong delay stops the script.
-    "${NETNS[@]}" set --delay "$2" --loss 0
+    "${NETNS[@]}" set --delay "$2" --loss 0 "${LINK[@]}"
     verified="$("${NETNS[@]}" verify)" || die "the delay of the network is wrong: ${verified}"
     echo "${verified}"
-    round_trip="$(sed -n 's/^rtt [^=]*= \([0-9./]*\) ms.*/\1/p' <<<"${verified}")"
-    "${NETNS[@]}" set --loss "$3"
-    print_validation_env "$2" "$3" "$4" "$5" "${drain}" "${round_trip}" >"${base}.json"
+    mapfile -t round_trips < <(sed -n 's/^rtt [^=]*= \([0-9./]*\) ms.*/\1/p' <<<"${verified}")
+    [[ -z $(setting second_delay_ms) ]] || links=2
+    [[ ${#round_trips[@]} -eq ${links} ]] || die "${#round_trips[@]} measured round trips, expected ${links}"
+    # The options of LINK and JITTER are not kept by the network: without them, it goes back to one constant delay.
+    "${NETNS[@]}" set --loss "$3" "${LINK[@]}" "${JITTER[@]}"
+    print_validation_env "$2" "$3" "$4" "$5" "${drain}" "${round_trips[@]}" >"${base}.json"
 
     setsid bench/bench.sh events "${base}.events.txt" "$((seconds + 10))" &
     EVENTS_PID=$!
@@ -199,7 +246,7 @@ validate_run() {
     local capture=$! events="${EVENTS_PID}"
     sleep 2
     "${NETNS[@]}" exec "${PWD}/${PYTHON}" "${PWD}/bench/refsim.py" \
-        "${traffic[@]}" --drain "${drain}" --devices "${7:-8}" --rx1-delay "${RX1_DELAY_S}" \
+        "${traffic[@]}" "${GATEWAY[@]}" --drain "${drain}" --devices "${7:-8}" --rx1-delay "${RX1_DELAY_S}" \
         --min-lead-us "$(awk -v m="${LEAD_TIME_MS}" 'BEGIN { print m * 1000 }')" \
         --log "${PWD}/${base}.gateway.csv" --packets "${PWD}/${base}.packets.csv" \
         --queue-log "${PWD}/${base}.gateway.log"
@@ -316,20 +363,17 @@ predict() {
 # one DIR NAME DELAY LOSS UPLINKS GAP DEVICES SETTINGS: one run of a campaign
 # SETTINGS: a JSON text from campaign.py. All its values go to the file of the environment.
 one() {
-    SETTINGS="$8"
-    LEAD_TIME_MS="$(jq -r .lead_time_ms <<<"$8")"
-    RX1_DELAY_S="$(jq -r .rx1_delay_s <<<"$8")"
-    read -r -a RANDOM_TIMES < <(jq -r 'if .duration_s then "\(.duration_s) \(.seed)" else "" end' <<<"$8") || true
+    read_settings "$8"
     trap leave_network EXIT
     validate_run "$1" "$3" "$4" "$5" "$6" "$2" "$7"
 }
 
-# warm_up R: 10 uplinks that do not count, after a change of the server (bench/settings.py)
+# warm_up R [COUNTER]: 10 uplinks that do not count, after a change of the server (bench/settings.py)
 warm_up() {
     trap leave_network EXIT
     "${NETNS[@]}" set --delay 0 --loss 0
     "${NETNS[@]}" exec "${PWD}/${PYTHON}" "${PWD}/bench/refsim.py" --count 10 --gap 1.2 --devices 8 \
-        --rx1-delay "$1" --log /dev/null --queue-log /dev/null
+        --rx1-delay "$1" --first-fcnt "${2:-0}" --log /dev/null --queue-log /dev/null
 }
 
 # campaign NAME [MAX_RUNS]
@@ -352,8 +396,9 @@ main() {
     case "${1:-}:$#" in
     predict:[3-9] | predict:[1-9][0-9]) predict "${@:2}" ;;
     one:9) one "${@:2}" ;;
-    warm-up:2) warm_up "$2" ;;
-    drain:3) drain_s "$2" "$3" ;;
+    warm-up:[23]) warm_up "${@:2}" ;;
+    drain:3 | drain:6) drain_s "${@:2}" ;;
+    options:2) print_options "$2" ;;
     wrong-setting:1) require_build && python3 bench/wrong_setting.py ;;
     campaign:[23]) campaign "${@:2}" ;;
     server-log:3) bench/bench.sh log "${@:2}" ;;

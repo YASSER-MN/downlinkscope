@@ -201,6 +201,25 @@ Some experiments change a setting. The list of the runs has one column for each 
 | `lead_time_ms` | 42.5 | simulated gateway and tool: 42.5 (`sx1302_hal`) or 32.5 (`packet_forwarder`) |
 | `duration_s` | empty | random times of the uplinks during this time, the seed is the repetition |
 
+These columns are empty in a run with one gateway and one constant delay. The older lists do not have them:
+
+| Column | Where |
+|---|---|
+| `second_delay_ms` | a second gateway (`10.10.1.3`) with its own delay: `netns.sh` and `refsim.py` |
+| `signal` | signal-to-noise ratio at the two gateways in dB, `-1,8`: `refsim.py` |
+| `priority` | weights of the two gateways, `100,1`: `provision.py --gateway-eui EUI --priority N`. Empty: equal |
+| `delay_down_ms`, `jitter_ms` | delay of the other direction, and standard deviation of random delays: `netns.sh` |
+| `bridge` | `gateway`: not ready, `run.sh` refuses it |
+| `half_duplex`, `stat` | the gateway hears nothing while it transmits, and it sends its report each 30 s: `refsim.py` |
+| `repeat`, `repeat_after_s` | each device sends the same frame again: `refsim.py` |
+| `fcnt_check` | the server refuses a frame counter that it already saw: `provision.py --update --fcnt-check` |
+
+The round trip is measured before each run with the constant delays, one time for each gateway. The random
+delays start after this. With two gateways, `p` is the arrival of the order minus one direction of the fastest
+link, where the server gets the first copy, and minus one direction of the link of the order. With `fcnt_check`,
+the counters of each attempt start 100 later than those of the attempt before, because the server refuses the
+old ones.
+
 `campaign.py` applies all the settings at the start of each call, and after a run that shows a wrong
 one. Else it changes a setting only if the last run had another one (`results/server.json`). After
 that it sends 10 uplinks that do not count. At the end the server gets its default settings again, also

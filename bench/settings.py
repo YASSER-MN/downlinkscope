@@ -146,6 +146,8 @@ class Server:
             self.forget()
         self.is_used = True
         needed = {name: str(run[name]) for name in DEFAULTS}
+        if run.get("second_delay_ms", "") != "" and not needed["priority"]:
+            needed["priority"] = "1,1"  # the run before can have other weights, and the server must know the second gateway
         has_check = needed["fcnt_check"] == "1"
         if has_check and int(run["uplinks"]) > COUNTER_STEP * int(run["devices"]):
             raise ValueError(f"more than {COUNTER_STEP} uplinks of one device: the counters of two runs would be the same")
