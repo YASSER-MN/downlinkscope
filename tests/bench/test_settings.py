@@ -10,6 +10,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -463,6 +464,73 @@ class Figures(unittest.TestCase):
         self.assertEqual(len(result.stderr.splitlines()), 6)
         self.assertEqual(self.draw("one", "load").returncode, 1)
         self.assertEqual(self.draw("one", "other").returncode, 2)
+
+
+class Causes(unittest.TestCase):
+    """bench/causes.py: which answer the gateway gave to the orders, for each setting."""
+
+    ANSWERS = ("NONE", "TOO_LATE", "TOO_EARLY", "COLLISION_PACKET", "OTHER", "NO_TX_ACK")
+
+    def setUp(self):
+        self.folder = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())) / "e2"
+        (self.folder / "runs").mkdir(parents=True)
+
+    def causes(self, folder):
+        command = [sys.executable, "-B", ROOT / "bench/causes.py", folder]
+        subprocess.run(command, check=True, capture_output=True)
+        return validate.read_csv(folder / "causes.csv")
+
+    def store(self, rows, delay="360", loss="10"):
+        """One run with these lines of the tool."""
+        with (self.folder / "runs/a.tool.csv").open("w", newline="", encoding="ascii") as handle:
+            writer = csv.DictWriter(handle, list(rows[0]), lineterminator="\n")
+            writer.writeheader()
+            writer.writerows(rows)
+        text = f"run,delay_ms,loss_pct,uplinks\na,{delay},{loss},{len(rows)}\n"
+        (self.folder / "runs.csv").write_text(text, encoding="ascii")
+
+    def test_text_of_the_tool(self):
+        """One run with losses: the numbers of the option -s, which come from the C program."""
+        text = (ROOT / "data/validation/d360-l10.summary.txt").read_text(encoding="ascii")
+        self.store(validate.read_csv(ROOT / "data/validation/d360-l10.tool.csv"))
+        (line,) = self.causes(self.folder)
+        for answer, name in (("NONE", "NONE"), ("TOO_LATE", "TOO_LATE"), ("TOO_EARLY", "TOO_EARLY"),
+                             ("COLLISION_PACKET", "COLLISION_PACKET"), ("NO_TX_ACK", "no TX_ACK")):  # fmt: skip
+            expected = int(re.search(rf"^  {name} +(\d+)$", text, re.MULTILINE)[1])
+            self.assertEqual(int(line[f"rx1_{answer}"]) + int(line[f"rx2_{answer}"]), expected, answer)
+        self.assertEqual(line["no_order"], re.search(r"NO_ORDER +(\d+)", text)[1])
+        self.assertEqual(line["radio_busy"], re.search(r"busy radio: (\d+)", text)[1])
+        for window in ("rx1", "rx2"):
+            orders, *numbers = re.search(rf"^  {window.upper()} +(\d+ .*\.\d+)$", text, re.MULTILINE)[1].split()
+            self.assertEqual(sum(int(line[f"{window}_{answer}"]) for answer in self.ANSWERS), int(orders))
+            self.assertEqual([line[f"{window}_margin_{part}_ms"] for part in (5, 50, 95)], numbers[1:4])
+
+    def test_stored_experiment(self):
+        """E1: each accepted order is a class of points.csv, and no order is forgotten."""
+        with tempfile.TemporaryDirectory() as folder:
+            target = pathlib.Path(folder) / "e1"
+            shutil.copytree(ROOT / "data/e1", target)
+            lines = {line["delay_ms"]: line for line in self.causes(target)}
+        rates = {(row["delay_ms"], row["quantity"]): float(row["mean_pct"]) for row in validate.read_csv(ROOT / "data/e1/points.csv")}
+        self.assertEqual(set(lines), {delay for delay, _ in rates})
+        for delay, line in lines.items():
+            uplinks, rx1, rx2 = int(line["uplinks"]), int(line["rx1_NONE"]), int(line["rx2_NONE"])
+            for count, quantity in ((rx1, "RX1"), (rx2, "RX2"), (rx1 + rx2, "in_time")):
+                self.assertAlmostEqual(100 * count / uplinks, rates[delay, quantity], delta=0.051, msg=(delay, quantity))
+            self.assertEqual(sum(int(line[f"rx1_{answer}"]) for answer in self.ANSWERS) + int(line["no_order"]), uplinks)
+            self.assertEqual(sum(int(line[f"rx2_{answer}"]) for answer in self.ANSWERS), uplinks - rx1)
+
+    def test_other_answers(self):
+        """An accepted order with a warning, another text, no answer, and no order for RX2."""
+        rows = validate.read_csv(ROOT / "data/validation/d0-l0.tool.csv")[:4]
+        for row, answer in zip(rows, ("warn:TX_POWER", "GPS_UNLOCKED", "NO_TX_ACK", "NONE"), strict=True):
+            row["rx1_answer"] = answer
+        rows.append(rows[-1] | {"confirmed": "0"})
+        self.store(rows)
+        (line,) = self.causes(self.folder)
+        self.assertEqual([line[f"rx1_{answer}"] for answer in self.ANSWERS], ["2", "0", "0", "0", "1", "1"])
+        self.assertEqual((line["delay_ms"], line["loss_pct"], line["runs"], line["uplinks"]), ("360", "10", "1", "4"))
+        self.assertEqual([line[f"rx2_margin_{part}_ms"] for part in (5, 50, 95)], [""] * 3)
 
 
 if __name__ == "__main__":

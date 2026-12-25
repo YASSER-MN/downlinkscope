@@ -103,7 +103,7 @@ predictions: $(GATEWAY_LIB)
 # Without the data of a figure: only a message. Needs matplotlib in bench/.venv.
 reproduce: predictions
 	@set -e; for f in data/*/runs.csv; do n=$$(basename $$(dirname $$f)); \
-	  [ $$n = e0 ] || { echo "== $$n"; python3 bench/analyse.py $$n; }; done
+	  [ $$n = e0 ] || { echo "== $$n"; python3 bench/analyse.py $$n; python3 bench/causes.py data/$$n; }; done
 	bench/.venv/bin/python bench/figures.py
 
 # Unit tests, then the Python tools of the bench, then the program of the same
