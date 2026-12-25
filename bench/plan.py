@@ -79,6 +79,8 @@ CAMPAIGNS = {
         "rx1_delay_s": [5], "region_delay_s": [5],
     },
     "e5": NORMAL | {"delay_ms": steps((295, 325, 2), (394, 416, 2)), "lead_time_ms": [32.5]},
+    # E1 again on a second machine, shorter. Its server can have another p, so the fine steps are correct for 300 to 400 ms.
+    "e6": NORMAL | {"delay_ms": steps((0, 200, 200), (265, 340, 5), (380, 420, 5), (500, 500, 1)), "repetitions": 3},
     "e7": NORMAL | {"delay_ms": steps((0, 1000, 100), (790, 820, 2)), "rx_window": [2]},
     "e8": RANDOM | {"devices": [10, 50], "groups": [
         {"delay_ms": [100], "rx_window": [1]}, {"delay_ms": [100, 380], "rx2_sf": [9]},

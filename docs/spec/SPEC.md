@@ -166,7 +166,7 @@ and the Wilson interval at 95 %.
 | E3 | Devices `N`: 1, 10 and 50, at `d` = 100 and 380 ms. Collisions of orders, and orders accepted but not transmitted | table 5 | figure, data |
 | E4 | RX1 delay `R` = 5 s, in the region and in the devices (F14): `d` from 0 to 1000 ms, steps of 50 ms, then 2200 ms, 2250 ms, steps of 5 ms from 2285 to 2330 ms, and 2400 ms | table 5, 3.4 | figure, data |
 | E5 | Maximum delay: the value of `d` where the rate of RX1 goes below 50 %, with its uncertainty, compared with `(R - p - m) / 2`. From E1, and for the older gateway (`m` = 32.5 ms) from a sweep in steps of 2 ms from 295 to 325 ms and from 394 to 416 ms | table 6 | table |
-| E6 | `make reproduce` builds each figure again from the raw data in a new clone, on a second machine | 8, method | log of the second machine |
+| E6 | `make reproduce` builds each figure again from the raw data in a new clone, on a second machine. The same machine measures a short E1: 28 delays, 3 runs for each one (section 18) | 8, method | log of the second machine, table |
 | E7 | Only RX2 (`rx_window = 2`), `R` = 1 s: `d` from 0 to 1000 ms, steps of 100 ms, and steps of 2 ms from 790 to 820 ms | | figure, data |
 | E8 | Load and window: 10 and 50 devices with only RX1 at 100 ms, and with RX2 at SF9 (`rx2_dr = 3`) at 100 and 380 ms, compared with E3 | | figure, data |
 | E9 | RX1 delay `R` = 5 s only in the devices (F14): `d` = 250, 350 and 500 ms, and steps of 5 ms from 290 to 320 ms and from 392 to 412 ms | | table |
@@ -1008,3 +1008,20 @@ of a run.
 
 As for E17: the five runs of a delay together, without the first 5 uplinks of each run, against the range
 of a campaign.
+
+## 18. The second machine (E6)
+
+The limits of E1 come from one computer. Its processor and its disk change `p`, the time of the server. So the
+numbers of the published prediction are for this computer only. The equation of section 7 is for each computer: with
+its own `p`, it must give the limits that it measures.
+
+E6 is a short E1 on a second computer, with the same programs and the same versions of the server: `d` = 0, 200 and
+500 ms, steps of 5 ms from 265 to 340 ms and from 380 to 420 ms, 3 runs of 50 uplinks for each delay: 84 runs, about
+3 hours. The steps are correct for `p` from 300 to 400 ms.
+
+Rule, fixed before the first run: the limit of each window comes from an interpolation, as in section 7, rule 2. The
+equation is confirmed if the difference is 4 ms or less for RX1, and 2 ms or less for RX1 or RX2. The tolerance is
+larger than for E1, because there are fewer runs: in 6000 simulated campaigns with the runs of `e0`, 95 % of the
+differences were below 3.2 ms and 1.6 ms.
+
+`bench/second_machine.py` writes the table of the two machines: `data/e6/limits.csv`.

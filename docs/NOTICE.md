@@ -15,7 +15,7 @@ make
 ```
 
 Le programme est `build/downlinkscope`. Il n'a pas besoin d'installation.
-`make test` lance les tests, sans droits d'administrateur.
+`make test` lance les tests, sans droits d'administrateur. Il a aussi besoin de `python3` et de `jq`.
 
 ## 2. Premier essai, sans réseau
 

@@ -68,6 +68,13 @@ class DataSums(unittest.TestCase):
         self.write("data/e1/big.pcap", "x")
         self.program("--check")
 
+    def test_archive(self):
+        """The files of an archive, without git: the same check."""
+        shutil.rmtree(self.root / ".git")
+        self.assertIn("5 files", self.program("--check"))
+        self.write("data/e2/new.csv", "x")
+        self.assertIn("new: data/e2/new.csv", self.program("--check", code=1))
+
     def test_new_results(self):
         """After a night: new runs, a longer runs.csv and new tables."""
         for name in ("data/e1/runs/b.tool.csv", "data/e1/runs.csv", "data/e1/points.csv", "data/prediction-e1.csv", "data/e4/runs/c.json"):

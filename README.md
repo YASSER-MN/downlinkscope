@@ -29,7 +29,7 @@ Linux (tested on Debian 13), a C11 compiler, GNU Make, `pkg-config`,
 `clang-tidy`, `cppcheck` and `shellcheck`.
 
 ```sh
-sudo apt install build-essential pkg-config libpcap-dev libssl-dev \
+sudo apt install build-essential pkg-config libpcap-dev libssl-dev jq \
   clang clang-tidy clang-format cppcheck shellcheck
 ```
 

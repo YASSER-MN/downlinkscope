@@ -8,8 +8,8 @@ A raw result never changes: if one is changed or gone, the first form writes not
 exit code 1. The tables can change, because a program makes them again from the raw results: runs.csv
 gets longer with each night, and points.csv, limits.csv, causes.csv, secondary.csv and the predictions follow.
 
-The files are those that git has, and the new ones that it does not ignore. 'sha256sum --check
-data/SHA256SUMS' does a part of the check without this program: it does not see a new file.
+The files are those that git has, and the new ones that it does not ignore. In an archive without git: all the files.
+'sha256sum --check data/SHA256SUMS' does a part of the check without this program: it does not see a new file.
 """
 
 import argparse
@@ -25,12 +25,17 @@ TABLE = re.compile(r"data/(prediction-[^/]*\.csv|[^/]+/(runs|points|limits|cause
 LINE = re.compile(r"([0-9a-f]{64})  (data/.+)")
 
 
+def names() -> list[str]:
+    if not (ROOT / ".git").exists():
+        return [path.relative_to(ROOT).as_posix() for path in (ROOT / "data").rglob("*")]
+    command = ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "data"]
+    return subprocess.run(command, check=True, capture_output=True, text=True, cwd=ROOT).stdout.split("\0")
+
+
 def current() -> dict[str, str]:
     """{name: checksum} of the files that exist now."""
-    command = ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "data"]
-    names = subprocess.run(command, check=True, capture_output=True, text=True, cwd=ROOT).stdout.split("\0")
     # A file that git knows, and that is not on the disk, is a file that is gone.
-    paths = {name: ROOT / name for name in names if name and name != SUMS}
+    paths = {name: ROOT / name for name in names() if name and name != SUMS}
     return {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in sorted(paths.items()) if path.is_file()}
 
 

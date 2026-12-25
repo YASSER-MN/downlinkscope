@@ -26,6 +26,7 @@ import analyse  # noqa: E402
 import causes  # noqa: E402
 import model  # noqa: E402
 import plan  # noqa: E402
+import second_machine  # noqa: E402
 
 DATA = ROOT / "data"
 VENV = ROOT / "bench/.venv/bin/python"
@@ -139,15 +140,18 @@ class Campaign(unittest.TestCase):
         names = ["delay_ms", *(f"{window}{part}_pct" for window in ("rx1", "rx2") for part in ("", "_low", "_high")), "lost_pct"]
         lines = [[delay, *model.prediction(runs, delay * 1000, self.TIMES)] for delay in delays]
         self.write("prediction-e1.csv", [dict(zip(names, line, strict=True)) for line in lines])
+        self.write("e1/runs.csv", self.runs(delays, 5, shift, gateway))
+
+    def runs(self, delays, repetitions, shift, gateway):
         rows = []
         for delay in delays:
-            for number in range(5):
+            for number in range(repetitions):
                 samples = self.samples(50, self.P + shift + round(self.generator.gauss(0, 3_000)))
                 counts = model.shares(samples, delay * 1000, gateway)
                 rows.append({"run": f"d{delay}-{number}", "delay_ms": delay, "uplinks": 50, "radio_busy": 0,
                              "p_50_ms": model.median(samples) / 1000,
                              **dict(zip(("RX1", "RX2", "LOST"), counts, strict=True)), "NO_ORDER": 0})  # fmt: skip
-        self.write("e1/runs.csv", rows)
+        return rows
 
     def test_correct_prediction(self):
         self.campaign()
@@ -179,6 +183,42 @@ class Campaign(unittest.TestCase):
         for line, difference in zip(self.run_analysis("e1"), (-5, -2.5), strict=True):
             self.assertEqual(line["equation_confirmed"], "0")
             self.assertAlmostEqual(float(line["equation_difference_ms"]), difference, delta=1.5)
+
+    def second(self, shift, lead_time=42_500, delays=None):
+        """e6: the exit code, and the lines of data/e6/limits.csv, after e1 on the first machine."""
+        self.campaign()
+        self.run_analysis("e1")
+        gateway = dataclasses.replace(self.TIMES, lead_time=lead_time)
+        self.write("e6/runs.csv", self.runs(delays or plan.CAMPAIGNS["e6"]["delay_ms"], 3, shift, gateway))
+        errors = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):
+            sys.argv = ["second_machine.py", "--data", str(self.folder)]
+            code = second_machine.main()
+        path = self.folder / "e6/limits.csv"
+        return code, analyse.read_csv(path) if path.exists() else [], errors.getvalue()
+
+    def test_second_machine(self):
+        """Its server is 30 ms slower. The equation gives its limits, and the line of the first machine does not change."""
+        code, lines, _ = self.second(shift=30_000)
+        self.assertEqual([(line["machine"], line["window"]) for line in lines],
+                         [("first", "RX1"), ("first", "in_time"), ("second", "RX1"), ("second", "in_time")])  # fmt: skip
+        first = analyse.read_csv(self.folder / "e1/limits.csv")
+        self.assertEqual([line["limit_ms"] for line in lines[:2]], [line["limit_ms"] for line in first])
+        # (1000 - 42.5 - 0.8 - 0.8 - 370) / 2 and (2000 - 42.5 - 0.8 - 1.6 - 370 - 1.6) / 4
+        self.assertAlmostEqual(float(lines[2]["limit_ms"]), 292.95, delta=3)
+        self.assertAlmostEqual(float(lines[3]["limit_ms"]), 395.875, delta=2)
+        self.assertAlmostEqual(float(lines[2]["p_ms"]), 370, delta=2)
+        self.assertEqual((code, [line["equation_confirmed"] for line in lines]), (0, ["1"] * 4))
+
+    def test_second_machine_with_another_gateway(self):
+        """20 ms more than the equation says: a result, and no error."""
+        code, lines, _ = self.second(shift=0, lead_time=62_500)
+        self.assertEqual((code, [line["equation_confirmed"] for line in lines]), (0, ["1", "1", "0", "0"]))
+
+    def test_second_machine_without_a_limit(self):
+        code, lines, errors = self.second(shift=0, delays=[0, 100, 200])
+        self.assertEqual((code, lines), (2, []))
+        self.assertIn("RX1 does not cross 50 %", errors)
 
     def test_loss(self):
         rows = [{"run": f"a{number}", "delay_ms": 380, "loss_pct": 10, "uplinks": 50, "radio_busy": 0,

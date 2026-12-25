@@ -106,6 +106,7 @@ reproduce: predictions
 	@set -e; for f in data/*/runs.csv; do n=$$(basename $$(dirname $$f)); \
 	  case $$n in e0|e0-tts) continue;; esac; echo "== $$n"; \
 	  if [ $$n = e18 ]; then python3 bench/elora/experiment.py --table data/e18; \
+	  elif [ $$n = e6 ]; then python3 bench/second_machine.py; python3 bench/causes.py data/e6; \
 	  else python3 bench/analyse.py $$n; python3 bench/causes.py data/$$n; fi; done
 	bench/.venv/bin/python bench/figures.py
 
@@ -120,6 +121,7 @@ check-data:
 # Unit tests, then the Python tools of the bench, then the program of the same
 # build from outside.
 test: $(TEST_BIN) $(TARGET) $(GATEWAY_LIB)
+	@for p in python3 jq; do command -v $$p >/dev/null || { echo "make test needs the program $$p"; exit 1; }; done
 	@set -e; for t in $(TEST_BIN); do echo "== $$t"; $$t; done
 	DLS_PROGRAM=$(TARGET) python3 tests/bench/test_bench.py
 	python3 tests/bench/test_queue.py

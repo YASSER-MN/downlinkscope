@@ -56,6 +56,7 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 | `predict.sh` | makes all the files `data/prediction-*.csv` again |
 | `analyse.py` | compares the runs of an experiment with its published prediction |
 | `causes.py` | counts the answers of the gateway for each setting: `data/NAME/causes.csv` (`make reproduce`) |
+| `second_machine.sh`, `second_machine.py` | the same work on another computer, and the limits of the two computers in one table (E6) |
 | `secondary.py` | measures from the capture how much time the gateway really needs, and the two limits again (`secondary.py data/e1`) |
 | `figures.py` | figures of the report, from `data/` (`make reproduce`) |
 | `plan.py` | list of the runs of a campaign, in `campaigns/` |
@@ -320,6 +321,30 @@ bench/tts.sh down
 - `downlinkscope` captures live, on the side of the gateway, with `-m 32.5`: ELoRa has the queue of the older gateway (F28).
 - `campaign.py` and `analyse.py` do not know these runs. `elora/experiment.py` checks them, and
   `make reproduce` makes `data/e18/points.csv` again with it.
+
+### Second machine
+
+Experiment E6 (specification, section 18) repeats the work on another computer. One script does all the steps, in a new clone,
+as a normal user. Debian 13 or Ubuntu 24.04:
+
+```sh
+sudo apt install build-essential pkg-config libpcap-dev libssl-dev python3-venv jq git
+git clone https://github.com/YASSER-MN/downlinkscope && cd downlinkscope
+bash bench/second_machine.sh check      # 5 minutes, no Docker, no root rights
+```
+
+`check` builds the program, starts the tests, and makes the predictions, the tables and the figures again. Expected:
+`check: PASS`. Each file of `data/` is then the same, byte for byte.
+
+```sh
+sudo apt install tcpdump iproute2 iputils-ping openssl tmux      # and Docker Engine with its Compose plugin
+tmux                                    # the measurement continues if the connection to the computer ends
+bash bench/second_machine.sh measure    # about 3 hours. It asks for the password of sudo one time
+```
+
+`measure` starts the bench, measures 10 uplinks at 0 ms and 10 at 380 ms, then the 84 runs of `e6`. At the end it prints the
+limits of the two computers and the limits of the equation, and it writes `results/second-machine/e6.tar.gz`. After a stop, the
+same command continues. `measure 2` stops after two runs: a trial.
 
 ### Slow program of the gateway
 
