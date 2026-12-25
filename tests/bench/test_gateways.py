@@ -32,8 +32,11 @@ PROGRAM = ROOT / os.environ.get("DLS_PROGRAM", "build/downlinkscope")
 sys.path.insert(0, str(ROOT / "bench"))
 sys.dont_write_bytecode = True
 
+import event_bytes  # noqa: E402
 import refsim  # noqa: E402
+import settings  # noqa: E402
 import test_queue  # noqa: E402
+import validate  # noqa: E402
 
 FIRST, SECOND, SERVER = "10.10.1.2", "10.10.1.3", "10.10.2.2"
 EUI, EUI2 = "d15c000000000001", "d15c000000000002"
@@ -86,6 +89,8 @@ class World:
         self.tokens = itertools.count(0x1000)
         self.sent = []
         self.second_orders = {}
+        self.events_text = ""  # what a client of the broker writes (bench.sh events)
+        self.statuses = {}  # token: gateway and answers of an order
         self.copies = {}  # frame: time of the first copy, copies
 
     # The modules
@@ -130,10 +135,16 @@ class World:
             self.answer(endpoint, b"\x02" + token + bytes([refsim.PUSH_ACK]))
             for rxpk in json.loads(data[12:]).get("rxpk", []):
                 self.uplink(endpoint, rxpk)
-        elif kind == refsim.TX_ACK and data[12:]:
+        elif kind == refsim.TX_ACK:
+            error = json.loads(data[12:])["txpk_ack"]["error"] if data[12:] else "NONE"
+            statuses = self.statuses[token]
+            statuses.append(validate.STATUSES.index(error))
             second = self.second_orders.pop(token, None)
-            if second is not None:
+            if error != "NONE" and second is not None:
                 self.after(1 * MS, lambda: self.answer(endpoint, second))
+            else:  # the end: a window without an order has the status 0
+                answers = (statuses + [0])[:2]
+                self.events_text += event_bytes.ack(int.from_bytes(token, "big"), *answers, gateway=data[4:12].hex())
 
     def uplink(self, endpoint, rxpk):
         if not self.counter_check and self.ns - self.copies.get(rxpk["data"], (self.ns,))[0] > 400 * MS:
@@ -145,7 +156,11 @@ class World:
             self.after(self.P_MS * MS, lambda: self.order(*max(copies, key=lambda copy: copy[1]["lsnr"])))
 
     def order(self, endpoint, rxpk):
-        token = next(self.tokens).to_bytes(2, "big")
+        number = next(self.tokens)
+        token = number.to_bytes(2, "big")
+        self.statuses[token] = []
+        gateway = {FIRST: EUI, SECOND: EUI2}[endpoint.source]
+        self.events_text += event_bytes.down(number, rxpk["tmst"], gateway=gateway)
         # An ACK: type, address of the device, ACK bit, counter, signature
         frame = b"\x60" + base64.b64decode(rxpk["data"])[1:5] + b"\x20" + token + bytes(4)
         first, second = (
@@ -530,6 +545,194 @@ class Repeated(unittest.TestCase):
             with self.subTest(options=options), self.assertRaises(SystemExit) as stop:
                 run_program(World({FIRST: 0}), *options)
             self.assertEqual(stop.exception.code, 2)
+
+
+class Compared(unittest.TestCase):
+    """validate.check_run() for complete runs with the new options: the tool, the log and the events agree."""
+
+    TWO = ("--second-gateway", EUI2, "--signal=-1,8")
+
+    def files(self, world, *options, env=None, devices=8):
+        """The files of a run, as run.sh writes them. env: what is not the same as for one gateway."""
+        folder = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        base = folder / "a"
+        log, packets = run_program(world, *options, devices=devices)
+        write_capture(world, folder / "a.pcap")
+        subprocess.run([PROGRAM, "-r", folder / "a.pcap", "-o", folder / "a.tool.csv"], check=True, capture_output=True)
+        for suffix, text in ((".gateway.csv", log), (".packets.csv", packets), (".events.txt", world.events_text)):
+            (folder / f"a{suffix}").write_text(text, encoding="ascii")
+
+        def round_trip(address):
+            value = world.up_ms[address] + world.down_ms[address]
+            return {"min": value, "avg": value, "max": value, "mdev": 0}
+
+        content = {"delay_ms": world.up_ms[FIRST], "loss_pct": 0, "uplinks": 20, "rx1_delay_s": 1, "round_trip_ms": round_trip(FIRST)}
+        if SECOND in world.up_ms:
+            content |= {"second_delay_ms": world.up_ms[SECOND], "second_round_trip_ms": round_trip(SECOND)}
+        (folder / "a.json").write_text(json.dumps(content | (env or {})), encoding="ascii")
+        return base
+
+    def run_two(self, fast_ms, slow_ms, *options, env=None):
+        world = World({FIRST: fast_ms, SECOND: slow_ms})
+        return self.files(world, "--count", 20, "--gap", 2.2, *self.TWO, *options, env=env)
+
+    def good(self, base):
+        line, differences, details = validate.check_run(base, PROGRAM)
+        self.assertEqual(differences, {"packets": [], "uplinks": [], "events": []})
+        self.assertIsNone(details["token_case"])
+        self.assertEqual((line["events_missing"], line["malformed"], line["clock_spread_us"]), (0, 0, 0))
+        return line
+
+    def change(self, base, suffix, old, new):
+        path = base.with_name(f"a{suffix}")
+        text = path.read_text(encoding="ascii")
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new, 1), encoding="ascii")
+
+    def differences(self, base):
+        return {name: found for name, found in validate.check_run(base, PROGRAM)[1].items() if found}
+
+    def test_two_gateways(self):
+        """p is the time of the server alone, also if the order takes another way than the first copy."""
+        for fast, slow, expected in ((50, 240, "RX1"), (50, 260, "RX1"), (290, 330, "RX2"), (290, 500, "RX1"), (290, 480, "LOST")):
+            with self.subTest(fast=fast, slow=slow):
+                line = self.good(self.run_two(fast, slow))
+                self.assertEqual((line["uplinks"], line[expected], line["COPY"], line["not_received"]), (40, 20, 20, 0))
+                self.assertEqual((line["p_min_ms"], line["p_max_ms"]), ("340.000", "340.000"))
+                self.assertIn((line["p2_min_ms"], line["p2_max_ms"]), {("1.000", "1.000"), ("", "")})
+                self.assertEqual(line["lead_max_us"] == "", False)
+
+    def test_one_gateway(self):
+        line = self.good(self.files(World({FIRST: 380}), "--count", 20, "--gap", 2.2))
+        self.assertEqual((line["RX2"], line["COPY"], line["not_received"], line["p_50_ms"]), (20, 0, 0, "340.000"))
+
+    def test_two_directions(self):
+        """The first order crosses each direction one time, and the round trip is their sum."""
+        line = self.good(self.files(World({FIRST: 100}, {FIRST: 510}), "--count", 20, "--gap", 2.2))
+        self.assertEqual((line["RX1"] + line["RX2"], line["p_50_ms"]), (20, "340.000"))
+
+    def test_half_duplex(self):
+        """The tool cannot see an uplink that the gateway did not hear, and this is not a difference."""
+        world = World({FIRST: 380})
+        base = self.files(world, "--half-duplex", "--count", 40, "--gap", 0.7, env={"uplinks": 40, "half_duplex": 1})
+        line = self.good(base)
+        self.assertGreater(line["not_received"], 15)
+        self.assertEqual(line["uplinks"] + line["not_received"], 40)
+        self.change(base, ".gateway.csv", "NOT_RECEIVED", "NO_ORDER")
+        self.assertIn("uplinks", self.differences(base))
+
+    def test_half_duplex_without_the_option(self):
+        base = self.files(World({FIRST: 380}), "--half-duplex", "--count", 40, "--gap", 0.7, env={"uplinks": 40})
+        self.assertIn("NOT_RECEIVED", self.differences(base)["uplinks"][-1])
+
+    def test_repeated_frame(self):
+        for check, results in ((True, (20, 20)), (False, (40, 0))):
+            world = World({FIRST: 100}, counter_check=check)
+            options = ("--count", 20, "--gap", 2.2, "--repeat", 1, "--repeat-after", 3)
+            line = self.good(self.files(world, *options, env={"repeat": 1, "repeat_after_s": 3}))
+            self.assertEqual((line["uplinks"], line["RX1"], line["NO_ORDER"], line["COPY"]), (40, *results, 0))
+
+    def test_everything(self):
+        """Both gateways hear each frame, and one answers at SF12. This one does not hear the repetition after 3.1 s,
+        so the other one has the only copy, and no order."""
+        world = World({FIRST: 380, SECOND: 390})
+        options = ("--count", 20, "--gap", 5, "--half-duplex", "--stat", "--repeat", 1, "--repeat-after", 3.1, *self.TWO)
+        line = self.good(self.files(world, *options, env={"repeat": 1, "repeat_after_s": 3.1, "half_duplex": 1}))
+        self.assertEqual((line["uplinks"], line["not_received"]), (60, 20))
+        self.assertEqual((line["RX2"], line["NO_ORDER"], line["COPY"]), (20, 20, 20))
+
+    def test_no_copy_with_an_answer(self):
+        """The repetition gets no second answer. The first copy keeps NO_ORDER, the other one is a COPY."""
+        world = World({FIRST: 50, SECOND: 60})
+        options = ("--count", 20, "--gap", 5, "--repeat", 1, "--repeat-after", 3, *self.TWO)
+        line = self.good(self.files(world, *options, env={"repeat": 1, "repeat_after_s": 3}))
+        self.assertEqual((line["uplinks"], line["RX1"], line["NO_ORDER"], line["COPY"]), (80, 20, 20, 40))
+
+    def test_wrong_class_of_a_copy(self):
+        """The rule of section 13 is calculated again from the log."""
+        base = self.run_two(290, 330)
+        self.change(base, ".tool.csv", ",COPY,", ",NO_ORDER,")
+        self.assertEqual(list(self.differences(base)), ["uplinks"])
+        base = self.run_two(290, 330)
+        self.change(base, ".gateway.csv", ",RX2,TOO_LATE,NONE,", ",LOST,TOO_LATE,TOO_LATE,")
+        self.assertIn("uplinks", self.differences(base))
+
+    def test_wrong_gateway(self):
+        """The same tmst and the same answers, but at the other gateway."""
+        base = self.run_two(290, 330)
+        self.change(base, ".events.txt", f"gateway/{EUI2}/command", f"gateway/{EUI}/command")
+        self.assertEqual(list(self.differences(base)), ["events"])
+        base = self.run_two(290, 330)
+        self.change(base, ".events.txt", f"gateway/{EUI2}/event", f"gateway/{EUI}/event")
+        self.assertEqual(self.differences(base).keys(), {"events"})
+        base = self.run_two(290, 330)
+        self.change(base, ".packets.csv", f",{EUI2}\n", f",{EUI}\n")
+        self.assertEqual(list(self.differences(base)), ["packets"])
+
+    def test_missing_copies(self):
+        base = self.run_two(290, 330)
+        path = base.with_name("a.gateway.csv")
+        lines = path.read_text(encoding="ascii").splitlines()
+        path.write_text("\n".join(line for line in lines if not line.endswith(EUI2)) + "\n", encoding="ascii")
+        self.assertIn("the run has 40 uplinks", self.differences(base)["uplinks"][-1])
+
+    def test_radio_of_each_gateway(self):
+        """Each gateway has its own busy radio, and the number of the boundary cases is the sum."""
+        world = World({FIRST: 380, SECOND: 385})
+        line = self.good(self.files(world, "--count", 40, "--gap", 0.7, "--second-gateway", EUI2, env={"uplinks": 40}))
+        self.assertGreater(line["radio_busy"], 10)
+        self.assertEqual(line["radio_busy"] + line["sent"], 40)
+
+    def test_settings_of_the_capture(self):
+        """The order belongs to the copy of its gateway: the other copy has another counter."""
+        base = self.run_two(290, 330)
+        packets = validate.check_run(base, PROGRAM)[2]["packets"]
+        self.assertEqual(settings.orders_of_capture(packets), {(1.0, 7): 20, (2.0, 12): 20})
+
+    def test_bridge_on_the_gateway(self):
+        """The refusal does not cross the link, so p2 has no round trip in it."""
+        world = World({FIRST: 0})
+        world.P_MS = 970  # the order for RX1 is late
+        base = self.files(world, "--count", 20, "--gap", 2.2)
+        env = base.with_name("a.json")
+        content = json.loads(env.read_text(encoding="ascii"))
+        for bridge, p2 in (({}, "-599.000"), ({"bridge": "gateway"}, "1.000")):
+            env.write_text(json.dumps(content | {"round_trip_ms": {"avg": 600}} | bridge), encoding="ascii")
+            self.assertEqual(validate.check_run(base, PROGRAM)[0]["p2_50_ms"], p2)
+
+
+class TokensOfTwoGateways(unittest.TestCase):
+    """Fact F16 with two gateways: the bridge has one list of tokens for all of them."""
+
+    ROUND_TRIPS = {EUI: 100_000, EUI2: 700_000}
+
+    def packets(self, *lines):
+        addresses = {EUI: f"{FIRST}:40000", EUI2: f"{SECOND}:40001"}
+        text = "".join(f"   0.{number:06} PULL_DATA {address} > {SERVER}:1700 token=0000 gw={eui}\n"
+                       for number, (eui, address) in enumerate(addresses.items()))  # fmt: skip
+        for time, kind, eui, more in lines:
+            ways = (f"{SERVER}:1700", addresses[eui]) if kind == "PULL_RESP" else (addresses[eui], f"{SERVER}:1700")
+            text += f"{time:11.6f} {kind:9} {ways[0]} > {ways[1]} token={more}\n"
+        return validate.read_verbose(text)
+
+    def case(self, second_order, round_trips=None):
+        packets = self.packets(
+            (1.0, "PUSH_DATA", EUI, f"0001 gw={EUI} rxpk=0 addr=00d15000 fcnt=1 tmst=1000"),
+            (1.1, "PUSH_DATA", EUI2, f"0001 gw={EUI2} rxpk=0 addr=00d15001 fcnt=2 tmst=1000"),
+            (1.5, "PULL_RESP", EUI, "8959 txpk addr=00d15000 tmst=1001000"),
+            (1.6, "TX_ACK", EUI, f"8959 gw={EUI} error=NONE"),
+            (second_order, "PULL_RESP", EUI2, "8959 txpk addr=00d15001 tmst=1001000"),
+        )
+        found = {"packets": [], "uplinks": [], "events": [f"uplink with tmst 1000 of {EUI2}: class: event 'RX1', tool 'LOST'"]}
+        return validate.token_case(packets, found, 1, self.ROUND_TRIPS if round_trips is None else round_trips)
+
+    def test_same_token(self):
+        """The TX_ACK needs 50 ms to the bridge, and the other order needed 350 ms from it: 400 ms together."""
+        self.assertEqual(self.case(1.999), "token case (F16): the token 8959 for 00d15000/1 and 00d15001/2")
+        self.assertIsNone(self.case(2.001))
+
+    def test_bridge_on_the_gateway(self):
+        self.assertIsNone(self.case(1.7, 0))
 
 
 if __name__ == "__main__":

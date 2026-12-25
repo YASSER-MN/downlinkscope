@@ -16,6 +16,10 @@ Usage: validate.py results/<time>-validate [--tool build/downlinkscope]
      bridge are those of the tool. ChirpStack and the bridge are the work of other people.
   D  numbers without a verdict: clocks, p and p2.
 
+With two gateways, the log has a column "gateway", and each one is compared alone: its counter, its radio and
+its datagrams. The class COPY (specification, section 13) is calculated again from the log. An uplink that a
+half-duplex gateway did not hear is only in the log (NOT_RECEIVED).
+
 The result is a table on the standard output, and the file validation.csv in the
 folder. Exit code: 0 no difference, 1 a difference in A to C, 2 an error.
 B and C read the stored file NAME.tool.csv; only A starts the program of --tool.
@@ -32,16 +36,21 @@ import pathlib
 import re
 import subprocess
 import sys
+import typing
 from collections.abc import Iterator
 
 from measures import (
+    GATEWAYS,
+    RoundTrip,
     clock_spread_us,
     five_numbers,
     lead_differences_us,
     number_columns,
+    of_gateway,
     p2_samples_us,
     p_samples_us,
     read_csv,
+    round_trips_us,
     to_us,
 )
 
@@ -63,17 +72,23 @@ FIRST_LOOK_US, LAST_LOOK_US, TOOL_LOOK_US = 40_000, 30_000, 35_000
 
 
 def read_verbose(text: str) -> list[dict]:
-    """The output of -v. A line without a token keeps its text, so it is a difference."""
+    """The output of -v. A line without a token keeps its text, so it is a difference. Only the datagrams of a
+    gateway have its EUI ("gw="): its address gives the EUI of the others."""
     packets = []
+    gateways: dict[str, str] = {}  # address and port: EUI
     for line in text.splitlines():
-        match = re.fullmatch(r" *(-?\d+\.\d{6}) ([A-Z_]+) +\S+ > (\S+) token=([0-9a-f]{4})( .*)?", line)
+        match = re.fullmatch(r" *(-?\d+\.\d{6}) ([A-Z_]+) +(\S+) > (\S+) token=([0-9a-f]{4})( .*)?", line)
         if match:
-            direction = SENT if match[3].endswith(":1700") else RECEIVED
-            names = dict(re.findall(r"(\w+)=(\S+)", match[5] or ""))
-            packet = {"direction": direction, "type": match[2], "token": match[4]}
+            direction = SENT if match[4].endswith(":1700") else RECEIVED
+            address = match[3] if direction == SENT else match[4]
+            names = dict(re.findall(r"(\w+)=(\S+)", match[6] or ""))
+            if direction == SENT and "gw" in names:
+                gateways[address] = names["gw"]
+            packet = {"direction": direction, "type": match[2], "token": match[5], "gateway": gateways.get(address, "")}
             packets.append(packet | {"time_us": to_us(match[1] + "e3"), "fields": names})
         else:
-            packets.append({"direction": RECEIVED, "type": line.strip(), "token": "", "time_us": 0, "fields": {}})
+            packet = {"direction": RECEIVED, "type": line.strip(), "token": "", "gateway": ""}
+            packets.append(packet | {"time_us": 0, "fields": {}})
     return packets
 
 
@@ -212,19 +227,42 @@ def read_events(text: str, rx1_delay_s: int) -> tuple[dict[int, int], list[tuple
     return orders, answers
 
 
+def read_event_gateways(text: str) -> tuple[dict[int, str], list[str]]:
+    """The gateways in the topics of the same file: {downlink: EUI}, and one EUI for each answer."""
+    orders, answers = {}, []
+    for line in text.splitlines():
+        match = re.match(r"\S+ \S+/gateway/([0-9a-f]{16})/(command/down|event/ack) (\S+)$", line)
+        if match and match[2] == "command/down":
+            orders[one(bytes.fromhex(match[3]), 3)] = match[1]
+        elif match:
+            answers.append(match[1])
+    return orders, answers
+
+
 # --- Comparisons ----------------------------------------------------------
+
+
+def by_gateway(*tables: list[dict]) -> Iterator[tuple[str, tuple[list[dict], ...]]]:
+    """The rows of each gateway. The first table is a log: without a column "gateway", it has only one gateway, and
+    the name is empty."""
+    if not tables[0] or "gateway" not in tables[0][0]:
+        yield "", tables
+        return
+    for name in sorted({row["gateway"] for rows in tables for row in rows}):
+        yield name, tuple([row for row in rows if row["gateway"] == name] for rows in tables)
 
 
 def compare_packets(log: list[dict], shown: list[dict]) -> list[str]:
     differences = [] if log and shown else ["no packets"]
-    for direction in (SENT, RECEIVED):
+    for (name, tables), direction in itertools.product(by_gateway(log, shown), (SENT, RECEIVED)):
         left, right = (
             [f"{packet['type']} {packet['token']}" for packet in packets if packet["direction"] == direction]
-            for packets in (log, shown)
+            for packets in tables
         )
+        gateway = f"the gateway {name}" if name else "the gateway"
         for number, (a, b) in enumerate(itertools.zip_longest(left, right, fillvalue="nothing"), 1):
             if a != b:
-                differences.append(f"datagram {number} that the gateway {direction}: log {a}, tool {b}")
+                differences.append(f"datagram {number} that {gateway} {direction}: log {a}, tool {b}")
     if len(log) != len(shown):
         differences.append(f"log {len(log)} datagrams, tool {len(shown)}")
     return differences
@@ -232,9 +270,34 @@ def compare_packets(log: list[dict], shown: list[dict]) -> list[str]:
 
 # Column of the gateway, column of the tool.
 COLUMNS = [
-    ("dev_addr", "dev_addr"), ("f_cnt", "f_cnt"), ("tmst", "tmst"), ("result", "class"),
+    ("dev_addr", "dev_addr"), ("f_cnt", "f_cnt"), ("tmst", "tmst"), ("class", "class"),
     ("error_rx1", "rx1_answer"), ("error_rx2", "rx2_answer"),
 ]  # fmt: skip
+CLASSES = ("RX1", "RX2", "LOST", "NO_ORDER")  # the best one first
+
+
+def received_rows(log: list[dict]) -> list[dict]:
+    """The uplinks that the gateways heard, with the class that the tool must have. The log has one line of each
+    gateway for each transmission, one after the other. The best result of the lines of a transmission is the class
+    of the frame, and the first line that has it keeps it. The others are a COPY (specification, section 13)."""
+    transmissions: list[list[dict]] = []
+    for row in log:
+        last = transmissions[-1] if transmissions else []
+        same = [other for other in last if (other["dev_addr"], other["f_cnt"]) == (row["dev_addr"], row["f_cnt"])]
+        if not same or "gateway" not in row or any(other["gateway"] == row["gateway"] for other in same):
+            transmissions.append([])
+        transmissions[-1].append(row)
+    found = []
+    for rows in transmissions:
+        heard = [row for row in rows if row["result"] != "NOT_RECEIVED"]
+        best = min(heard, key=lambda row: CLASSES.index(row["result"]), default=None)  # the first one if several
+        found += [row | {"class": row["result"] if row is best else "COPY"} for row in heard]
+    return found
+
+
+def expected_lines(env: dict) -> int:
+    """The number of lines in the log: each gateway, and each repetition of a frame."""
+    return env["uplinks"] * (2 if "second_delay_ms" in env else 1) * (1 + env.get("repeat", 0))
 
 
 def radio_of(row: dict) -> str:
@@ -255,7 +318,7 @@ def compare_radio(gateway: list[dict], tool: list[dict]) -> tuple[list[str], int
     for number, (left, right) in enumerate(zip(gateway, tool, strict=False), 1):
         if number > 1:
             ticks += (int(left["tmst"]) - int(gateway[number - 2]["tmst"])) % 2**32
-        if left["result"] in ("RX1", "RX2") and left["result"] == right["class"]:
+        if left["result"] in ("RX1", "RX2") and right["class"] in (left["result"], "COPY"):
             window = 1_000_000 if left["result"] == "RX2" else 0
             starts = ticks + window, to_us(right["time_s"] + "e3") + window
             orders.append((*starts, number, int(left["airtime_us"]), left["radio"], right["radio_busy"] == "1"))
@@ -278,7 +341,16 @@ def compare_radio(gateway: list[dict], tool: list[dict]) -> tuple[list[str], int
     return [wrong[number] for number in sorted(wrong)], boundary
 
 
-def compare_uplinks(gateway: list[dict], tool: list[dict]) -> list[str]:
+def compare_uplinks(log: list[dict], tool: list[dict]) -> list[str]:
+    differences = []
+    for name, (left, right) in by_gateway(received_rows(log), tool):
+        found = compare_one_gateway(left, right)
+        differences += [f"gateway {name}: {text}" for text in found] if name else found
+    return differences
+
+
+def compare_one_gateway(gateway: list[dict], tool: list[dict]) -> list[str]:
+    """gateway: from received_rows()."""
     differences = [] if gateway and tool else ["no uplinks"]
     has_radio = bool(gateway) and "radio" in gateway[0]
     for number, (left, right) in enumerate(itertools.zip_longest(gateway, tool), 1):
@@ -294,19 +366,40 @@ def compare_uplinks(gateway: list[dict], tool: list[dict]) -> list[str]:
     return differences + (compare_radio(gateway, tool)[0] if has_radio else [])
 
 
+class Uplink(typing.NamedTuple):
+    """The counter of a gateway starts at any value, so tmst alone is not enough with two gateways."""
+
+    tmst: int
+    gateway: str = ""  # empty: the run has one gateway
+
+    def __str__(self) -> str:
+        return f"{self.tmst} of {self.gateway}" if self.gateway else str(self.tmst)
+
+
 def compare_events(
-    events: tuple[dict[int, int], list[tuple[int, str, dict[str, str]]]], tool: list[dict], loss_pct: float
-) -> list[str]:
-    """With loss, a TX_ACK or an order can be lost in the network. Then an event or an order is missing."""
-    orders, answers = events
+    events: tuple[dict[int, int], list[tuple[int, str, dict[str, str]]]], tool: list[dict], loss_pct: float,
+    gateways: tuple[dict[int, str], list[str]] | None = None,
+) -> list[str]:  # fmt: skip
+    """With loss, a TX_ACK or an order can be lost in the network. Then an event or an order is missing.
+    gateways: from read_event_gateways(), for a run with two gateways. An uplink is then its tmst and its EUI."""
+    answers = events[1]
+    names = gateways[0] if gateways else {}
+    orders = {number: Uplink(tmst, names.get(number, "")) for number, tmst in events[0].items()}
+
+    def uplink_of(row: dict) -> Uplink:
+        return Uplink(int(row["tmst"]), row["gateway"] if gateways else "")
+
     loss = loss_pct > 0
     differences = [] if answers and tool else ["no events or no uplinks"]
-    uplinks = {int(row["tmst"]): row for row in tool}
-    with_order = {int(row["tmst"]) for row in tool if row["rx1_answer"] or row["rx2_answer"]}
+    uplinks = {uplink_of(row): row for row in tool}
+    with_order = {uplink_of(row) for row in tool if row["rx1_answer"] or row["rx2_answer"]}
     commanded = set(orders.values())
     answered = {orders[number] for number, _, _ in answers}
     if len(uplinks) != len(tool):
         differences.append(f"{len(tool)} uplinks with {len(uplinks)} values of tmst")
+    for (number, _, _), eui in zip(answers, gateways[1] if gateways else [], strict=bool(gateways)):
+        if eui != orders[number].gateway:
+            differences.append(f"uplink with tmst {orders[number]}: the answer came from the gateway {eui}")
 
     for number, expected, texts in answers:
         row = uplinks.get(orders[number])
@@ -342,39 +435,45 @@ def compare_events(
 
 
 def token_case(
-    packets: list[dict], differences: dict[str, list[str]], rx1_delay_s: int, round_trip_us: int
+    packets: list[dict], differences: dict[str, list[str]], rx1_delay_s: int, round_trip_us: RoundTrip
 ) -> str | None:
     """Do two open orders with one token explain all the differences? Then the gateway bridge gave the
     answer of one order to the other one (fact F16), and the tool is not the cause. The run is
     not good in each case. packets: from read_verbose(). The result: the reason, or None.
 
     An order is open at the bridge until its last TX_ACK arrives there. The capture is at the gateway, so
-    the next order was sent before this moment if it comes less than one round trip after the TX_ACK."""
+    the next order was sent before this moment if it comes less than one round trip after the TX_ACK. The
+    bridge has one list of tokens for all the gateways: the TX_ACK takes one direction of its gateway, and
+    the order one direction of the other gateway."""
     if not differences["events"] or any(found for name, found in differences.items() if name != "events"):
         return None
     wrong = set()
     for text in differences["events"]:
-        match = re.match(r"uplink with tmst (\d+): ", text)
+        match = re.match(r"uplink with tmst (\d+)(?: of ([0-9a-f]{16}))?: ", text)
         if match is None:
             return None
-        wrong.add(int(match[1]))
-    names: dict[int, str] = {}  # tmst of an uplink: device and counter
-    open_orders: dict[str, dict[int, list[int]]] = {}  # token: {uplink: [first order, last order or answer]}
+        wrong.add(Uplink(int(match[1]), match[2] or ""))
+    has_names = isinstance(round_trip_us, dict) or any(uplink.gateway for uplink in wrong)
+    names: dict[Uplink, str] = {}  # device and counter
+    open_orders: dict[str, dict[Uplink, list[int]]] = {}  # token: {uplink: [first order, last order or answer]}
     for packet in packets:
         fields, token, time = packet["fields"], packet["token"], packet["time_us"]
+        gateway = packet["gateway"] if has_names else ""
         if packet["type"] == "PUSH_DATA" and "addr" in fields:
-            names[int(fields["tmst"])] = f"{fields['addr']}/{fields['fcnt']}"
+            names[Uplink(int(fields["tmst"]), gateway)] = f"{fields['addr']}/{fields['fcnt']}"
         elif packet["type"] == "PULL_RESP" and fields.get("tmst", "none") != "none":
             for delay in (rx1_delay_s, rx1_delay_s + 1):
-                uplink = (int(fields["tmst"]) - delay * 10**6) % 2**32
+                uplink = Uplink((int(fields["tmst"]) - delay * 10**6) % 2**32, gateway)
                 if uplink in names:
                     open_orders.setdefault(token, {}).setdefault(uplink, [time, time])[1] = time
-        elif packet["type"] == "TX_ACK" and token in open_orders:
-            last = max(open_orders[token].values(), key=lambda times: times[1])
-            last[1] = time
+        elif packet["type"] == "TX_ACK":
+            own = [times for uplink, times in open_orders.get(token, {}).items() if uplink.gateway == gateway]
+            if own:
+                max(own, key=lambda times: times[1])[1] = time
     for token, uplinks in open_orders.items():
         for left, right in itertools.combinations(sorted(uplinks, key=lambda uplink: uplinks[uplink]), 2):
-            if wrong <= {left, right} and uplinks[right][0] - uplinks[left][1] < round_trip_us:
+            way = (of_gateway(round_trip_us, left.gateway) + of_gateway(round_trip_us, right.gateway)) // 2
+            if wrong <= {left, right} and uplinks[right][0] - uplinks[left][1] < way:
                 return f"token case (F16): the token {token} for {names[left]} and {names[right]}"
     return None
 
@@ -396,40 +495,46 @@ def check_run(base: pathlib.Path, program: pathlib.Path) -> tuple[dict, dict[str
     events = read_events(events_text, env["rx1_delay_s"])
     log = read_csv(file(".packets.csv"))
     packets = read_verbose(verbose.stdout)
+    round_trip = round_trips_us(env)
+    refusal_way = 0 if env.get("bridge") == "gateway" else round_trip  # between the gateway and the bridge
 
     differences = {
         "packets": compare_packets(log, packets),
         "uplinks": compare_uplinks(gateway, tool),
-        "events": compare_events(events, tool, env["loss_pct"]),
+        "events": compare_events(events, tool, env["loss_pct"], read_event_gateways(events_text) if "second_delay_ms" in env else None),
     }
-    if len(gateway) != env["uplinks"]:
-        differences["uplinks"].append(f"the run has {env['uplinks']} uplinks, and the log {len(gateway)}")
+    if len(gateway) != expected_lines(env):
+        differences["uplinks"].append(f"the run has {expected_lines(env)} uplinks, and the log {len(gateway)}")
+    not_received = sum(row["result"] == "NOT_RECEIVED" for row in gateway)
+    if not_received > 0 and not env.get("half_duplex"):
+        differences["uplinks"].append(f"{not_received} uplinks with the result NOT_RECEIVED, and the gateway is not half-duplex")
 
-    round_trip = to_us(str(env["round_trip_ms"]["avg"]))
     classes = [row["class"] for row in tool]
     ends = [radio_of(row) for row in gateway]
-    differences_of_lead = lead_differences_us(gateway, tool)
+    pairs = [tables for _, tables in by_gateway(received_rows(gateway), tool)]
+    differences_of_lead = [value for tables in pairs for value in lead_differences_us(*tables)]
     leads = five_numbers(differences_of_lead) if differences_of_lead else [""] * 5
     line = {
         "run": base.name, "delay_ms": env["delay_ms"], "loss_pct": env["loss_pct"], "uplinks": len(tool),
         "datagrams": len(log), "events": len(events[1]),
-        "events_missing": sum(row["class"] != "NO_ORDER" for row in tool) - len(events[1]),
-        **{name: classes.count(name) for name in ("RX1", "RX2", "LOST", "NO_ORDER")},
+        "events_missing": sum(bool(row["rx1_answer"] or row["rx2_answer"]) for row in tool) - len(events[1]),
+        **{name: classes.count(name) for name in (*CLASSES, "COPY")},
+        "not_received": not_received,
         "radio_busy": sum(row["radio_busy"] == "1" for row in tool),
         **{name.lower(): ends.count(name) for name in ("SENT", "OVERWRITTEN", "MISSED")},
-        "boundary": compare_radio(gateway, tool)[1] if gateway and "radio" in gateway[0] else 0,
+        "boundary": sum(compare_radio(*tables)[1] for tables in pairs) if gateway and "radio" in gateway[0] else 0,
         **{f"differences_{name}": len(found) for name, found in differences.items()},
         "malformed": malformed_count(verbose.stderr),
-        "round_trip_ms": f"{round_trip / 1000:.3f}",
+        "round_trip_ms": f"{of_gateway(round_trip, GATEWAYS[0]) / 1000:.3f}",
         "lead_min_us": leads[0], "lead_50_us": leads[2], "lead_max_us": leads[4],
-        "clock_spread_us": clock_spread_us(tool),
+        "clock_spread_us": max(clock_spread_us(rows) for _, rows in pairs),
         **number_columns("p", p_samples_us(tool, round_trip)),
-        **number_columns("p2", p2_samples_us(tool, round_trip)),
+        **number_columns("p2", p2_samples_us(tool, refusal_way)),
     }  # fmt: skip
     return line, differences, {
         "packets": packets,
         "events": events_text,
-        "token_case": token_case(packets, differences, env["rx1_delay_s"], round_trip),
+        "token_case": token_case(packets, differences, env["rx1_delay_s"], refusal_way),
     }  # fmt: skip
 
 
@@ -468,6 +573,9 @@ def main() -> int:
                 if found:
                     failed = True
                     print(f"{base.name}: {name}: {len(found)} differences. The first one:\n  {found[0]}")
+        for name in ("COPY", "not_received"):  # only for the runs with several gateways or a half-duplex one
+            if not any(line[name] for line in lines):
+                lines = [{key: value for key, value in line.items() if key != name} for line in lines]
         with (args.folder / "validation.csv").open("w", newline="", encoding="ascii") as handle:
             writer = csv.DictWriter(handle, list(lines[0]), lineterminator="\n")
             writer.writeheader()

@@ -28,7 +28,10 @@ import steps  # noqa: E402
 import validate  # noqa: E402
 
 # The Makefile starts only this file: these tests are a part of it.
-from test_gateways import HalfDuplex, Repeated, Status, TwoGateways, Unchanged  # noqa: E402, F401
+from event_bytes import ack, down  # noqa: E402
+from test_gateways import (  # noqa: E402, F401
+    Compared, HalfDuplex, Repeated, Status, TokensOfTwoGateways, TwoGateways, Unchanged,
+)  # fmt: skip
 from test_settings import (  # noqa: E402, F401
     Causes, Columns, Commands, CompareSteps, Environment, Execute, Figures, Lists, Night, Provision, RealRun, Secondary, Seen,
     Server, Times,
@@ -270,34 +273,6 @@ class Packets(unittest.TestCase):
 
     def test_nothing_is_not_equal(self):
         self.assertTrue(validate.compare_packets([], []))
-
-
-def field(number, content):
-    """A protobuf field: a whole number below 2^28 or 2^32, or bytes."""
-
-    def varint(value):
-        groups = [value >> shift & 0x7F for shift in range(0, max(value.bit_length(), 1), 7)]
-        return bytes([group | 0x80 for group in groups[:-1]] + groups[-1:])
-
-    if isinstance(content, int):
-        return varint(number << 3) + varint(content)
-    return varint(number << 3 | 2) + varint(len(content)) + content
-
-
-def down(downlink_id, tmst, seconds=(1, 2)):
-    items = b""
-    for delay in seconds:
-        timing = field(2, field(1, field(1, delay)))
-        items += field(5, field(1, b"\x60payload") + field(3, field(6, timing) + field(7, tmst.to_bytes(4, "big"))))
-    content = field(3, downlink_id) + items + field(7, b"d15c000000000001")
-    return f"1766600000.000000000 eu868/gateway/d15c000000000001/command/down {content.hex()}\n"
-
-
-def ack(downlink_id, *statuses):
-    # The value 0 (IGNORED) is not in the bytes.
-    items = b"".join(field(5, field(1, status) if status else b"") for status in statuses)
-    content = field(2, downlink_id) + items + field(6, b"d15c000000000001")
-    return f"1766600000.100000000 eu868/gateway/d15c000000000001/event/ack {content.hex()}\n"
 
 
 class Events(unittest.TestCase):

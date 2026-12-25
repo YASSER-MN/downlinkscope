@@ -9,6 +9,10 @@ import decimal
 import itertools
 import pathlib
 
+GATEWAYS = ("d15c000000000001", "d15c000000000002")
+# Of the network, in us. With two gateways: one value for each EUI.
+RoundTrip = int | dict[str, int]
+
 
 def to_us(text: str) -> int:
     """Milliseconds with up to 3 decimals."""
@@ -31,17 +35,38 @@ def read_csv(path: pathlib.Path) -> list[dict]:
     return rows
 
 
-def p_samples_us(tool: list[dict], round_trip_us: int, window: int = 1) -> list[int]:
+def round_trips_us(env: dict) -> RoundTrip:
+    """env: RUN.json. The round trip is the sum of the two directions of the network."""
+    first = to_us(str(env["round_trip_ms"]["avg"]))
+    if "second_round_trip_ms" not in env:
+        return first
+    return dict(zip(GATEWAYS, (first, to_us(str(env["second_round_trip_ms"]["avg"]))), strict=True))
+
+
+def of_gateway(round_trip: RoundTrip, eui: str) -> int:
+    return round_trip if isinstance(round_trip, int) else round_trip[eui]
+
+
+def way_us(round_trip: RoundTrip, eui: str) -> int:
+    """The time that the network needs before the first order arrives at this gateway. The server starts when the
+    first copy of the frame arrives, so with two gateways: one direction of the fastest one, then one of this one."""
+    if isinstance(round_trip, int):
+        return round_trip
+    return (min(round_trip.values()) + round_trip[eui]) // 2
+
+
+def p_samples_us(tool: list[dict], round_trip_us: RoundTrip, window: int = 1) -> list[int]:
     """Time of the server, for each uplink with an order for RX1. window = 2: for RX2. This is correct
     only if the server sends no order for RX1 (rx_window = 2), so that the one for RX2 leaves directly."""
     name = f"rx{window}_arrival_ms"
-    return [to_us(row[name]) - round_trip_us for row in tool if row[name]]
+    return [to_us(row[name]) - way_us(round_trip_us, row.get("gateway", "")) for row in tool if row[name]]
 
 
-def p2_samples_us(tool: list[dict], round_trip_us: int) -> list[int]:
-    """Time of the bridge between a refusal and the order for RX2."""
+def p2_samples_us(tool: list[dict], round_trip_us: RoundTrip) -> list[int]:
+    """Time of the bridge between a refusal and the order for RX2. round_trip_us: between the gateway and the
+    bridge, so 0 if the bridge runs on the gateway."""
     return [
-        to_us(row["rx2_arrival_ms"]) - to_us(row["rx1_arrival_ms"]) - round_trip_us
+        to_us(row["rx2_arrival_ms"]) - to_us(row["rx1_arrival_ms"]) - of_gateway(round_trip_us, row.get("gateway", ""))
         for row in tool
         if row["rx1_arrival_ms"] and row["rx2_arrival_ms"]
     ]

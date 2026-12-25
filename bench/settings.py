@@ -17,6 +17,8 @@ import pathlib
 import subprocess
 from collections.abc import Callable
 
+from measures import GATEWAYS
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEFAULTS = {"rx1_delay_s": "1", "region_delay_s": "1", "dedup_ms": "200", "rx2_sf": "12", "rx_window": "0",
             "fcnt_check": "", "priority": ""}  # fmt: skip
@@ -30,7 +32,6 @@ IN_FILES = {
 }
 DEVICES = 50  # the largest number of devices of an experiment: all of them get each new profile
 RX1_SF = 7
-GATEWAYS = ("d15c000000000001", "d15c000000000002")
 # With the check of the counter, each attempt starts this much later: more than one device sends in a run.
 COUNTER_STEP = 100
 # The median of p of a run with the default settings. The runs of e0 and e1: 325.8 to 355.3 ms.
@@ -169,15 +170,16 @@ Order = tuple[float, int]  # seconds after the uplink, spreading factor
 
 
 def orders_of_capture(packets: list[dict]) -> collections.Counter:
-    """packets: from validate.read_verbose(). The distance to the last uplink of the same device."""
-    uplinks: dict[str, int] = {}
+    """packets: from validate.read_verbose(). The distance to the last uplink of the same device at the same gateway."""
+    uplinks: dict[tuple[str, str], int] = {}
     found: collections.Counter = collections.Counter()
     for packet in packets:
         fields = packet["fields"]
+        device = packet["gateway"], fields.get("addr", "")
         if packet["type"] == "PUSH_DATA" and "addr" in fields:
-            uplinks[fields["addr"]] = int(fields["tmst"])
-        elif packet["type"] == "PULL_RESP" and fields.get("addr") in uplinks:
-            ticks = (int(fields["tmst"]) - uplinks[fields["addr"]]) % 2**32
+            uplinks[device] = int(fields["tmst"])
+        elif packet["type"] == "PULL_RESP" and device in uplinks:
+            ticks = (int(fields["tmst"]) - uplinks[device]) % 2**32
             found[(ticks / 10**6, int(fields["datr"].removeprefix("SF").split("BW")[0]))] += 1
     return found
 
