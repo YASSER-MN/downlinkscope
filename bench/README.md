@@ -57,6 +57,8 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 | `analyse.py` | compares the runs of an experiment with its published prediction |
 | `plan.py` | list of the runs of a campaign, in `campaigns/` |
 | `campaign.sh`, `campaign.py` | measure and check all the runs of a campaign, and continue after a stop |
+| `settings.py` | gives the server the settings that a run needs, and checks them in the run |
+| `wrong_setting.py` | test on the bench: a run with a wrong setting must be refused |
 | `steps.py` | time of each step of ChirpStack, from its log (`run.sh server-log`, then `run.sh steps`) |
 | `provision.py` | creates the application, device profile, gateway and devices |
 | `chirpstack/` | Docker Compose file and configuration, see `chirpstack/UPSTREAM.md` |
@@ -166,6 +168,45 @@ not committed. A run that fails goes to
 `results/NAME/failed/` with the reason, and is measured again, 3 times at the
 most. The script can be stopped and started: a finished run is in
 `results/NAME/runs.csv` and is not measured again.
+
+### Settings of the server
+
+Some experiments change a setting. The list of the runs has one column for each one:
+
+| Column | Default | Where |
+|---|---|---|
+| `rx1_delay_s`, `rx2_sf` | 1, 12 | device profile: `provision.py --update` activates all the devices again |
+| `region_delay_s`, `dedup_ms`, `rx_window` | 1, 200, 0 | files of ChirpStack: variables of `docker-compose.yml`, then `bench.sh up` |
+| `lead_time_ms` | 42.5 | simulated gateway and tool: 42.5 (`sx1302_hal`) or 32.5 (`packet_forwarder`) |
+| `duration_s` | empty | random times of the uplinks during this time, the seed is the repetition |
+
+`campaign.py` changes a setting only if the last run had another one
+(`results/server.json`). After a change, and at the start of each call, it sends 10
+uplinks that do not count. At the end, also after an error, the server gets its
+default settings again. The log is `results/server.log`.
+
+The program does not trust this file. A run is refused if one of these shows another setting:
+
+- the delay and the data rate of each order in the capture. With both windows, an
+  order for RX2 without a refused order for RX1 is also wrong;
+- the windows that ChirpStack gave to MQTT. They show the data rate of RX2 also when no
+  order goes to RX2;
+- the median of `p`: 300 to 400 ms with the default settings, 1 s more for each second that
+  the device has more than the region, and less with a shorter deduplication delay.
+
+In `runs.csv`, the columns `seen_capture` and `seen_mqtt` keep the first two. With
+`rx_window` = 2 there is no order for RX1, so `p` comes from the order for RX2 (column
+`p_window`). The runs of `data/e0` and `data/e1` are older and do not have these columns: `p` is from RX1.
+
+```sh
+bench/run.sh campaign trial         # one short run for each setting, 10 minutes. It is not a result
+bench/run.sh wrong-setting          # the server only uses RX2, the run needs both windows: refused
+```
+
+A campaign stops if 3 runs one after the other failed all their attempts. A reason that
+starts with "token case" is a fault of the gateway bridge, not of the tool (specification, F16).
+
+### Slow program of the gateway
 
 The gateway program is slow if it waits more than 10 ms before it reads an order
 (`lead_min_us` below -10000). The order then has a smaller lead time than on a real

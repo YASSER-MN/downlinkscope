@@ -17,7 +17,7 @@ import plan
 import settings
 
 RUN = plan.settings(plan.NORMAL | {"delay_ms": [100], "uplinks": [10]})[0] | {"run": "d100-wrong", "repetition": 1}
-EXPECTED = ("setting: orders of the capture", "setting: orders of the server")
+EXPECTED = ("setting: orders for RX2 alone", "setting: orders of the server")
 
 
 def main() -> int:

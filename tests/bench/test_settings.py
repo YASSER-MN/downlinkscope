@@ -155,7 +155,7 @@ class Seen(unittest.TestCase):
     def wrong(self, text=None, server=(BOTH,), p="341.000", **changes):
         """The first words of each reason."""
         found = settings.wrong_settings(RUN | changes, validate.read_verbose(text or self.text), list(server), p)
-        return [re.match(r"setting: ([a-z ]+)", reason)[1] for reason in found]
+        return [re.match(r"setting: ([a-zA-Z0-9 ]+)", reason)[1] for reason in found]
 
     def without(self, *parts):
         return "\n".join(line for line in self.text.splitlines() if not all(part in line for part in parts))
@@ -183,7 +183,13 @@ class Seen(unittest.TestCase):
         self.assertEqual(self.wrong(rx1, rx_window="1"), ["orders of the server"])
         self.assertEqual(self.wrong(rx2, rx_window="1"), ["orders of the capture", "orders of the server"])
         self.assertEqual(self.wrong(rx1, rx_window="2"), ["orders of the capture", "orders of the server"])
-        self.assertEqual(self.wrong(rx2, [((2, 12),)]), ["orders of the server"])
+        self.assertEqual(self.wrong(rx2, [((2, 12),)]), ["orders for RX2 alone", "orders of the server"])
+
+    def test_order_for_rx2_alone(self):
+        """With both windows, the bridge sends an order for RX2 only after a refused order for RX1."""
+        lines = self.text.splitlines()
+        first = next(number for number, line in enumerate(lines) if "PULL_RESP" in line and "SF7" in line)
+        self.assertEqual(self.wrong("\n".join(lines[:first] + lines[first + 1 :])), ["orders for RX2 alone"])
 
     def test_one_wrong_order(self):
         """The setting changed during the run."""

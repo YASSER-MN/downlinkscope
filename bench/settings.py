@@ -155,6 +155,9 @@ def wrong_settings(run: dict, packets: list[dict], commands_of_server: list[tupl
     others = [order for order in captured if order not in expected]
     if others or not captured:
         found.append(f"setting: orders of the capture: {text_of(tuple(sorted(others))) or 'none'}, expected {text_of(expected)}")
+    if expected == (rx1, rx2) and captured[rx2] > captured[rx1]:
+        # Also with losses: the bridge sends the order for RX2 only after the refusal of the one for RX1.
+        found.append(f"setting: orders for RX2 alone: {captured[rx2]}, and {captured[rx1]} for RX1")
     others = sorted({command for command in commands_of_server if command != expected})
     if others or not commands_of_server:
         texts = [text_of(command) for command in others]

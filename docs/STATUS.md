@@ -23,7 +23,7 @@ Last update: 25 December 2026.
 | Predictions of all the experiments, with the program of the analysis | done, published before the first run of E1 | `docs/spec/SPEC.md`, section 7, `data/prediction-*.csv`. `make predictions` makes the files again from `data/e0`, which contains no order that is late |
 | Campaigns (`bench/campaign.sh`), campaign e0 | done, run on the laptop | `data/e0/`, `docs/JOURNAL.md`: 60 runs, 3000 uplinks. No visible effect of the delay on `p`. `p` changes with the time: 7.1 ms between the first and the last 20 runs, cause not known |
 | CSV files of the reference captures from a second implementation (D8) | done | `tests/golden/check.sh` compares the tool with `tests/golden/linker.py`: 10 captures, 3000 uplinks, equal |
-| Lists of the campaigns `pilot` and `e1` | done, run on the laptop | `bench/campaigns/` |
+| Lists of the campaigns, and the settings of the server as parameters of a run | done, run on the laptop | `bench/campaigns/`, `bench/settings.py`: one short run for each setting, and a run with a wrong setting is refused |
 | Experiment E1 | done, the prediction was right | `data/e1/`, `docs/JOURNAL.md`: 230 runs, limits 307.6 ms (predicted 307.2) and 402.8 ms (predicted 403.0) |
 | Other experiments and report | not started | |
 
@@ -38,7 +38,7 @@ J2: `downlinkscope` measures the margin and the class of each uplink.
 | 3. A stop signal loses no packet | `make test`, line `live:`. On the bench: `data/live/d306-l0.live.last.txt` |
 | 4. The classes are equal to the log of the simulated gateway for 4 delays, with 200 uplinks or more for each one (V1) | `data/validation/validation.csv`: 5 delays without loss, 200 uplinks each, 0 differences. The original queue of Semtech decides. `bench/run.sh compare data/validation` repeats it without a bench |
 
-Next: the settings of the server as parameters of a run, then experiment E4 (`R` = 5 s).
+Next: experiment E4 (`R` = 5 s), then the others.
 
 The requirements are in `docs/spec/SPEC.md`.
 
