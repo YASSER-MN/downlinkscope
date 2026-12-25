@@ -28,6 +28,7 @@ sys.path.insert(0, str(ROOT / "bench"))
 sys.dont_write_bytecode = True
 
 import refsim  # noqa: E402
+import test_queue  # noqa: E402
 
 FIRST, SECOND = "10.10.1.2", "10.10.1.3"
 EUI, EUI2 = "d15c000000000001", "d15c000000000002"
@@ -275,6 +276,93 @@ class TwoGateways(unittest.TestCase):
             with self.subTest(options=options), self.assertRaises(SystemExit) as stop:
                 run_program(World({FIRST: 0, SECOND: 0}), "--count", 1, *options)
             self.assertEqual(stop.exception.code, 2)
+
+
+class HalfDuplex(unittest.TestCase):
+    """An uplink of 21 bytes at SF7 lasts 56.576 ms and ends at tmst."""
+
+    UPLINK_US = 56_576
+
+    def deaf(self, log, eui):
+        """Calculated again, from the starts and the lengths of the frames that this gateway sent."""
+        rows = [row for row in log if row["gateway"] == eui]
+        ticks, last = 0, int(rows[0]["tmst"])
+        times = []
+        for row in rows:
+            ticks, last = ticks + (int(row["tmst"]) - last) % 2**32, int(row["tmst"])
+            times.append(ticks)
+        frames = []
+        for time, row in zip(times, rows, strict=True):
+            if row["radio"] == "SENT":
+                start = time + (1_000_000 if row["result"] == "RX1" else 2_000_000)
+                frames.append((start, start + int(row["airtime_us"])))
+        return [any(start < time and time - self.UPLINK_US < end for start, end in frames) for time in times]
+
+    def check(self, world, *options, devices=8):
+        log, _ = run_program(world, "--half-duplex", *options, devices=devices)
+        log = [{"gateway": EUI} | row for row in table(log)]
+        sent = {(eui, rxpk["tmst"]) for _, _, eui, _, rxpk in uplinks_of(world)}
+        lost = {}
+        for eui in {row["gateway"] for row in log}:
+            rows = [row for row in log if row["gateway"] == eui]
+            expected = self.deaf(log, eui)
+            self.assertEqual([row["result"] == "NOT_RECEIVED" for row in rows], expected)
+            for row, is_deaf in zip(rows, expected, strict=True):
+                self.assertEqual((eui, int(row["tmst"])) in sent, not is_deaf)
+                if is_deaf:
+                    self.assertEqual((row["error_rx1"], row["error_rx2"], row["radio"], row["airtime_us"]), ("",) * 4)
+            lost[eui] = sum(expected)
+        return lost, len(log)
+
+    def test_rx2(self):
+        """One uplink each 0.7 s, and answers of 1.155 s: more than one half is not received."""
+        lost, rows = self.check(World({FIRST: 380}), "--count", 40, "--gap", 0.7)
+        self.assertEqual(rows, 40)
+        self.assertGreater(lost[EUI], 15)
+
+    def test_random_times(self):
+        for delay_ms, seed in ((100, 1), (380, 1), (380, 2)):
+            with self.subTest(delay_ms=delay_ms, seed=seed):
+                lost, rows = self.check(World({FIRST: delay_ms}), "--duration", 300, "--seed", seed, devices=50)
+                self.assertEqual(rows, 750)
+                self.assertGreater(lost[EUI], 300 if delay_ms == 380 else 20)
+
+    def test_only_the_gateway_that_transmits(self):
+        options = ("--count", 40, "--gap", 0.7, "--second-gateway", EUI2, "--signal", "8,1")
+        lost, rows = self.check(World({FIRST: 380, SECOND: 380}), *options)
+        self.assertEqual(rows, 80)
+        self.assertGreater(lost[EUI], 0)
+        self.assertLess(lost[EUI2], lost[EUI])
+
+    def test_limits(self):
+        """Two frames, 500 to 541.216 ms and 600 to 641.216 ms. At 590 ms the radio already has the second one."""
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(test_queue.quiet())
+            radio = refsim.Radio(42_500)
+            for start in (500_000, 600_000):
+                txpk = {"tmst": start, "modu": "LORA", "datr": "SF7BW125", "codr": "4/5", "size": 12}
+                self.assertEqual(radio.order(100_000, txpk, {})[0], "NONE")
+            radio.looks(590_000)
+            for begin, end, expected in (
+                (400_000, 500_000, False), (400_000, 500_001, True), (541_215, 580_000, True), (541_216, 580_000, False),
+                (510_000, 520_000, True), (541_216, 600_000, False), (550_000, 600_001, True), (400_000, 700_000, True),
+            ):  # fmt: skip
+                with self.subTest(begin=begin, end=end):
+                    self.assertEqual(radio.transmits(begin, end), expected)
+
+    def test_overwritten_frame(self):
+        """A frame that another one replaced before its start was never on air. The one before stays known."""
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(test_queue.quiet())
+            radio = refsim.Radio(42_500)
+            for now, start in ((100_000, 400_000), (100_000, 500_000), (471_000, 520_000)):
+                radio.looks(now)
+                txpk = {"tmst": start, "modu": "LORA", "datr": "SF7BW125", "codr": "4/5", "size": 12}
+                self.assertEqual(radio.order(now, txpk, {})[0], "NONE")
+            radio.looks(490_000)
+            self.assertFalse(radio.transmits(500_000, 510_000))
+            self.assertTrue(radio.transmits(510_000, 520_001))
+            self.assertTrue(radio.transmits(441_215, 450_000))
 
 
 if __name__ == "__main__":

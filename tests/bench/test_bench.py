@@ -28,7 +28,7 @@ import steps  # noqa: E402
 import validate  # noqa: E402
 
 # The Makefile starts only this file: these tests are a part of it.
-from test_gateways import TwoGateways, Unchanged  # noqa: E402, F401
+from test_gateways import HalfDuplex, TwoGateways, Unchanged  # noqa: E402, F401
 from test_settings import (  # noqa: E402, F401
     Causes, Columns, Commands, CompareSteps, Environment, Execute, Figures, Lists, Night, Provision, RealRun, Secondary, Seen,
     Server, Times,

@@ -17,7 +17,9 @@ one of four ends, and the server learns none of them:
   EMITTING     dropped, because the radio still transmits another frame
   OVERWRITTEN  another order replaced it in the radio before its start
   MISSED       nobody took it before its start. This is an error of this program
-Not simulated: the duty cycle and the radio channel.
+Not simulated: the duty cycle, the radio channel, and the wait of the original program for the
+PUSH_ACK (F27 of the specification): there, a frame that arrives during this wait goes to the server
+up to 100 ms later, perhaps with another one in the same datagram.
 
 Each uplink gives one line in the log: RX1, RX2, LOST (each order refused) or
 NO_ORDER (no order received). The column radio has the end of the accepted order,
@@ -25,6 +27,9 @@ radio_busy is 1 for EMITTING, and airtime_us is its time on air. The packet log
 (--packets) has one line for each datagram that the gateway sent or received. The
 original code writes a text for each refusal: it goes to the file of --queue-log, or
 to the standard error output.
+
+With --half-duplex, a gateway receives nothing while its radio transmits, as a real one. An uplink that
+is on air at the same time as an order gives one line NOT_RECEIVED in the log, and no datagram.
 
 With --second-gateway, two gateways receive each frame at the same moment. Each one has its own
 address, counter, queue and radio. The two logs then have one line for each copy, and one more
@@ -128,6 +133,9 @@ class Radio:
         self.queue = queue or SemtechQueue()
         self.waiting: list[tuple[int, int, dict]] = []  # start, end, row of the orders in the queue
         self.frame: tuple[int, int, dict] = (0, 0, {})  # the last one that the radio got
+        # The one before. The radio gets a frame up to 40 ms before its start, and an uplink that ends now
+        # can have met the frame before this one. A third one is too old: two starts are 83.5 ms apart or more.
+        self.frame_before = self.frame
         self.planned_look = 0
 
     def order(self, now: int, txpk: dict, row: dict) -> tuple[str, int]:
@@ -149,6 +157,10 @@ class Radio:
                 self.planned_look = (now // LOOK_PERIOD_US + 1) * LOOK_PERIOD_US
             self.waiting.append((now + lead, now + lead + airtime_us(txpk), row))
         return answer, lead
+
+    def transmits(self, begin: int, end: int) -> bool:
+        """Is a frame of this radio on air at a moment between begin and end? end: not later than the last look."""
+        return any(start < end and begin < stop for start, stop, _ in (self.frame_before, self.frame))
 
     def next_look(self) -> int | None:
         """thread_jit() looks at the queue each 10 ms. If the queue is empty, a look changes nothing."""
@@ -174,6 +186,8 @@ class Radio:
             else:
                 if now < self.frame[0]:
                     self.frame[2]["radio"] = "OVERWRITTEN"
+                else:
+                    self.frame_before = self.frame
                 row["radio"] = "SENT"
                 self.frame = item
         # The queue dropped each order whose start is over.
@@ -201,6 +215,7 @@ class Gateway:
         self.eui = bytes.fromhex(eui or args.gateway_eui)
         self.counter_us = counter_us
         self.signal = signal
+        self.half_duplex = getattr(args, "half_duplex", False)
         self.radio = Radio(args.min_lead_us)
         self.rx1_delay = args.rx1_delay
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -236,11 +251,18 @@ class Gateway:
 
     def uplink(self, frame: bytes, device: dict, f_cnt: int, moment: int) -> None:
         """The end of a frame arrives at this gateway. moment: from clock_us()."""
-        tmst = (moment + self.counter_us) % 2**32
+        now = moment + self.counter_us
+        tmst = now % 2**32
         row = dict.fromkeys(FIELDS, "") | {"dev_addr": device["dev_addr"], "f_cnt": f_cnt, "tmst": tmst}
         row |= {"result": "NO_ORDER", "radio_busy": 0, "gateway": self.eui.hex()}
-        self.uplinks[tmst] = row
         self.logs.rows.append(row)
+        if self.half_duplex:
+            self.radio.looks(now)
+            airtime = airtime_us({"modu": "LORA", "datr": "SF7BW125", "codr": "4/5", "size": len(frame)})
+            if self.radio.transmits(now - airtime, now):
+                row["result"] = "NOT_RECEIVED"
+                return
+        self.uplinks[tmst] = row
         rxpk = {
             "tmst": tmst, "freq": 868.1, "chan": 0, "rfch": 0, "stat": 1, "modu": "LORA", "datr": "SF7BW125",
             "codr": "4/5", "rssi": -60, "lsnr": self.signal, "size": len(frame), "data": base64.b64encode(frame).decode(),
@@ -353,6 +375,7 @@ def main() -> int:
         "--signal", type=two_numbers, metavar="A,B", help="signal-to-noise ratio at the two gateways in dB (default: 8,8). "
         "With a negative value: --signal=-1,8"
     )  # fmt: skip
+    parser.add_argument("--half-duplex", action="store_true", help="a gateway receives nothing while it transmits")
     parser.add_argument("--devices-file", type=pathlib.Path, default=bench / "devices.csv")
     traffic = parser.add_mutually_exclusive_group()
     traffic.add_argument("--count", type=int, default=5, help="number of uplinks (default: 5)")
@@ -441,7 +464,8 @@ def main() -> int:
             columns = ["time_us", "direction", "type", "token", "bytes", *gateway_column]
             lines.writerow(columns)
             lines.writerows(packet[: len(columns)] for packet in logs.packets)
-    counts = {name: sum(row["result"] == name for row in rows) for name in ("RX1", "RX2", "LOST", "NO_ORDER")}
+    results = ["RX1", "RX2", "LOST", "NO_ORDER", *(["NOT_RECEIVED"] if args.half_duplex else [])]
+    counts = {name: sum(row["result"] == name for row in rows) for name in results}
     ends = {name: sum(row["radio"] == name for row in rows) for name in ("SENT", "EMITTING", "OVERWRITTEN", "MISSED")}
     print(f"{counts}, radio: {ends}", file=sys.stderr)
     return 0
