@@ -536,7 +536,7 @@ class Checks(unittest.TestCase):
            "gap_s": "2.2", "repetition": "1"}  # fmt: skip
     ENV = {"delay_ms": 100, "loss_pct": 0, "rx1_delay_s": 1, "uplinks": 50, "gap_s": 2.2, "round_trip_ms": {"avg": 200.7},
            "modified": False}  # fmt: skip
-    LINE = {"uplinks": 50, "malformed": 0, "clock_spread_us": 4999, "overwritten": 0, "missed": 0}
+    LINE = {"uplinks": 50, "malformed": 0, "clock_spread_us": 4999, "overwritten": 0, "missed": 0, "lead_min_us": -10_000}
     SAME = {"packets": [], "uplinks": [], "events": []}
 
     def problems(self, env=None, line=None, differences=None, n_open=0):
@@ -561,6 +561,13 @@ class Checks(unittest.TestCase):
         for change in changes:
             with self.subTest(change=change):
                 self.assertEqual(len(self.problems(**change)), 1)
+
+    def test_slow_gateway_program(self):
+        """The largest accepted wait is 10 ms. A run without an order has no lead time, and stays good."""
+        found = self.problems(line={"lead_min_us": -10_001})
+        self.assertEqual(len(found), 1)
+        self.assertIn("-10001 us", found[0])
+        self.assertEqual(self.problems(line={"lead_min_us": ""}), [])
 
     def test_summary(self):
         """Medians 10, 14 at 0 ms and 13, 19 at 200 ms. The lines are not in the order of the dates."""

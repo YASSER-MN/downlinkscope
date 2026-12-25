@@ -33,11 +33,13 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 MAX_TRIES = 3
 MAX_CLOCK_SPREAD_US = 5000
 MAX_EXTRA_ROUND_TRIP_US = 3000
+# Fixed before e1, from 67 stored runs (bench/README.md): the largest wait was 3.5 ms.
+MAX_GATEWAY_WAIT_US = 10_000
 CLASSES = ("RX1", "RX2", "LOST", "NO_ORDER")
 # radio_busy: from the tool. The others: from the log of the gateway, and its comparison with the tool.
 RADIO = ("radio_busy", "sent", "overwritten", "missed", "boundary")
 # Lead time of the gateway minus lead time of the tool. A large negative value: the program of the
-# gateway was slow. No limit refuses a run, but the value is there for the analysis.
+# gateway was slow.
 LEADS = ("lead_min_us", "lead_50_us")
 FIELDS = [
     *PLAN_FIELDS, "date", *CLASSES, *RADIO,
@@ -71,6 +73,8 @@ def problems(run: dict, env: dict, line: dict, differences: dict[str, list[str]]
             found.append(f"{line[name]} orders with the end {name.upper()}")
     if line["clock_spread_us"] >= MAX_CLOCK_SPREAD_US:
         found.append(f"the clocks moved by {line['clock_spread_us']} us")
+    if line["lead_min_us"] != "" and line["lead_min_us"] < -MAX_GATEWAY_WAIT_US:
+        found.append(f"the program of the gateway was slow: a lead time is {line['lead_min_us']} us from that of the capture")
     return found
 
 

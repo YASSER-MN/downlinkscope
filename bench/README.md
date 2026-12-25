@@ -160,11 +160,20 @@ bench/run.sh store results/e0       # copy runs.csv to data/e0/, the files to da
 ```
 
 Each run is checked: no difference in `validate.py`, no open uplink, a correct
-round trip, no malformed datagram, stable clocks, no change of the code that is
+round trip, no malformed datagram, stable clocks, no order that is overwritten or
+missed in the gateway, no slow program of the gateway, no change of the code that is
 not committed. A run that fails goes to
 `results/NAME/failed/` with the reason, and is measured again, 3 times at the
 most. The script can be stopped and started: a finished run is in
 `results/NAME/runs.csv` and is not measured again.
+
+The gateway program is slow if it waits more than 10 ms before it reads an order
+(`lead_min_us` below -10000). The order then has a smaller lead time than on a real
+gateway, and its class can change. The limit was fixed before E1, from the runs in
+`data/e0` and `data/validation` (24 December 2026): 67 runs, 5119 orders, median
+0.73 ms, 99 % below 1.6 ms, 99.9 % below 2.2 ms, largest 3.5 ms. A later run had
+4.6 ms. The rule does not look at the class of the uplink, so it cannot push the
+result in one direction.
 
 Do not use the computer during a campaign: its load changes the server time.
 
