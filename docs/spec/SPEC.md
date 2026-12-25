@@ -172,7 +172,7 @@ and the Wilson interval at 95 %.
 
 Radio channel and collisions on air, duty-cycle enforcement, OTAA, Class B
 and C, a real gateway (phase 2 of the proposal: no gateway
-is available), comparison with another network server.
+is available).
 
 Optional, only after all the requirements above: detection of a repeated
 frame and of a burst of join requests (part 9 of the proposal), and of a
