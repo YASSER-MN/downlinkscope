@@ -253,7 +253,11 @@ class Service(Diagnosis):
 
     def test_service_silent(self):
         """No answer, or answers of another type or with another token."""
-        for reply in (lambda request: [], lambda request: [b"\x02" + request[1:3] + b"\x01", b"\x02\x00", b"\x02" + request[2:0:-1] + b"\x04"]):
+        def wrong(request):
+            other = bytes(byte ^ 1 for byte in request[1:3])  # never the same token
+            return [b"\x02" + request[1:3] + b"\x01", b"\x02\x00", b"\x02" + other + b"\x04"]
+
+        for reply in (lambda request: [], wrong):
             port, requests = self.server(reply)
             code, lines = self.diagnose(LOCAL, "--port", port)
             self.assertEqual(code, 5)
