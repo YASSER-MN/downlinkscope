@@ -70,7 +70,8 @@ the configuration decides it (F1, F14):
 ## 3. Facts from the source code
 
 Versions: ChirpStack 4.20.1, Gateway Bridge 4.1.2, `sx1302_hal` 2.1.0.
-F23 to F26 are about another server, The Things Stack 3.37.0 (commit 0bfcfcd2e).
+F23 to F26 are about another server, The Things Stack 3.37.0 (commit 0bfcfcd2e). F28 and F29 are
+about the emulator ELoRa 0.3.0 (commit f4c19837), on ns-3.49.
 
 | # | Fact | Source |
 |---|---|---|
@@ -101,6 +102,8 @@ F23 to F26 are about another server, The Things Stack 3.37.0 (commit 0bfcfcd2e).
 | F25 | The Things Stack: the right test with the estimate of F23 is `RTT + m`: one `d` for the late estimate, one `d` for the order. Until v3.8 the line was `np + QueueDelay`. A change of 4 August 2020 made it `np/2 + QueueDelay`, in all versions since v3.9.0 | `scheduling/scheduler.go`, commit dea69047; `CHANGELOG.md`, version 3.9.0 (6 August 2020), list "Fixed": "RTT usage for calculating downlink delta" |
 | F26 | The Things Stack: an order leaves the server 200 ms (deduplication) + 200 ms (`nsScheduleWindow`) after the first copy of the uplink, and then waits for the task queue. The queue is a blocking read of Redis, and an idle Redis (`hz` 10) looks at its timers each 100 ms. So `p` is not constant: 408 to 509 ms, equally distributed. One exception: until the first `TX_ACK` of a gateway, the server keeps each order and sends it 800 ms before its transmission | `networkserver/config.go`, `utils.go`, `downlink.go`; `pkg/redis/redis.go`, `dispatchTask`; `gatewayserver/io/udp/udp.go`, `receivedTxAck`; `udp/config.go`, `ScheduleLateTime`; `p`: observed on 25 December 2026 with this version, not on the bench |
 | F27 | After each `PUSH_DATA`, the gateway waits for the `PUSH_ACK`, two times 50 ms at the most, before it reads its radio again. So with a round trip above 100 ms, its status has `ackr` = 0 %, although no datagram is lost. A frame that the radio receives during this wait goes to the server up to 100 ms later. Its orders then have a smaller margin than the capture shows, because the tool does not see this wait | `lora_pkt_fwd.c`, `thread_up`, lines 2013 and 2457 to 2485; the time: lines 81, 165 and 1997; `ackr`: lines 1760 to 1764 |
+| F28 | ELoRa has the queue of the old `packet_forwarder`: an order must arrive 32.5 ms before its transmission (30 + 1.5 + 1 ms), and not 42.5 ms. It reads its radio every 10 ms, and after each packet it waits for the `PUSH_ACK`, 2 x 50 ms at the most (as in F27). Its example puts 2 ms between the gateways and the outside, in each direction. So an order needs a margin of about 5 ms plus the wait of its uplink, and not 0 | `third-party/packet_forwarder/jitqueue.cc`, lines 35 to 39 and 162; `model/app/udp-forwarder.h`, lines 54 and 59, `udp-forwarder.cc`, `ThreadUp`; `examples/elora-tts-example.cc`, line 208 |
+| F29 | It asks The Things Stack for RX1 after 1 s, and for the plan `EU_863_870`, whose RX2 uses SF12. An ACK then needs 1.2 s on the radio, and 2.3 s if it contains the first MAC commands. During this time the gateway cannot send another answer, and the server sends no order for it | `helper/the-things-stack-helper.cc`, lines 302, 311 and 405 |
 
 F6 and F7 decide the second ground truth (requirement V2). F8 is the reason
 for `mac_commands_disabled` in the bench configuration. F9 means that the
@@ -823,3 +826,44 @@ The program `bench/analyse.py` applies these rules. It is published with them.
 - E16: each run must have exactly the predicted result.
 
 A setting that was wrong in a pilot and was corrected is named in the journal.
+
+## 16. Prediction of E18, published before its first run
+
+This section is on GitHub since DATE, before the first run of E18, and it does not change after that.
+
+E18 takes gateways and devices of another team: ELoRa 0.3.0, an emulator on the simulator ns-3. It is
+not modified. Its example for The Things Stack has one gateway, a simulated radio channel, and realistic
+traffic (option `--real`): here 60 devices on a disk of 300 m, and all their uplinks are confirmed.
+ELoRa contains the queue of the old `packet_forwarder`, so `m` = 32.5 ms. Between the gateway and the
+server, its example has a constant delay of 2 ms (F28). E18 adds the delay `d` in each direction. The
+server is the one of E17, with `R` = 1 s (F29).
+
+There are three runs of 5 minutes for each delay, each one with a new gateway and other random numbers.
+The model of section 15 gives the window. It has no radio channel and no realistic traffic, so it does
+not give the exact rates. The ranges below come from trial runs of the same programs on another
+computer.
+
+| Delay `d` | RX1 | RX2 | LOST | NO_ORDER | Reason |
+|---|---|---|---|---|---|
+| 0 ms | 95 % or more | 5 % or less | 0 % | 2 % or less | RX2 only if two uplinks end at almost the same time: the gateway has one transmitter |
+| 250 ms | 30 to 90 % | 10 % or less | 10 to 70 % | 5 % or less | the end of RX1 (E17: 249 ms). A small change of `p` changes this rate |
+| 350 ms | 0 % | 20 % or less | 75 % or more | 10 % or less | the zone of E17: the server chooses RX1, and RX2 was possible |
+| 600 ms | 0 % | 40 to 85 % | 15 % or less | the rest | RX2, but its answers use SF12, and each one occupies the radio for 1.2 to 2.3 s. The first uplinks are lost, because the server does not know the round trip yet |
+
+**The wait in the gateway.** This is the risk 4 of the proposal. The simulated gateway of our bench
+sends each uplink at once. A real gateway does not, and ELoRa does as a real one: it reads its radio
+every 10 ms, and after each packet it waits for the `PUSH_ACK`, 100 ms at the most. So the margin of the
+tool is too large by this wait. The capture can measure it: it is the time of the capture minus `tmst`,
+minus the smallest value of this difference in the run. The two clocks are the same here. With a real
+gateway they drift, and the smallest value must come from a short time.
+
+- At 0, 350 and 600 ms, far from the limit, the sign of the margin is equal to the answer of the gateway
+  for each order.
+- At 250 ms, the gateway refuses some orders with a positive margin.
+- The wait has a median near 5 ms. It is 10 ms at the most, or up to 110 ms if another packet left just
+  before.
+- With the margin minus the wait, one limit between 4 and 8 ms separates the accepted orders from the
+  refused ones, with an overlap of 1 ms at the most. It is the 2 ms of the example in each direction.
+
+What shows that the explanation is wrong: an accepted order for RX1 at 350 ms, or a refused order whose
+margin minus its wait is above 10 ms.
