@@ -62,6 +62,7 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 | `campaign.sh`, `campaign.py` | measure and check all the runs of a campaign, and continue after a stop |
 | `relay.py` | TCP relay to the MQTT broker, for the runs with the bridge on the gateway |
 | `settings.py` | gives the server the settings that a run needs, and checks them in the run |
+| `tts.sh`, `tts/` | the second server, The Things Stack: containers, configuration, and its own `provision.py` |
 | `wrong_setting.py` | test on the bench: a run with a wrong setting must be refused |
 | `steps.py` | time of each step of ChirpStack, from its log (`run.sh server-log`, then `run.sh steps`) |
 | `diagnose.py` | says which part of the link to a server is broken: name, path, service or delay (`docs/NOTICE.md`, section 8) |
@@ -167,6 +168,7 @@ together with the rules and the program of the analysis (`docs/spec/SPEC.md`,
 section 7). They use only the measured times of the server in `data/e0`. The experiments
 `e11` to `e16` came later: their predictions are in section 14, and `campaign.py` refuses to
 start them while this section has the word DATE and not the date of its publication.
+The same rule is for `e17` and section 15. The source of this prediction is `data/e0-tts`.
 
 ```sh
 make reproduce          # predictions, analysis of each folder of data/, figures in figures/
@@ -217,6 +219,7 @@ These columns are empty in a run with one gateway and one constant delay. The ol
 | `half_duplex`, `stat` | the gateway hears nothing while it transmits, and it sends its report each 30 s: `refsim.py` |
 | `repeat`, `repeat_after_s` | each device sends the same frame again: `refsim.py` |
 | `fcnt_check` | the server refuses a frame counter that it already saw: `provision.py --update --fcnt-check` |
+| `server` | `tts`: The Things Stack, see "Second server". Empty: ChirpStack. All the runs of a list have the same one |
 
 The round trip is measured before each run with the constant delays, one time for each gateway. The random
 delays start after this. With two gateways, `p` is the arrival of the order minus one direction of the fastest
@@ -259,6 +262,28 @@ bench/run.sh wrong-setting          # the server only uses RX2, the run needs bo
 
 A campaign stops if 3 runs one after the other failed all their attempts. A reason that
 starts with "token case" is a fault of the gateway bridge, not of the tool (specification, F16).
+
+### Second server
+
+The lists `e0-tts`, `pilot3` and `e17` use The Things Stack (`tts.sh`, `tts/`). It has the address of ChirpStack, so only
+one of the two servers can run. `campaign.py` changes the server itself:
+
+1. At the start: `tts.sh down`, `bench.sh down`, `tts.sh up`, then 10 uplinks that do not count.
+2. Before each attempt: `tts/provision.py` with a new gateway EUI. This server keeps the last round trips of a gateway for
+   3 minutes, and it chooses the window with them. With a new gateway, a run does not depend on the one before.
+3. At the end, also after an error or a stop: `tts.sh down`, then `bench.sh up` with the default settings. The next campaign
+   with ChirpStack applies all its settings again.
+
+There are differences in the check of a run:
+
+- This server gives no events here, so `validate.py` compares two sources and not three: the tool and the log of the
+  gateway. The columns about the events have the word `none`.
+- An uplink has one order at the most: for RX1 (`R`, SF7) or for RX2 (`R` + 1 s, SF9). Two orders are an error.
+- `p` is the arrival of this order minus the round trip, for RX1 or for RX2 (`p_window` = 0). The first 5 uplinks do not
+  count. The median must be between 390 and 530 ms.
+
+`runs.csv` has all the 55 uplinks of a run. `analyse.py e17` leaves the first 5 out, because the server uses the round trip
+only after 5 answers of a gateway. `predict.sh` makes the prediction of E17 from `data/e0-tts`.
 
 ### Slow program of the gateway
 

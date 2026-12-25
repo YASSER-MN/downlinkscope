@@ -16,6 +16,10 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 readonly RUNS="${1:-data/e0/runs}"
 # Median of data/validation and data/server-time: e0 has no order for RX2.
 readonly P2_MS=1.604
+# Medians of e0, for the second server: the same network and the same gateway (section 7 of the specification).
+readonly E_MS=0.802
+readonly K_MS=0.699
+readonly SECOND_RUNS="data/e0-tts/runs"
 
 # model NAME OPTION...: the rates of one experiment for each delay
 model() {
@@ -55,3 +59,11 @@ python3 bench/load.py "${RUNS}" --p2 "${P2_MS}" >data/prediction-load.csv
 python3 bench/load.py "${RUNS}" --p2 "${P2_MS}" --curves >data/prediction-load-curves.csv
 python3 bench/analyse.py --limits "${RUNS}" --p2 "${P2_MS}" >data/prediction-limits.csv
 python3 bench/analyse.py --limits "${RUNS}" --p2 "${P2_MS}" --bridge gateway >data/prediction-limits-2.csv
+# Section 15: the second server. Its time p comes from the campaign e0-tts.
+if [[ -d ${SECOND_RUNS} ]]; then
+    python3 bench/model.py "${SECOND_RUNS}" --server tts --e "${E_MS}" --k "${K_MS}" --delays 0:1000:50 \
+        225:225:1 275:275:1 475:475:1 525:525:1 575:575:1 725:725:1 775:775:1 >data/prediction-e17.csv
+    python3 bench/analyse.py --limits "${SECOND_RUNS}" --server tts --e "${E_MS}" --k "${K_MS}" >data/prediction-limits-3.csv
+else
+    echo "no ${SECOND_RUNS}: the prediction of e17 is not made" >&2
+fi

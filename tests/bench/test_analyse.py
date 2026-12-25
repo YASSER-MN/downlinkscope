@@ -12,6 +12,7 @@ import io
 import json
 import pathlib
 import random
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -391,6 +392,208 @@ class Campaign(unittest.TestCase):
         accepted, sent = self.run_analysis("e3")
         self.assertEqual((accepted["mean_pct"], sent["mean_pct"], sent["sd_pct"]), ("80.0", "25.0", "1.0"))
         self.assertEqual((accepted["runs_as_predicted"], sent["runs_as_predicted"]), ("", "3"))
+
+
+class SecondModel(unittest.TestCase):
+    """E17, by hand. p = 458 ms, R = 1 s, m = 42.5 ms, e = 0.8 ms, k = 0.7 ms.
+    Gateway, RX1: 2 d + 0.8 + 458 + 0.7 + 42.5 < 1000, d below 249 ms. RX2: d below 749 ms.
+    Server, RX1: 1000 - 458 >= d + 0.4 + 32.5, d up to 509.1 ms. RX2: up to 1509.1 ms."""
+
+    TIMES = model.Times(e=800, p2=0, k=700, lead_time=42_500, rx1_delay=10**6)
+
+    def test_rule(self):
+        """Results: RX1, RX2, LOST, NO_ORDER, and LOST although RX2 was possible."""
+        for delay, expected in {
+            0: (1, 0, 0, 0, 0), 248_999: (1, 0, 0, 0, 0), 249_000: (0, 0, 1, 0, 1), 509_100: (0, 0, 1, 0, 1), 509_101: (0, 1, 0, 0, 0),
+            748_999: (0, 1, 0, 0, 0), 749_000: (0, 0, 1, 0, 0), 1_509_100: (0, 0, 1, 0, 0), 1_509_101: (0, 0, 0, 1, 0),
+        }.items():  # fmt: skip
+            self.assertEqual(model.second_shares([458_000], delay, self.TIMES), expected, delay)
+
+    def test_longer_delay_of_the_window(self):
+        """R = 5 s: the zone starts at 2249 ms, 2 s later. RX2 is possible up to 2749 ms, and the server keeps RX1."""
+        times = dataclasses.replace(self.TIMES, rx1_delay=5 * 10**6)
+        for delay, expected in {2_248_999: (1, 0, 0, 0, 0), 2_249_000: (0, 0, 1, 0, 1), 2_749_000: (0, 0, 1, 0, 0)}.items():
+            self.assertEqual(model.second_shares([458_000], delay, times), expected, delay)
+
+    def test_limits(self):
+        self.assertEqual(model.second_limits_us([458_000], self.TIMES), (249_000, 509_101, 749_000))
+        self.assertEqual(model.second_limits_us([457_000, 458_000, 470_000], self.TIMES), (249_000, 509_101, 749_000))
+
+    def test_together(self):
+        """Many values of p, and the same results as one by one."""
+        samples = [random.Random(number).randint(300_000, 700_000) for number in range(200)]
+        for delay in range(0, 1_600_000, 25_000):
+            single = [model.second_shares([p], delay, self.TIMES) for p in samples]
+            self.assertEqual(model.second_shares(sorted(samples), delay, self.TIMES), tuple(map(sum, zip(*single, strict=True))))
+
+
+class SecondAnalysis(unittest.TestCase):
+    """E17 with a simulated server. It chooses the window with one half of the round trip, or with all of it (the older
+    version of the server). The simulation does not use the code of the model."""
+
+    DELAYS = sorted({*range(0, 1001, 50), 225, 275, 475, 525, 575, 725, 775})
+
+    def setUp(self):
+        self.folder = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.random = random.Random(17)
+
+    def write(self, name, rows):
+        path = self.folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w", newline="", encoding="ascii") as handle:
+            writer = csv.DictWriter(handle, list(rows[0]), lineterminator="\n")
+            writer.writeheader()
+            writer.writerows(rows)
+
+    def uplink(self, number, delay, p, half):
+        """One line of the tool. All in ms. Until the 6th uplink, the server takes RX1 without a test."""
+        way = 2 * delay + 0.8
+        known = way / 2 if half else way
+        window = next((name for name, start in (("rx1", 1000), ("rx2", 2000)) if number < 5 or start - p >= known + 32.5), None)
+        row = {"confirmed": 1, "complete": 1, "class": "NO_ORDER", "radio_busy": 0}
+        row |= {f"{name}_{part}": "" for name in ("rx1", "rx2") for part in ("arrival_ms", "margin_ms", "answer")}
+        if window is None:
+            return row
+        start = {"rx1": 1000, "rx2": 2000}[window]
+        margin = start - way - p - 42.5
+        accepted = margin > 0.7
+        answer = "NONE" if accepted else "TOO_LATE" if margin > -42.5 else "TOO_EARLY"
+        row |= {f"{window}_arrival_ms": f"{way + p:.3f}", f"{window}_margin_ms": f"{margin:.3f}", f"{window}_answer": answer}
+        return row | {"class": window.upper() if accepted else "LOST"}
+
+    def campaign(self, name, delays, repetitions, half=True, shift=0.0):
+        """p from 408 to 509 ms, as in the other environment."""
+        rows = []
+        for delay in delays:
+            for repetition in range(1, repetitions + 1):
+                run = f"d{delay}-{repetition:02}"
+                values = [self.random.uniform(408, 509) + shift for _ in range(55)]
+                tool = [self.uplink(number, delay, p, half) for number, p in enumerate(values)]
+                self.write(f"{name}/runs/{run}.tool.csv", tool)
+                env = {"delay_ms": delay, "round_trip_ms": {"avg": 2 * delay + 0.8}, "server": "tts"}
+                (self.folder / name / f"runs/{run}.json").write_text(json.dumps(env), encoding="ascii")
+                counts = {key: sum(row["class"] == key for row in tool) for key in analyse.CLASSES}
+                rows.append({"run": run, "delay_ms": delay, "uplinks": 55, "radio_busy": 0, "p_50_ms": f"{sorted(values)[27]:.3f}"} | counts)
+        self.write(f"{name}/runs.csv", rows)
+
+    def program(self, name, *arguments):
+        """The exit code, the standard output and the error output."""
+        command = [sys.executable, "-B", ROOT / "bench" / name, *arguments]
+        result = subprocess.run(command, check=False, capture_output=True, text=True, cwd=ROOT)
+        return result.returncode, result.stdout, result.stderr
+
+    def predict(self):
+        self.campaign("e0-tts", (0, 100), 3)
+        options = (self.folder / "e0-tts/runs", "--server", "tts", "--e", "0.8", "--k", "0.7")
+        delays = ("0:1000:50", *(f"{delay}:{delay}:1" for delay in (225, 275, 475, 525, 575, 725, 775)))
+        for program, arguments, name in (
+            ("model.py", (*options, "--delays", *delays), "prediction-e17.csv"),
+            ("analyse.py", ("--limits", *options), "prediction-limits-3.csv"),
+        ):
+            code, text, errors = self.program(program, *arguments)
+            self.assertEqual(code, 0, errors)
+            (self.folder / name).write_text(text, encoding="ascii")
+
+    def analysis(self, **changes):
+        """{(delay, quantity): line} and {window: line}"""
+        self.predict()
+        self.campaign("e17", self.DELAYS, 5, **changes)
+        code, _, self.errors = self.program("analyse.py", "e17", "--data", self.folder)
+        self.assertEqual(code, 0, self.errors)
+        points = {(int(row["delay_ms"]), row["quantity"]): row for row in analyse.read_csv(self.folder / "e17/points.csv")}
+        return points, {row["window"]: row for row in analyse.read_csv(self.folder / "e17/limits.csv")}
+
+    def test_prediction(self):
+        """The table of the other environment, which has nearly the same values of p: RX1, RX2 and LOST in %."""
+        self.predict()
+        rows = {int(row["delay_ms"]): row for row in analyse.read_csv(self.folder / "prediction-e17.csv")}
+        self.assertEqual(sorted(rows), self.DELAYS)
+        table = {225: (97, 0, 3, 3), 250: (48, 0, 52, 52), 475: (0, 17, 83, 83), 500: (0, 42, 58, 58), 525: (0, 65, 35, 35),
+                 550: (0, 91, 9, 9), 725: (0, 97, 3, 0), 750: (0, 48, 52, 0)}  # fmt: skip
+        table |= {delay: (100, 0, 0, 0) for delay in range(0, 201, 50)} | {delay: (0, 0, 100, 100) for delay in (275, *range(300, 451, 50))}
+        table |= {delay: (0, 100, 0, 0) for delay in (575, 600, 650, 700)} | {delay: (0, 0, 100, 0) for delay in (775, *range(800, 1001, 50))}
+        for delay, expected in table.items():
+            for name, value in zip(("rx1", "rx2", "lost", "lost_rx2_possible"), expected, strict=True):
+                self.assertAlmostEqual(float(rows[delay][f"{name}_pct"]), value, delta=6 if 0 < value < 100 else 0, msg=(delay, name))
+            for name in ("rx1", "rx2", "lost", "no_order"):
+                low, middle, high = (float(rows[delay][f"{name}{end}_pct"]) for end in ("_low", "", "_high"))
+                self.assertTrue(low <= middle <= high, (delay, name))
+            self.assertEqual(rows[delay]["no_order_high_pct"], "0.0")
+        self.assertGreater(float(rows[250]["rx1_high_pct"]) - float(rows[250]["rx1_low_pct"]), 12)  # chance, and p that moves
+        limits = {row["window"]: row for row in analyse.read_csv(self.folder / "prediction-limits-3.csv")}
+        for name, value in {"RX1_end": 249, "RX2_start": 508, "RX2_end": 749}.items():
+            self.assertAlmostEqual(float(limits[name]["predicted_ms"]), value, delta=5)
+            self.assertLess(float(limits[name]["low_ms"]), float(limits[name]["predicted_ms"]))
+            self.assertLess(float(limits[name]["predicted_ms"]), float(limits[name]["high_ms"]))
+        self.assertEqual([limits[name]["per_ms"] for name in limits], ["-0.50", "-1.00", "-0.50"])
+
+    def test_same_rule(self):
+        points, limits = self.analysis()
+        self.assertEqual({(line["runs"], line["uplinks"]) for line in points.values()}, {("5", "250")})  # not the first 5 of each run
+        checked = [line for line in points.values() if line["runs_as_predicted"]]
+        self.assertEqual({line["quantity"] for line in checked}, set(analyse.CLASSES))
+        self.assertGreater(sum(line["runs_as_predicted"] == "5" for line in checked) / len(checked), 0.97)
+        for delay in (300, 350, 400, 450):
+            for name in ("LOST", "lost_rx2_possible"):
+                self.assertEqual(points[delay, name]["mean_pct"], "100.0")
+        self.assertEqual((points[650, "RX2"]["mean_pct"], points[800, "lost_rx2_possible"]["mean_pct"]), ("100.0", "0.0"))
+        for name, value in {"RX1_end": 249, "RX2_start": 508, "RX2_end": 749}.items():
+            self.assertAlmostEqual(float(limits[name]["limit_ms"]), value, delta=8)
+            self.assertEqual(limits[name]["as_predicted"], "1", limits[name])
+
+    def test_older_rule(self):
+        """With the complete round trip, the server takes RX2 from 254 ms, and nothing is lost from 300 to 700 ms."""
+        points, limits = self.analysis(half=False)
+        for delay in range(300, 701, 50):
+            self.assertEqual((points[delay, "RX2"]["mean_pct"], points[delay, "LOST"]["mean_pct"]), ("100.0", "0.0"))
+        for delay in (300, 350, 400, 450):
+            self.assertEqual((points[delay, "RX2"]["runs_as_predicted"], points[delay, "LOST"]["runs_as_predicted"]), ("0", "0"))
+            self.assertIn(f"not as predicted: delay_ms {delay}, LOST: 0.0 %, predicted 100.0 % (100.0 to 100.0), 0 of 5 runs", self.errors)
+        self.assertAlmostEqual(float(limits["RX2_start"]["limit_ms"]), 254, delta=8)
+        self.assertEqual([limits[name]["as_predicted"] for name in ("RX1_end", "RX2_start", "RX2_end")], ["1", "0", "1"])
+
+    def test_slower_server(self):
+        """p is 30 ms longer: the prediction is wrong, and the equation with this p is right."""
+        _, limits = self.analysis(shift=30)
+        for name, difference in {"RX1_end": -15, "RX2_start": -30, "RX2_end": -15}.items():
+            self.assertEqual(limits[name]["as_predicted"], "0")
+            self.assertAlmostEqual(float(limits[name]["difference_ms"]), difference, delta=8)
+            self.assertAlmostEqual(float(limits[name]["equation_difference_ms"]), 0, delta=8)
+
+    def test_errors(self):
+        """A file with other uplinks, runs of the other server, and options that this server does not have."""
+        self.predict()
+        self.campaign("e17", self.DELAYS, 5)
+        path = self.folder / "e17/runs/d300-01.tool.csv"
+        path.write_text("".join(path.read_text(encoding="ascii").splitlines(keepends=True)[:-1]), encoding="ascii")
+        self.assertEqual(self.program("analyse.py", "e17", "--data", self.folder)[0], 2)
+        runs = self.folder / "e0-tts/runs"
+        for folder, options in ((DATA / "e0/runs", ("--server", "tts")), (runs, ()), (runs, ("--server", "tts", "--jitter", "40"))):
+            code, text, _ = self.program("model.py", folder, "--e", "0.8", "--k", "0.7", *options)
+            self.assertEqual((code, text), (2, ""), options)
+
+    def test_causes(self):
+        """causes.py has all the uplinks, also the first ones of each run."""
+        self.campaign("e17", (350, 650), 2)
+        lines = causes.causes(self.folder / "e17")
+        self.assertEqual([(line["delay_ms"], line["uplinks"], line["rx1_NONE"], line["rx2_NONE"]) for line in lines], [("350", 110, 0, 0), ("650", 110, 0, 100)])
+
+    def test_published_delays(self):
+        """predict.sh makes a line for each delay of the list e17, and no other line."""
+        text = (ROOT / "bench/predict.sh").read_text(encoding="utf-8").replace("\\\n", " ")
+        line = next(line for line in text.splitlines() if "prediction-e17.csv" in line and "model.py" in line)
+        ranges = line.split("--delays")[1].split(">")[0].split()
+        delays = {1000 * run["delay_ms"] for run in plan.plan(plan.CAMPAIGNS["e17"])}
+        self.assertEqual(model.delays_us(ranges), sorted(delays))
+
+    def test_constants(self):
+        """e and k in predict.sh are the medians of e0, as in section 7 of the specification."""
+        measured = model.Measured()
+        for path in sorted((DATA / "e0/runs").glob("*.json")):
+            measured.add(path)
+        text = (ROOT / "bench/predict.sh").read_text(encoding="utf-8")
+        for name, values in (("E_MS", measured.e), ("K_MS", measured.k)):
+            self.assertIn(f"readonly {name}={model.median(values) / 1000:.3f}\n", text)
 
 
 class Loss(unittest.TestCase):

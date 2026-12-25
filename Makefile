@@ -99,11 +99,11 @@ predictions: $(GATEWAY_LIB)
 	bench/predict.sh
 
 # The predictions, the analysis of each stored experiment, then the figures of the report in
-# figures/. 'git diff data' must then show nothing. e0 has no prediction: it is their source.
+# figures/. 'git diff data' must then show nothing. e0 and e0-tts have no prediction: they are their source.
 # Without the data of a figure: only a message. Needs matplotlib in bench/.venv.
 reproduce: predictions
 	@set -e; for f in data/*/runs.csv; do n=$$(basename $$(dirname $$f)); \
-	  [ $$n = e0 ] || { echo "== $$n"; python3 bench/analyse.py $$n; python3 bench/causes.py data/$$n; }; done
+	  [ $$n = e0 ] || [ $$n = e0-tts ] || { echo "== $$n"; python3 bench/analyse.py $$n; python3 bench/causes.py data/$$n; }; done
 	bench/.venv/bin/python bench/figures.py
 
 # Unit tests, then the Python tools of the bench, then the program of the same

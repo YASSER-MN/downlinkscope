@@ -43,9 +43,21 @@ is also a matter of chance, so the interval is another one: it contains the resu
 five runs of 50 uplinks together in 95 % of the cases (simulated campaigns, with runs of
 the folders). The model has no loss of datagrams and no busy radio, and it assumes
 that p does not depend on d. All calculations use whole microseconds.
+
+--server tts: The Things Stack (experiment E17), with the runs of e0-tts. This server measures the round trip
+A = 2 d + e of the gateway, and it chooses one window. There is no second order after a refusal:
+
+  RX1       if R - p >= A / 2 + 32.5 ms, and the gateway accepts it if A + p + k + m < R
+  RX2       else, if R + 1 s - p >= A / 2 + 32.5 ms, and the gateway accepts it if A + p + k + m < R + 1 s
+  no order  else
+  lost      if the gateway does not accept the order
+
+The interval is that of a campaign, as above. In each simulated campaign all the values of p also move together,
+by -5 to +5 ms. The last column: the uplinks that are lost, and an order for RX2 was possible.
 """
 
 import argparse
+import bisect
 import csv
 import dataclasses
 import json
@@ -63,6 +75,10 @@ SLOW_PART = {"slow": 1, "random": 1 / 2, "priority": 1 / 101}
 NORMAL = statistics.NormalDist()
 PARTS = 200  # of the numerical integration
 RUNS, UPLINKS, CAMPAIGNS, SEED = 5, 50, 10_000, 20261225  # of the simulated campaigns
+SECOND = "tts"
+SECOND_MARGIN_US = 32_500  # the time that this server keeps for the gateway
+SECOND_SHIFT_US = 5_000  # of p, from one campaign to another
+SECOND_RESULTS = ("rx1", "rx2", "lost", "no_order")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -84,9 +100,10 @@ class Times:
 
 
 class Measured:
-    """The values of all the runs."""
+    """The values of all the runs of one server: empty for ChirpStack, or SECOND."""
 
-    def __init__(self) -> None:
+    def __init__(self, server: str = "") -> None:
+        self.server = server
         self.p: list[list[int]] = []  # one list for each run
         self.e: list[int] = []
         self.p2: list[int] = []
@@ -95,11 +112,13 @@ class Measured:
     def add(self, path: pathlib.Path) -> None:
         """path: NAME.json. The file NAME.gateway.csv is not necessary."""
         env = json.loads(path.read_text(encoding="utf-8"))
+        if env.get("server", "") != self.server:
+            raise ValueError(f"{path}: a run of the other server")
         round_trip = to_us(str(env["round_trip_ms"]["avg"]))
         tool = read_csv(path.with_name(path.stem + ".tool.csv"))
-        p = p_samples_us(tool, round_trip)
+        p = p_samples_us(tool, round_trip, 0 if self.server == SECOND else 1)
         if not p:
-            raise ValueError(f"{path}: no order for RX1")
+            raise ValueError(f"{path}: no order {'' if self.server == SECOND else 'for RX1'}".rstrip())
         self.p.append(p)
         if env["delay_ms"] > 0:
             self.e.append(round_trip - 2 * to_us(str(env["delay_ms"])))
@@ -222,6 +241,62 @@ def prediction(runs: list[list[int]], delay: int, times: Times, of_a_campaign: b
     return [f"{abs(value):.1f}" for value in (line[:7] if of_a_campaign is None else line)]
 
 
+def second_shares(ordered: list[int], delay: int, times: Times) -> tuple[int, int, int, int, int]:
+    """The second server. ordered: values of p, sorted. The number of them with the result RX1, RX2, lost and no order,
+    and the part of the lost ones that had time for RX2."""
+    network = 2 * delay + times.e
+    # The largest p for each condition. The time is whole microseconds, so "less than" is 1 us less.
+    server = (2 * (times.rx1_delay - SECOND_MARGIN_US) - network) // 2
+    gateway = times.rx1_delay - network - times.k - times.lead_time - 1
+    limits = (server, server + US_PER_S, gateway, gateway + US_PER_S)
+    chosen, any_order, in_rx1, in_rx2 = (bisect.bisect_right(ordered, value) for value in limits)
+    rx1 = min(chosen, in_rx1)
+    rx2 = max(0, min(any_order, in_rx2) - chosen)
+    return rx1, rx2, any_order - rx1 - rx2, len(ordered) - any_order, max(0, min(chosen, in_rx2) - in_rx1)
+
+
+def second_limits_us(samples: list[int], times: Times) -> tuple[int, int, int]:
+    """The first delay where the median of p is too late for RX1, where the server takes RX2, and where the median is
+    too late for RX2. Correct for R = 1 s: with 2 s or more, RX2 ends before the server takes it."""
+    rest = times.rx1_delay - median(samples)
+    end = rest - times.lead_time - times.k - times.e
+    return -(-end // 2), (2 * (rest - SECOND_MARGIN_US) - times.e) // 2 + 1, -(-(end + US_PER_S) // 2)
+
+
+def second_campaigns(runs: list[list[int]]) -> list[list[int]]:
+    """The sorted values of p of each simulated campaign: five of the runs by chance, 50 uplinks of each one, and one
+    change of p for all of them."""
+    generator = random.Random(SEED)
+    found = []
+    for _ in range(CAMPAIGNS):
+        shift = generator.randint(-SECOND_SHIFT_US, SECOND_SHIFT_US)
+        chosen = generator.choices(runs, k=RUNS)
+        found.append(sorted(p + shift for run in chosen for p in generator.choices(run, k=UPLINKS)))
+    return found
+
+
+def range_of(values: list) -> tuple:
+    """The range that contains 95 % of them."""
+    ordered = sorted(values)
+    return ordered[round(0.025 * (len(ordered) - 1))], ordered[round(0.975 * (len(ordered) - 1))]
+
+
+def second_prediction(runs: list[list[int]], delays: list[int], times: Times) -> list[dict]:
+    """One line for each delay."""
+    together = sorted(p for run in runs for p in run)
+    campaigns = second_campaigns(runs)
+    lines = []
+    for delay in delays:
+        *counts, possible = second_shares(together, delay, times)
+        results = [second_shares(campaign, delay, times) for campaign in campaigns]
+        line = {"delay_ms": f"{delay / 1000:.3f}".rstrip("0").rstrip(".")}
+        for index, name in enumerate(SECOND_RESULTS):
+            values = (counts[index] / len(together), *(value / (RUNS * UPLINKS) for value in range_of([result[index] for result in results])))
+            line |= {f"{name}{end}_pct": f"{100 * value:.1f}" for end, value in zip(("", "_low", "_high"), values, strict=True)}
+        lines.append(line | {"lost_rx2_possible_pct": f"{100 * possible / len(together):.1f}"})
+    return lines
+
+
 def one_value(name: str, option: str | None, values: list[int]) -> int:
     """The option, else the median. A value that was not measured is an error, not 0."""
     if option is not None:
@@ -231,12 +306,15 @@ def one_value(name: str, option: str | None, values: list[int]) -> int:
     return median(values)
 
 
-def print_values(runs: list[list[int]], times: Times) -> None:
+def print_values(runs: list[list[int]], times: Times, server: str = "") -> None:
     samples = [p for run in runs for p in run]
     names = ("min", "5 %", "50 %", "95 %", "max")
     numbers = [f"{name} {value / 1000:.3f}" for name, value in zip(names, five_numbers(samples), strict=True)]
     print(f"{len(runs)} runs, {len(samples)} values of p", file=sys.stderr)
     print(f"p in ms: {', '.join(numbers)}", file=sys.stderr)
+    if server == SECOND:
+        print(f"e {times.e / 1000:.3f} ms, k {times.k / 1000:.3f} ms", file=sys.stderr)
+        return
     print(f"e {times.e / 1000:.3f} ms, p2 {times.p2 / 1000:.3f} ms, k {times.k / 1000:.3f} ms", file=sys.stderr)
     if times.jitter or (times.second_delay, times.delay_down) != (None, None):
         return  # one delay is not enough to give the limit
@@ -269,12 +347,16 @@ def main() -> int:
     parser.add_argument("--delay-down", metavar="MS", help="delay from the server to the gateway (default: the same)")
     parser.add_argument("--jitter", metavar="MS", help="standard deviation of the delay of each datagram")
     parser.add_argument("--bridge", choices=("gateway",), help="the bridge runs on the gateway, not next to the server")
+    parser.add_argument("--server", choices=(SECOND,), help="The Things Stack, and not ChirpStack. Only with -m, -R, --delays, --e and --k")
     args = parser.parse_args()
+    if args.server and (args.rx_window, args.p_shift, args.p2, args.second_delay, args.choice, args.delay_down, args.jitter, args.bridge) \
+            != (0, "0", None, None, None, None, None, None):  # fmt: skip
+        parser.error("--server: only with -m, -R, --delays, --e and --k")
     if (args.second_delay is None) != (args.choice in (None, "alone")):
         parser.error("--second-delay and --choice slow|random|priority belong together")
 
     try:
-        measured = Measured()
+        measured = Measured(args.server or "")
         for folder in args.folders:
             paths = sorted(folder.glob("*.json"))
             if not paths:
@@ -283,7 +365,7 @@ def main() -> int:
                 measured.add(path)
         times = Times(
             e=one_value("e", args.e, measured.e),
-            p2=one_value("p2", args.p2, measured.p2),
+            p2=0 if args.server else one_value("p2", args.p2, measured.p2),
             k=one_value("k", args.k, measured.k),
             lead_time=to_us(args.lead_time),
             rx1_delay=args.rx1_delay * US_PER_S,
@@ -296,6 +378,13 @@ def main() -> int:
             bridge_on_gateway=args.bridge is not None,
         )
         delays = delays_us(args.delays)
+        if args.server:
+            rows = second_prediction(measured.p, delays, times)
+            table = csv.DictWriter(sys.stdout, list(rows[0]), lineterminator="\n")
+            table.writeheader()
+            table.writerows(rows)
+            print_values(measured.p, times, args.server)
+            return 0
         is_older = not (args.choice or args.delay_down or args.jitter)
         of_a_campaign = None if is_older else args.choice in ("random", "priority") or bool(args.jitter)
         lines = [prediction(measured.p, delay, times, of_a_campaign) for delay in delays]
