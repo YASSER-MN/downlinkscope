@@ -56,6 +56,7 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 | `predict.sh` | makes all the files `data/prediction-*.csv` again |
 | `analyse.py` | compares the runs of an experiment with its published prediction |
 | `causes.py` | counts the answers of the gateway for each setting: `data/NAME/causes.csv` (`make reproduce`) |
+| `secondary.py` | measures from the capture how much time the gateway really needs, and the two limits again (`secondary.py data/e1`) |
 | `figures.py` | figures of the report, from `data/` (`make reproduce`) |
 | `plan.py` | list of the runs of a campaign, in `campaigns/` |
 | `campaign.sh`, `campaign.py` | measure and check all the runs of a campaign, and continue after a stop |
@@ -94,6 +95,21 @@ bench/.venv/bin/pip install -r bench/requirements.lock
 bench/bench.sh apikey
 bench/.venv/bin/python bench/provision.py --devices 1
 ```
+
+Options of `netns.sh up` and `netns.sh set`:
+
+| Option | Effect |
+|---|---|
+| `--delay MS` | delay in each direction |
+| `--loss PCT` | loss in each direction |
+| `--delay-down MS` | another delay from the server to the gateway. `--delay` is then only the delay from the gateway to the server |
+| `--second-delay MS` | a second gateway with the address 10.10.1.3, and its delay in both directions |
+| `--jitter MS` | random delay for each datagram, with this standard deviation. A datagram can pass another one |
+
+The last three are not kept: a command without them goes back to one constant delay for all.
+`--delay` and `--loss` keep their last value. `netns.sh capture FILE SECONDS lo` captures inside the
+gateway, for a bridge that runs there. An older installed copy (see "Runs without a password")
+does not know these options.
 
 To stop:
 
