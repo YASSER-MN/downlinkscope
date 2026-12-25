@@ -95,6 +95,15 @@ struct dls_semtech_msg {
     enum dls_tx_result tx_warning;
     char tx_error[DLS_SEMTECH_ERROR_TEXT]; /* text of "error", else of "warn", cut */
 
+    /*
+     * PUSH_DATA only: the report of the gateway ("stat"). txnb is the number of
+     * packets that it transmitted since the last report. A txnb that is not an
+     * integer of 32 bits is the same as no txnb.
+     */
+    bool has_stat;
+    bool has_txnb;
+    uint32_t txnb;
+
     /* PUSH_DATA: 0 or more packets. PULL_RESP: 1 order. Other types: 0. */
     uint16_t n_packets;
     struct dls_packet packets[DLS_SEMTECH_MAX_PACKETS];

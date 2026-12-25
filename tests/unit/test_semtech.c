@@ -407,6 +407,43 @@ static void test_push_data_stat_only(void)
     check(DLS_SEMTECH_MISSING_FIELD, DLS_PUSH_DATA, "{}");
 }
 
+/* A report with this text for "txnb", for example ",\"txnb\":5". */
+static void check_txnb(const char *text, bool expected, uint32_t value)
+{
+    char body[200];
+    snprintf(body, sizeof body, "{\"stat\":{\"rxnb\":2%s}}", text);
+    check(DLS_SEMTECH_OK, DLS_PUSH_DATA, body);
+    TEST_ASSERT_TRUE(msg.has_stat);
+    TEST_ASSERT_EQUAL_INT(expected, msg.has_txnb);
+    TEST_ASSERT_EQUAL_UINT32(value, msg.txnb);
+}
+
+/* A "txnb" that is not an integer of 32 bits is the same as no "txnb": the datagram is correct. */
+static void test_stat_txnb(void)
+{
+    check_txnb(",\"txnb\":0", true, 0);
+    check_txnb(",\"txnb\":4294967295", true, UINT32_MAX);
+    check_txnb(",\"txnb\":2147483648", true, 2147483648U);
+    check_txnb("", false, 0);
+    check_txnb(",\"txnb\":4294967296", false, 0);
+    check_txnb(",\"txnb\":-1", false, 0);
+    check_txnb(",\"txnb\":1.5", false, 0);
+    check_txnb(",\"txnb\":\"5\"", false, 0);
+    check_txnb(",\"txnb\":null", false, 0);
+}
+
+/* A report can come with packets. Without "stat", there is no report. */
+static void test_stat_with_packets(void)
+{
+    check(DLS_SEMTECH_OK, DLS_PUSH_DATA, "{\"rxpk\":[" RX_PACKET "],\"stat\":{\"txnb\":7}}");
+    TEST_ASSERT_TRUE(msg.has_stat);
+    TEST_ASSERT_EQUAL_UINT32(7, msg.txnb);
+    TEST_ASSERT_EQUAL_UINT16(1, msg.n_packets);
+    check(DLS_SEMTECH_OK, DLS_PUSH_DATA, "{\"rxpk\":[" RX_PACKET "],\"txnb\":7}");
+    TEST_ASSERT_FALSE(msg.has_stat);
+    TEST_ASSERT_FALSE(msg.has_txnb);
+}
+
 /* A text with n equal packets. */
 static const char *many_packets(size_t n)
 {
@@ -753,6 +790,8 @@ int main(void)
     RUN_TEST(test_push_data_coding_rate);
     RUN_TEST(test_push_data_crc);
     RUN_TEST(test_push_data_stat_only);
+    RUN_TEST(test_stat_txnb);
+    RUN_TEST(test_stat_with_packets);
     RUN_TEST(test_push_data_capacity);
     RUN_TEST(test_push_data_largest_payload);
     RUN_TEST(test_pull_resp_chirpstack_rx1);

@@ -6,6 +6,8 @@
  */
 #include "dls/lorawan.h"
 
+#include <string.h>
+
 #define MIC_SIZE 4U
 #define MIN_FRAME (1U + MIC_SIZE)
 #define DATA_HEADER 8U /* MHDR, DevAddr, FCtrl, FCnt */
@@ -39,6 +41,7 @@ static enum dls_lorawan_status decode_data(const uint8_t *buf, size_t len,
         out->has_f_port = true;
         out->f_port = buf[port_at];
     }
+    memcpy(out->mic, buf + mic_at, sizeof out->mic);
     return DLS_LORAWAN_OK;
 }
 

@@ -71,6 +71,9 @@ static void test_lorawan_vector_file(void)
     TEST_ASSERT_EQUAL_UINT8(0, frame.f_opts_len);
     TEST_ASSERT_TRUE(frame.has_f_port);
     TEST_ASSERT_EQUAL_UINT8(1, frame.f_port);
+    uint8_t mic[4];
+    TEST_ASSERT_EQUAL_size_t(4, from_hex(fields[5], mic, sizeof mic));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(mic, frame.mic, 4);
 }
 
 /*
@@ -89,6 +92,7 @@ static void test_lorawan_ack_12_bytes(void)
     TEST_ASSERT_EQUAL_UINT16(2, frame.f_cnt);
     TEST_ASSERT_EQUAL_UINT8(0, frame.f_opts_len);
     TEST_ASSERT_FALSE(frame.has_f_port);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY("\x0F\x5F\x62\xFE", frame.mic, 4);
 }
 
 /* Each byte of DevAddr and FCnt is different: a wrong byte order is visible. */
@@ -126,6 +130,7 @@ static void test_lorawan_join_request(void)
     TEST_ASSERT_EQUAL_HEX32(0, frame.dev_addr);
     TEST_ASSERT_FALSE(frame.ack);
     TEST_ASSERT_FALSE(frame.has_f_port);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY("\0\0\0\0", frame.mic, 4);
 }
 
 /* Data frames need 12 bytes, the other types need 5 (MHDR and MIC). */

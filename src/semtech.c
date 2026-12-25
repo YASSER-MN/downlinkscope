@@ -345,6 +345,11 @@ static enum dls_semtech_status read_push_data(const cJSON *root, struct dls_semt
     if (stat != NULL && !cJSON_IsObject(stat)) {
         return DLS_SEMTECH_WRONG_FIELD_TYPE;
     }
+    out->has_stat = stat != NULL;
+    out->has_txnb = read_uint(field(stat, "txnb"), UINT32_MAX, &out->txnb) == DLS_SEMTECH_OK;
+    if (!out->has_txnb) {
+        out->txnb = 0; /* read_uint() writes the whole part of 1.5 */
+    }
     if (rxpk != NULL) {
         return read_rxpk(rxpk, out);
     }

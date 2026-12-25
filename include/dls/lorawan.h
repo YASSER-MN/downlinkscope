@@ -38,6 +38,7 @@ struct dls_lorawan_frame {
     uint8_t f_opts_len;
     bool has_f_port;
     uint8_t f_port;
+    uint8_t mic[4]; /* as received. Not checked: it only shows that two frames are equal */
 };
 
 /* Decode one frame. If the status is not OK, *out must not be used. */
