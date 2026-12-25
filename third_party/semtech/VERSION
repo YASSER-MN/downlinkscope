@@ -1,0 +1,25 @@
+Name:     sx1302_hal, the library and the packet forwarder of the Semtech gateways
+Version:  2.1.0
+Source:   https://github.com/Lora-net/sx1302_hal
+Commit:   4b42025d1751e04632c0b04160e0d29dbbb222a5 (tag V2.1.0)
+License:  Revised BSD (see LICENSE.TXT, the file of the project with all its licences)
+Files:    no change. From packet_forwarder: jitqueue.c, jitqueue.h, trace.h.
+          From libloragw: loragw_aux.c, loragw_aux.h, loragw_hal.h, loragw_com.h.
+
+SHA-256:
+b6843ae99c4537a7a6847d632a55bde4ede47943a23b8ddc53c4436868f84ff4  jitqueue.c
+2e03481e6237e3245b9bc3b1eefc3ee00ab294b596a789c0599bd76438df4dbd  jitqueue.h
+222484d252e1edd052faac91b678e782440032935b396fd536f3d43722139ff2  trace.h
+0976e982e76a7e06a3eac72e6157e7099d7bb98811e36e8da4bb740c96b2eac2  loragw_aux.c
+ae05362c172ae830debddc557d744dcf835f8cf07d8b6769bd6d550800e5e082  loragw_aux.h
+8900221c53749353b4a95d70f6c24005bc466a1ff91ee07eb2af1ec2af5870cd  loragw_hal.h
+3346686cd912070275813c8c10ed38ce79fdfd6cb69dd9ae2043b4476e8a45f7  loragw_com.h
+c2e5aab8fbb007c6ad5188406a785b727c017e49ff84fa4e884c41ecdfbcff30  LICENSE.TXT
+
+Rules for this project:
+- Only the simulated gateway of the bench uses these files. The program
+  downlinkscope contains no code of them.
+- jit_enqueue() decides if an order is accepted, and jit_peek() decides when
+  the gateway takes it from the queue. So the result of an experiment comes from
+  the code of real gateways, and not from a rule that this project wrote.
+- The Makefile of sx1302_hal makes the header config.h. The bench has its own.
