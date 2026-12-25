@@ -13,6 +13,8 @@ Before a run, settings.py gives the server the settings of the list. At the end 
 its default settings again, also if the campaign is stopped or if its terminal closes. A run is
 finished when its line is in runs.csv, and it is not measured again. The folder of an attempt
 that failed or that was stopped is moved, never deleted.
+The campaigns e11 to e16 do not start before the publication of their predictions: section 14 of
+docs/spec/SPEC.md has the word DATE until then.
 Exit code: 0 all the asked runs are finished, 1 a run failed 3 times, 2 an error. If 3
 runs one after the other failed 3 times, the campaign stops.
 """
@@ -23,6 +25,7 @@ import json
 import math
 import os
 import pathlib
+import re
 import signal
 import statistics
 import subprocess
@@ -294,6 +297,16 @@ class Campaign:
         return failed
 
 
+def waits_for_publication(name: str, specification: pathlib.Path) -> bool:
+    """True for e11 to e16 if section 14 is missing, or has the word DATE in the place of its date. For the other
+    campaigns, the file is not read."""
+    if name not in ("e11", "e12", "e13", "e14", "e15", "e16"):
+        return False
+    text = specification.read_text(encoding="utf-8")
+    section = re.search(r"^## 14\. .*?(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    return section is None or re.search(r"\bDATE\b", section[0]) is not None
+
+
 def stop(number: int, _: object) -> None:
     raise KeyboardInterrupt(f"signal {number}")
 
@@ -307,6 +320,8 @@ def main() -> int:
         runs = [complete(run) for run in read_csv(ROOT / "bench/campaigns" / f"{args.name}.csv")]
         if not runs or list(runs[0]) != PLAN_FIELDS or len({run["run"] for run in runs}) != len(runs):
             raise ValueError("wrong list of runs")
+        if waits_for_publication(args.name, ROOT / "docs/spec/SPEC.md"):
+            raise ValueError("the predictions of this campaign are not published: section 14 of docs/spec/SPEC.md has no date")
         server = settings.Server(ROOT / "results/server.json", log_folder=f"results/{args.name}")
 
         def prepare_and_measure(run: dict, folder: pathlib.Path) -> None:

@@ -164,7 +164,9 @@ bench/run.sh predict FILE data/validation data/server-time
 
 The predictions of all the experiments were published before the first run of E1,
 together with the rules and the program of the analysis (`docs/spec/SPEC.md`,
-section 7). They use only the measured times of the server in `data/e0`.
+section 7). They use only the measured times of the server in `data/e0`. The experiments
+`e11` to `e16` came later: their predictions are in section 14, and `campaign.py` refuses to
+start them while this section has the word DATE and not the date of its publication.
 
 ```sh
 make reproduce          # predictions, analysis of each folder of data/, figures in figures/

@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "bench"))
@@ -713,6 +714,45 @@ class Checks(unittest.TestCase):
         self.assertEqual(validate.malformed_count(text), 3)
         with self.assertRaises(ValueError):
             validate.malformed_count("")
+
+
+class Publication(unittest.TestCase):
+    """The predictions of e11 to e16 are on GitHub before the first run. Until then, section 14 has the word DATE."""
+
+    SPECIFICATION = ROOT / "docs/spec/SPEC.md"
+    NAMES = ("e11", "e12", "e13", "e14", "e15", "e16")
+
+    def test_no_run_before_the_publication(self):
+        for name in self.NAMES:
+            if campaign.waits_for_publication(name, self.SPECIFICATION):
+                self.assertFalse((ROOT / "data" / name).exists(), f"data/{name}, and section 14 has no date")
+
+    def test_which_campaigns_wait(self):
+        text = "## 13. DATE\n## 14. Predictions\non GitHub since {}, before\n## 15. Other\nDATE\n"
+        path = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())) / "SPEC.md"
+        no_section = "## 13. Several gateways\n"
+        for content, waits in ((text.format("DATE"), True), (text.format("28 December 2026"), False), (no_section, True)):
+            path.write_text(content, encoding="utf-8")
+            for name in self.NAMES:
+                self.assertEqual(campaign.waits_for_publication(name, path), waits)
+        path.unlink()  # the other campaigns do not read it
+        for name in ("e1", "e4", "e10", "pilot2", "trial"):
+            self.assertFalse(campaign.waits_for_publication(name, path))
+
+    def test_section_14_is_there(self):
+        self.assertEqual(self.SPECIFICATION.read_text(encoding="utf-8").count("\n## 14. Predictions of E11 to E16"), 1)
+
+    def test_program_refuses(self):
+        """Before it asks the server something, and before it makes a folder."""
+        server = unittest.mock.Mock(side_effect=AssertionError("the campaign started"))
+        with (
+            unittest.mock.patch.object(campaign, "waits_for_publication", return_value=True),
+            unittest.mock.patch.object(campaign.settings, "Server", server),
+            unittest.mock.patch.object(sys, "argv", ["campaign.py", "e11", "1"]),
+            contextlib.redirect_stderr(io.StringIO()) as output,
+        ):
+            self.assertEqual(campaign.main(), 2)
+        self.assertIn("section 14", output.getvalue())
 
 
 class Restart(unittest.TestCase):
