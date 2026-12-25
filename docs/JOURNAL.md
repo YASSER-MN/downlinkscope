@@ -456,3 +456,32 @@ its first measurement.
 both windows. The run was refused because of the orders of the server and of `p`, but the capture gave no
 reason: an order for RX2 is normal with both windows. Now an order for RX2 without a refused order
 for RX1 is also a reason. The test was repeated: the capture alone shows the wrong setting.
+
+## 2026-12-25: ChirpStack informs the application if the gateway refuses both orders
+
+The specification said that ChirpStack sends no event to the application for an answer that contains only
+an ACK (F6). This is true only for an accepted answer. [LAPTOP] `bench/run.sh refused`, 5 uplinks at 500 ms and 5
+at 412 ms, all the answers are only an ACK (12 bytes, no port), MQTT topic
+`application/+/device/+/event/log`:
+
+| Delay | Answer to the order for RX1 | Answer to the order for RX2 | Event of the application |
+|---|---|---|---|
+| 500 ms | 5 `TOO_EARLY` | 5 `TOO_EARLY` | 5 `ERROR`, `DOWNLINK_GATEWAY`, `TOO_EARLY` |
+| 412 ms | 5 `TOO_EARLY` | 1 `TOO_EARLY`, 4 `TOO_LATE` | the same code, 1 `TOO_EARLY`, 4 `TOO_LATE` |
+
+- **The event has the text of the last refusal**, the one of RX2. The delay of 412 ms was added because it
+  gives two different texts.
+- **Use:** an application can see that an answer is lost. It cannot see how late the order was.
+
+## 2026-12-25: repairs of the campaign program before the first long night
+
+A review of the code found four faults. None of them changed a stored result:
+
+- **The note of the settings could be wrong.** If a campaign is killed and somebody starts the server again,
+  `results/server.json` has settings that the server does not have. Each run would be refused, and the
+  campaign would stop after 3 runs. Now a campaign applies all the settings at its start, and again after a run that
+  shows a wrong one.
+- **The end of the terminal** left the server with the settings of the experiment. Now it gives the default ones back.
+- **A run with a wrong `m` was accepted**, because the check read the value of the list and not the value that the
+  tool used. The 230 runs of E1 and the 10 short runs were checked again: all have the correct `m` and `R`.
+- **The log of ChirpStack disappeared at the end** of a campaign that changes a setting. Now it is stored.

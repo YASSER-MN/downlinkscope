@@ -118,9 +118,41 @@ Ces deux valeurs ne sont pas dans les paquets.
 - `m` vient de la passerelle : 42,5 ms pour le programme `sx1302_hal`, et 32,5 ms
   pour l'ancien programme `packet_forwarder`.
 
-Pour vérifier `m`, regardez la ligne `Sign of the margin equal to the answer`. Si
-les deux nombres sont égaux, `m` est correct. Avec un mauvais `R`, presque tous les
-messages sont `NO_ORDER`.
+Avec un mauvais `R`, presque tous les messages sont `NO_ORDER`.
+
+### Vérifier `m`
+
+Regardez la ligne `Sign of the margin equal to the answer`. Si les deux nombres sont
+différents, `m` ou `R` est faux, ou la passerelle a refusé des réponses pour une autre raison
+qu'un retard. S'ils sont égaux, `m` est possible, mais ce n'est pas une preuve. Sans délai, toutes
+les réponses ont des centaines de millisecondes d'avance, et beaucoup de valeurs de `m` donnent
+deux nombres égaux.
+
+La preuve demande des captures près d'une limite, là où la passerelle refuse environ la
+moitié des réponses. Le programme `bench/secondary.py` mesure alors le temps dont la
+passerelle a vraiment besoin :
+
+1. Réglez le délai de la liaison près de la limite de RX1, et faites deux captures. Faites-en
+   deux autres près de la limite de RX2. Avec les réglages par défaut de ChirpStack, ces limites
+   sont environ 307 ms et 403 ms dans un sens. Le capteur doit envoyer des messages confirmés,
+   50 ou plus pour chaque capture.
+2. Créez un dossier avec un sous-dossier `runs`. Pour chaque capture, écrivez le fichier CSV :
+   `build/downlinkscope -r a.pcap -o dossier/runs/a.tool.csv`.
+3. Écrivez `dossier/runs.csv`, avec le délai dans un sens et un numéro de répétition :
+
+   ```
+   run,delay_ms,repetition
+   a,306,1
+   b,306,2
+   c,402,1
+   d,402,2
+   ```
+
+4. Lancez `python3 bench/secondary.py dossier`. Si vos délais sont loin de 307 et de 403 ms, donnez
+   les vôtres : `--rx1 290:320 --rx2 392:412`.
+
+La ligne `The gateway needs` donne le temps mesuré pour RX1, puis pour RX2. Il est un peu plus long
+que `m` : 0,7 ms de plus sur le banc d'essai, le temps entre l'arrivée de l'ordre et la décision.
 
 ## 7. Messages d'erreur
 
@@ -138,8 +170,8 @@ problème, 2 si les options sont fausses.
 
 ## 8. Limites
 
-- Le protocole Semtech UDP seulement. Basics Station utilise une liaison chiffrée,
-  que l'outil ne lit pas.
+- Le protocole Semtech UDP seulement. L'outil ne lit pas Basics Station, qui utilise
+  WebSocket, en général avec TLS (le chiffrement est une option de ce protocole).
 - Un message reçu par deux passerelles donne deux lignes.
 - L'outil ne voit pas la radio. Il sait qu'une réponse est acceptée, et non que le
   capteur l'a reçue.

@@ -26,6 +26,8 @@ Last update: 25 December 2026.
 | Validation of `p` with the log of the server (`bench/steps.py --compare`) | done, from stored data | `docs/JOURNAL.md`: 3000 uplinks of `data/e0`, correlation 0.977 |
 | Lists of the campaigns, and the settings of the server as parameters of a run | done, run on the laptop | `bench/campaigns/`, `bench/settings.py`: one short run for each setting, and a run with a wrong setting is refused |
 | Experiment E1 | done, the prediction was right | `data/e1/`, `docs/JOURNAL.md`: 230 runs, limits 307.6 ms (predicted 307.2) and 402.8 ms (predicted 403.0) |
+| Causes of the losses, and the time that the gateway needs, from the data of E1 | done | `data/e1/causes.csv`, `data/e1/secondary.csv` (43.37 and 43.21 ms, equation 43.20 ms), `docs/JOURNAL.md` |
+| Figures of the report (`make reproduce`) | the figure of the causes is made, the others need their experiments | `figures/` |
 | Other experiments and report | not started | |
 
 ## Milestone J2: reached on 25 December 2026

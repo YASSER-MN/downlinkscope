@@ -19,8 +19,8 @@ Academic project, course "Administration réseau", M2 GLIA, ISIMA
 | v0.1 | Project skeleton, build, tests, CI, `tmst` counter arithmetic | done |
 | v0.2 | Test bench: network namespaces with `netem`, ChirpStack v4, provisioning | done |
 | J1 | First answers from ChirpStack in RX1 and RX2, reference captures | done |
-| J2 | Capture, decoding, linking, timing margin, CSV export, validation | in progress, see `docs/STATUS.md` |
-| J3 | Experiments with `tc netem` and report | planned |
+| J2 | Capture, decoding, linking, timing margin, CSV export, validation | done, see `docs/STATUS.md` |
+| J3 | Experiments with `tc netem` and report | in progress: E1 is measured (`data/e1/`), the other experiments follow |
 
 ## Requirements
 
@@ -66,6 +66,9 @@ Without `sudo`, give the right to capture one time:
 without a radio packet. The last line goes to the standard error output.
 Example, from `tests/golden/smoke-d380.pcap`: an uplink, its order, and the
 answer of the gateway, which refuses the order because it comes too late.
+The gateway subtracts its clock from the time of the order, as two unsigned 32-bit numbers. If this
+time is already in the past, the result is very large, so the late order looks like an
+order far in the future: `TOO_EARLY`.
 
 ```
    5.507461 PUSH_DATA 10.10.1.2:53781 > 10.10.2.2:1700 token=484d gw=d15c000000000001 tmst=1861599964 freq=868.100000 datr=SF7BW125 codr=4/5 crc=ok size=21 lorawan=CONFIRMED_UP addr=00d15000 fcnt=0 ack=0 port=1
@@ -133,8 +136,9 @@ Sign of the margin equal to the answer: 20 of 20
 An uplink is "open" if the capture ends before its window RX2 and its class can
 still change: no order is accepted, and the order for RX2 is not refused. The
 rates do not count it. If the last lines do not say that
-the sign of each margin is equal to the answer, `m` is not the value of this
-gateway. Sections 9 to 11 of `docs/spec/SPEC.md` define each rule and each
+the sign of each margin is equal to the answer, `m` or `R` is wrong, or the gateway refused
+an order for another reason. If they say it, this is a proof only near a limit (`docs/NOTICE.md`,
+section 6). Sections 9 to 11 of `docs/spec/SPEC.md` define each rule and each
 column.
 
 Limits:
