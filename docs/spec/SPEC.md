@@ -137,6 +137,7 @@ number in this column cannot be removed.
 | T14 | Write the packets of a live capture to a file (`-w FILE`, only with `-i`). This file gives the same result with `-r` (D7) | | live test |
 | T15 | Put the copies of a frame together that several gateways received (section 13). One copy has the class of the frame, the others have the class `COPY` | | unit, random traffic with the truth |
 | T16 | Display the round trip of the link and the time of the server for each gateway (`-d`, section 13), and the lost frames that are in time through another gateway | | unit, random traffic with a second implementation |
+| T17 | Write one line for each repeated frame, each burst of join requests and each transmit time above the legal limit (`-a`, section 12) | part 9; F13 | unit, second implementation, random traffic with the truth |
 
 ### Bench
 
@@ -177,9 +178,9 @@ Radio channel and collisions on air, duty-cycle enforcement, OTAA, Class B
 and C, a real gateway (phase 2 of the proposal: no gateway
 is available).
 
-Optional, only after all the requirements above: detection of a repeated
-frame and of a burst of join requests (part 9 of the proposal), and of a
-transmit time above the legal limit (F13).
+The detection of a repeated frame and of a burst of join requests (part 9 of
+the proposal), and of a transmit time above the legal limit (F13), was optional.
+It is now the requirement T17, and section 12 defines it.
 
 ## 6. Decisions
 
