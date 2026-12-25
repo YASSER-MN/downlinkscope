@@ -1,6 +1,7 @@
 /*
  * link.h - link each order to its uplink and each answer to its order, then give
- * one class to each uplink. The rules are in docs/spec/SPEC.md, section 9.
+ * one class to each uplink. The rules are in docs/spec/SPEC.md, section 9, and the
+ * rules for several copies of a frame in section 13.
  *
  * All times are microseconds. An index refers to an array of the linker, because
  * an array can move when it grows.
@@ -25,6 +26,7 @@ enum dls_class {
     DLS_CLASS_RX2,
     DLS_CLASS_LOST,
     DLS_CLASS_NO_ORDER,
+    DLS_CLASS_COPY, /* another copy of the same frame has the class (section 13) */
     DLS_CLASS_COUNT
 };
 
@@ -68,6 +70,7 @@ struct dls_uplink {
     uint8_t sf;
     uint8_t size;
     uint16_t f_cnt;
+    uint8_t mic[4];
     bool confirmed;
     uint32_t push;        /* index of its datagram */
     uint32_t first_order; /* index of its first order in the capture, or DLS_NO_INDEX */
@@ -75,6 +78,8 @@ struct dls_uplink {
     bool open;                        /* the class can still change */
     enum dls_class class;             /* class of the uplink */
     uint32_t order[DLS_WINDOW_COUNT]; /* index of the order that counts, or DLS_NO_INDEX */
+    uint32_t frame;                   /* index of the first copy of the same frame */
+    uint32_t keeper;                  /* index of the copy that has the class of the frame */
 };
 
 struct dls_order {

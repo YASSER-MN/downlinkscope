@@ -419,6 +419,51 @@ static void test_report_not_used(void)
                 "3 orders without an uplink, 18446744073709551615 TX_ACK without an order\n");
 }
 
+/* --- Copies of a frame -------------------------------------------------- */
+
+/* The other columns of a copy: "complete" and "radio_busy" do not use the class COPY. */
+static void test_copy_csv(void)
+{
+    add_uplink(DLS_CLASS_COPY);
+    add_order(DLS_WINDOW_RX2, 957500, DLS_TX_ACCEPTED, "")->radio_busy = true;
+    add_uplink(DLS_CLASS_COPY)->open = true;
+    write_report(true);
+    expect_part(",21,COPY,1,,,,957.500,1000.000,NONE,1,42.500,1\n");
+    expect_part(",21,COPY,0,,,,,,,0,42.500,1\n");
+    uplinks[0].order[DLS_WINDOW_RX2] = DLS_NO_INDEX;
+    add_uplink(DLS_CLASS_COPY);
+    add_order(DLS_WINDOW_RX1, 957500, DLS_TX_ACCEPTED, ""); /* RX1 gives the class of section 9 */
+    add_order(DLS_WINDOW_RX2, 957500, DLS_TX_ACCEPTED, "")->radio_busy = true;
+    write_report(true);
+    expect_part(",957.500,0.000,NONE,957.500,1000.000,NONE,0,42.500,1\n");
+}
+
+/* The indicators count frames. The line COPY counts the confirmed copies, also the open ones. */
+static void test_copy_summary(void)
+{
+    add_uplink(DLS_CLASS_RX1);
+    add_uplink(DLS_CLASS_COPY);
+    add_uplink(DLS_CLASS_COPY)->open = true;
+    add_uplink(DLS_CLASS_COPY)->confirmed = false;
+    write_report(false);
+    expect_part("Uplinks: 4, confirmed: 1, open at the end: 0\n");
+    expect_part("  RX1                          1  100.0 %\n"
+                "  RX2                          0    0.0 %\n"
+                "  LOST                         0    0.0 %\n"
+                "  NO_ORDER                     0    0.0 %\n"
+                "  COPY                         2\n"
+                "\n"
+                "Answers to the orders\n");
+}
+
+static void test_copy_not_confirmed(void)
+{
+    add_uplink(DLS_CLASS_RX1)->confirmed = false;
+    add_uplink(DLS_CLASS_COPY)->confirmed = false;
+    write_report(false);
+    expect_part("  NO_ORDER                     0      - %\n\nAnswers");
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -440,5 +485,8 @@ int main(void)
     RUN_TEST(test_report_sign_of_zero);
     RUN_TEST(test_report_busy_orders);
     RUN_TEST(test_report_not_used);
+    RUN_TEST(test_copy_csv);
+    RUN_TEST(test_copy_summary);
+    RUN_TEST(test_copy_not_confirmed);
     return UNITY_END();
 }

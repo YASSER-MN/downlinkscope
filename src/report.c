@@ -103,22 +103,22 @@ static void write_uplink(FILE *out, const struct dls_linker *linker,
     fprintf(out, ",%u,", uplink->size);
 }
 
-/* The order that gives the class was accepted, but the radio was busy. */
+/*
+ * The order that gives the class RX1 or RX2 was accepted, but the radio was busy.
+ * A copy has such an order too, so the orders decide, and not the class.
+ */
 static bool met_busy_radio(const struct dls_linker *linker, const struct dls_uplink *uplink)
 {
-    if (uplink->class != DLS_CLASS_RX1 && uplink->class != DLS_CLASS_RX2) {
-        return false;
+    const struct dls_order *order = order_of(linker, uplink, DLS_WINDOW_RX1);
+    if (order == NULL || !dls_order_accepted(order)) {
+        order = order_of(linker, uplink, DLS_WINDOW_RX2);
     }
-    enum dls_window window = uplink->class == DLS_CLASS_RX1 ? DLS_WINDOW_RX1 : DLS_WINDOW_RX2;
-    const struct dls_order *order = order_of(linker, uplink, window);
-    return order != NULL && order->radio_busy;
+    return order != NULL && order->radio_busy; /* only an accepted order can meet a busy radio */
 }
 
 static const char *const class_names[DLS_CLASS_COUNT] = {
-    [DLS_CLASS_RX1] = "RX1",
-    [DLS_CLASS_RX2] = "RX2",
-    [DLS_CLASS_LOST] = "LOST",
-    [DLS_CLASS_NO_ORDER] = "NO_ORDER",
+    [DLS_CLASS_RX1] = "RX1",           [DLS_CLASS_RX2] = "RX2",   [DLS_CLASS_LOST] = "LOST",
+    [DLS_CLASS_NO_ORDER] = "NO_ORDER", [DLS_CLASS_COPY] = "COPY",
 };
 
 void dls_report_csv(const struct dls_linker *linker, FILE *out)
@@ -153,6 +153,7 @@ static const char *rate(char *text, uint64_t count, uint64_t total)
     return text;
 }
 
+/* The lines count frames: a copy counts only in "Uplinks" and in its own line. */
 static void write_classes(FILE *out, const struct dls_linker *linker)
 {
     char text[NUMBER_TEXT];
@@ -161,7 +162,9 @@ static void write_classes(FILE *out, const struct dls_linker *linker)
     uint64_t open = 0;
     for (size_t i = 0; i < linker->n_uplinks; i++) {
         const struct dls_uplink *uplink = &linker->uplinks[i];
-        if (uplink->confirmed) {
+        if (uplink->confirmed && uplink->class == DLS_CLASS_COPY) {
+            counts[DLS_CLASS_COPY]++;
+        } else if (uplink->confirmed) {
             confirmed++;
             open += uplink->open ? 1 : 0;
             counts[uplink->class] += uplink->open ? 0 : 1;
@@ -171,9 +174,12 @@ static void write_classes(FILE *out, const struct dls_linker *linker)
             linker->n_uplinks, confirmed, open);
     fprintf(out, "Confirmed uplinks (R = %" PRIu32 " s, m = %s ms)\n",
             linker->rx1_delay_us / DLS_US_PER_S, milliseconds(text, linker->lead_time_us));
-    for (size_t i = 0; i < DLS_CLASS_COUNT; i++) {
+    for (size_t i = 0; i < DLS_CLASS_COPY; i++) {
         fprintf(out, "  %-22s%8" PRIu64 " %6s %%\n", class_names[i], counts[i],
                 rate(text, counts[i], confirmed - open));
+    }
+    if (counts[DLS_CLASS_COPY] > 0) {
+        fprintf(out, "  %-22s%8" PRIu64 "\n", class_names[DLS_CLASS_COPY], counts[DLS_CLASS_COPY]);
     }
 }
 

@@ -16,7 +16,8 @@
 
 #define MAX_ORDER_AGE_US (INT64_C(1) << 31) /* after this, a counter value is ambiguous */
 #define MAX_ANSWER_AGE_US (INT64_C(10) * DLS_US_PER_S)
-#define QUEUE_DELAY_US 35000 /* the gateway takes an order 30 to 40 ms before its start */
+#define SAME_RECEPTION_US 100000 /* two receptions of one transmission by one gateway */
+#define QUEUE_DELAY_US 35000     /* the gateway takes an order 30 to 40 ms before its start */
 
 /* --- Arrays ------------------------------------------------------------- */
 
@@ -165,6 +166,7 @@ static bool add_uplink(struct dls_linker *linker, int64_t time_us, const uint8_t
         .order = {DLS_NO_INDEX, DLS_NO_INDEX},
     };
     memcpy(uplinks[n].gateway, gateway, sizeof uplinks[n].gateway);
+    memcpy(uplinks[n].mic, frame.mic, sizeof uplinks[n].mic);
     return true;
 }
 
@@ -395,6 +397,79 @@ static void classify(const struct dls_linker *linker, struct dls_uplink *uplink)
     }
 }
 
+/* --- Copies of a frame -------------------------------------------------- */
+
+static bool same_frame(const struct dls_uplink *a, const struct dls_uplink *b)
+{
+    return a->dev_addr == b->dev_addr && a->f_cnt == b->f_cnt &&
+           memcmp(a->mic, b->mic, sizeof a->mic) == 0;
+}
+
+static bool same_gateway(const struct dls_uplink *a, const struct dls_uplink *b)
+{
+    return memcmp(a->gateway, b->gateway, sizeof a->gateway) == 0;
+}
+
+/*
+ * The first copy of the frame of this uplink: the uplink itself, if the frame is
+ * new. All the uplinks before it have their first copy. "last" is the last uplink
+ * with the same address, counter and MIC.
+ */
+static size_t first_copy(const struct dls_linker *linker, size_t index, size_t last)
+{
+    const struct dls_uplink *uplink = &linker->uplinks[index];
+    size_t first = linker->uplinks[last].frame;
+    if (uplink->time_us - linker->uplinks[first].time_us >=
+        dls_window_lead(linker, DLS_WINDOW_RX2)) {
+        return index;
+    }
+    for (size_t i = first; i <= last; i++) {
+        const struct dls_uplink *copy = &linker->uplinks[i];
+        if (copy->frame == first && same_gateway(copy, uplink)) {
+            int64_t distance_us = dls_tmst_diff(uplink->tmst, copy->tmst);
+            bool same = distance_us > -SAME_RECEPTION_US && distance_us < SAME_RECEPTION_US;
+            return same ? first : index;
+        }
+    }
+    return first;
+}
+
+/* The search stops where all the older uplinks are too old to be the first copy. */
+static size_t find_frame(const struct dls_linker *linker, size_t index)
+{
+    const struct dls_uplink *uplink = &linker->uplinks[index];
+    for (size_t i = index; i-- > 0;) {
+        const struct dls_uplink *older = &linker->uplinks[i];
+        if (uplink->time_us - older->newest_us >= dls_window_lead(linker, DLS_WINDOW_RX2)) {
+            break;
+        }
+        if (same_frame(older, uplink)) {
+            return first_copy(linker, index, i);
+        }
+    }
+    return index;
+}
+
+/* The first copy with the best class keeps it. The classes are in the order of the enumeration. */
+static void mark_copies(struct dls_linker *linker)
+{
+    struct dls_uplink *uplinks = linker->uplinks;
+    for (size_t i = 0; i < linker->n_uplinks; i++) {
+        uplinks[i].frame = (uint32_t)find_frame(linker, i);
+        uplinks[i].keeper = (uint32_t)i;
+        struct dls_uplink *first = &uplinks[uplinks[i].frame];
+        if (uplinks[i].class < uplinks[first->keeper].class) {
+            first->keeper = (uint32_t)i;
+        }
+    }
+    for (size_t i = 0; i < linker->n_uplinks; i++) {
+        uplinks[i].keeper = uplinks[uplinks[i].frame].keeper;
+        if (uplinks[i].keeper != i) {
+            uplinks[i].class = DLS_CLASS_COPY;
+        }
+    }
+}
+
 /* --- Busy radio --------------------------------------------------------- */
 
 /* An accepted order that counts. */
@@ -471,6 +546,7 @@ bool dls_linker_finish(struct dls_linker *linker)
     for (size_t i = 0; i < linker->n_uplinks; i++) {
         classify(linker, &linker->uplinks[i]);
     }
+    mark_copies(linker);
     return mark_busy_radio(linker);
 }
 

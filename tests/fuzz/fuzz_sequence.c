@@ -138,6 +138,23 @@ static enum dls_class expected_class(const struct dls_linker *linker,
     return has_order ? DLS_CLASS_LOST : DLS_CLASS_NO_ORDER;
 }
 
+/* The rules of section 13. Each frame has exactly one uplink that is not a copy. */
+static void check_copies(const struct dls_linker *linker, size_t index)
+{
+    const struct dls_uplink *uplink = &linker->uplinks[index];
+    require(uplink->frame <= index, "the first copy comes first");
+    require(uplink->keeper < linker->n_uplinks, "keeper in range");
+    const struct dls_uplink *first = &linker->uplinks[uplink->frame];
+    const struct dls_uplink *keeper = &linker->uplinks[uplink->keeper];
+    require(first->frame == uplink->frame, "the first copy belongs to its own frame");
+    require(keeper->frame == uplink->frame, "the keeper belongs to the frame");
+    require(keeper->class != DLS_CLASS_COPY, "the keeper has one of the four classes");
+    require((uplink->class == DLS_CLASS_COPY) == (uplink->keeper != index), "one keeper");
+    require(first->dev_addr == uplink->dev_addr && first->f_cnt == uplink->f_cnt, "same frame");
+    require(uplink->frame == index || uplink->time_us - first->time_us < 2000000, "age of a copy");
+    require(keeper->class <= expected_class(linker, uplink), "the keeper has the best class");
+}
+
 static void check_uplinks(const struct dls_linker *linker, const struct totals *totals)
 {
     size_t counts[DLS_CLASS_COUNT] = {0};
@@ -145,19 +162,21 @@ static void check_uplinks(const struct dls_linker *linker, const struct totals *
         const struct dls_uplink *uplink = &linker->uplinks[i];
         require(uplink->class < DLS_CLASS_COUNT, "one class for each uplink");
         counts[uplink->class]++;
-        require(uplink->class == expected_class(linker, uplink), "class of the uplink");
-        require(!uplink->open || uplink->class == DLS_CLASS_LOST ||
-                    uplink->class == DLS_CLASS_NO_ORDER,
+        enum dls_class own_class = expected_class(linker, uplink);
+        require(uplink->class == own_class || uplink->class == DLS_CLASS_COPY,
+                "class of the uplink");
+        require(!uplink->open || own_class == DLS_CLASS_LOST || own_class == DLS_CLASS_NO_ORDER,
                 "an open uplink has no accepted order");
+        check_copies(linker, i);
         for (size_t window = 0; window < DLS_WINDOW_COUNT; window++) {
             uint32_t order = uplink->order[window];
             require(order == DLS_NO_INDEX || linker->orders[order].uplink == i, "order and uplink");
         }
     }
     require(counts[DLS_CLASS_RX1] + counts[DLS_CLASS_RX2] + counts[DLS_CLASS_LOST] +
-                    counts[DLS_CLASS_NO_ORDER] ==
+                    counts[DLS_CLASS_NO_ORDER] + counts[DLS_CLASS_COPY] ==
                 linker->n_uplinks,
-            "the four counts add up to the uplinks");
+            "the five counts add up to the uplinks");
     require(linker->n_uplinks + linker->bad_crc + linker->not_uplink == totals->packets,
             "each packet is an uplink or is counted as not used");
 }

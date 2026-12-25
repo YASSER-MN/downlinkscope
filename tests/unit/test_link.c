@@ -1108,6 +1108,178 @@ static void test_stat_answer(void)
     TEST_ASSERT_EQUAL_HEX8_ARRAY("\xD1\x5C\0\0\0\0\0\x03", linker.orders[0].answer_gateway, 8);
 }
 
+/* --- Copies of a frame -------------------------------------------------- */
+
+/* One reception of a frame of DEVICE. The last byte of its MIC is "mic". */
+static void receive(int64_t time_us, uint8_t gateway, uint32_t tmst, uint8_t mic)
+{
+    struct dls_packet packet = make_packet(DLS_LORAWAN_CONF_UP, DEVICE, tmst);
+    packet.payload[11] = mic;
+    gateway_byte = gateway;
+    send_packet(time_us, DLS_PUSH_DATA, 0, &packet);
+}
+
+/* The classes of the uplinks: '1' RX1, '2' RX2, 'L' LOST, '-' NO_ORDER, 'c' COPY. */
+static void expect_classes(const char *expected)
+{
+    static const char letters[DLS_CLASS_COUNT] = {
+        [DLS_CLASS_RX1] = '1',      [DLS_CLASS_RX2] = '2',  [DLS_CLASS_LOST] = 'L',
+        [DLS_CLASS_NO_ORDER] = '-', [DLS_CLASS_COPY] = 'c',
+    };
+    char found[20] = "";
+    TEST_ASSERT_EQUAL_size_t(strlen(expected), linker.n_uplinks);
+    for (size_t i = 0; i < linker.n_uplinks; i++) {
+        found[i] = letters[linker.uplinks[i].class];
+    }
+    TEST_ASSERT_EQUAL_STRING(expected, found);
+}
+
+static void test_copy_time_limit(void)
+{
+    receive(0, 1, 100, 0);
+    receive(2 * S - 1, 2, 5, 0);
+    receive(2 * S, 3, 7, 0);
+    finish_at(20 * S);
+    expect_classes("-c-");
+
+    restart(5 * S);
+    receive(0, 1, 100, 0);
+    receive(6 * S - 1, 2, 5, 0);
+    receive(6 * S, 3, 7, 0);
+    finish_at(20 * S);
+    expect_classes("-c-");
+}
+
+/* The same address, the same counter and the same MIC are necessary. */
+static void test_copy_other_frame(void)
+{
+    receive(0, 1, 100, 0);
+    receive(10, 2, 100, 1);
+    struct dls_packet packet = make_packet(DLS_LORAWAN_CONF_UP, DEVICE, 100);
+    packet.payload[6]++;
+    send_packet(20, DLS_PUSH_DATA, 0, &packet);
+    packet = make_packet(DLS_LORAWAN_CONF_UP, OTHER_DEVICE, 100);
+    send_packet(30, DLS_PUSH_DATA, 0, &packet);
+    receive(40, 3, 100, 0);
+    finish_at(20 * S);
+    expect_classes("----c");
+}
+
+/* The same gateway: less than 100 ms between the two values of its counter. */
+static void test_copy_same_gateway(void)
+{
+    receive(0, 1, 50000, 0);
+    receive(10, 1, 50000 + 99999, 0);
+    receive(20, 1, 50000U - 99999U, 0); /* across the return to 0 */
+    receive(30, 1, 50000 + 100000, 0);
+    finish_at(20 * S);
+    expect_classes("-cc-");
+
+    restart(S);
+    receive(0, 1, 50000, 0);
+    receive(10, 1, 50000U - 100000U, 0);
+    finish_at(20 * S);
+    expect_classes("--");
+}
+
+/* The first copy of the same gateway counts, and not the last one or another gateway. */
+static void test_copy_first_of_the_gateway(void)
+{
+    receive(0, 2, 900000, 0);
+    receive(10, 1, 100, 0);
+    receive(20, 1, 60100, 0);
+    receive(30, 1, 120100, 0);
+    finish_at(20 * S);
+    expect_classes("-cc-");
+}
+
+/* A repetition is a new frame, and a later copy belongs to it. */
+static void test_copy_of_repetition(void)
+{
+    receive(0, 1, 100, 0);
+    receive(S, 1, 100 + S, 0);
+    receive(S + 50, 2, 7, 0);
+    order(S + 100, DEVICE, 100 + 2 * S, 1); /* RX1 of the second uplink */
+    answer(S + 110, 1, DLS_TX_ACCEPTED);
+    finish_at(20 * S);
+    expect_classes("-1c");
+    TEST_ASSERT_EQUAL_UINT32(1, linker.uplinks[1].frame);
+    TEST_ASSERT_EQUAL_UINT32(1, linker.uplinks[2].frame);
+}
+
+/* The time starts at the first copy, and not at the last one. */
+static void test_copy_chain(void)
+{
+    receive(0, 1, 100, 0);
+    receive(3 * S / 2, 2, 7, 0);
+    receive(5 * S / 2, 3, 9, 0);
+    finish_at(20 * S);
+    expect_classes("-c-");
+}
+
+static void test_copy_clock_goes_back(void)
+{
+    receive(100 * S, 1, 100, 0);
+    receive(10 * S, 2, 7, 0);
+    receive(20 * S, 3, 9, 0);
+    finish_at(200 * S);
+    expect_classes("-cc");
+}
+
+/* The copy with the best class keeps it: refused, accepted for RX2, accepted for RX1. */
+static void test_copy_best_class(void)
+{
+    const uint32_t tmst[4] = {100, 5 * S, 9 * S, 13 * S};
+    for (uint8_t i = 0; i < 4; i++) {
+        receive(10 * i, (uint8_t)(i + 1), tmst[i], 0);
+    }
+    order(100, DEVICE, tmst[1] + S, 1);
+    answer(200, 1, DLS_TX_TOO_LATE);
+    finish_at(20 * S);
+    expect_classes("cLcc");
+
+    restart(S);
+    for (uint8_t i = 0; i < 4; i++) {
+        receive(10 * i, (uint8_t)(i + 1), tmst[i], 0);
+    }
+    order(100, DEVICE, tmst[0] + S, 1);
+    answer(200, 1, DLS_TX_TOO_LATE);
+    order(300, DEVICE, tmst[2] + 2 * S, 2);
+    answer(400, 2, DLS_TX_ACCEPTED);
+    finish_at(20 * S);
+    expect_classes("cc2c");
+    for (size_t i = 0; i < 4; i++) {
+        TEST_ASSERT_EQUAL_UINT32(0, linker.uplinks[i].frame);
+        TEST_ASSERT_EQUAL_UINT32(2, linker.uplinks[i].keeper);
+    }
+
+    restart(S);
+    for (uint8_t i = 0; i < 4; i++) {
+        receive(10 * i, (uint8_t)(i + 1), tmst[i], 0);
+    }
+    order(100, DEVICE, tmst[2] + 2 * S, 1);
+    answer(200, 1, DLS_TX_ACCEPTED);
+    order(300, DEVICE, tmst[3] + S, 2);
+    answer(400, 2, DLS_TX_ACCEPTED);
+    order(500, DEVICE, tmst[1] + S, 3);
+    answer(600, 3, DLS_TX_ACCEPTED);
+    finish_at(20 * S);
+    expect_classes("c1cc"); /* two times RX1: the first copy */
+}
+
+/* The rule changes only the class: "open" and the busy radio stay. */
+static void test_copy_other_fields(void)
+{
+    receive(0, 1, 100, 0);
+    receive(30, 2, 5 * S, 0);
+    order(100, DEVICE, 100 + S, 1);
+    gateway_byte = 1;
+    answer(200, 1, DLS_TX_ACCEPTED);
+    finish_at(S);
+    expect_class(0, DLS_CLASS_RX1, false);
+    expect_class(1, DLS_CLASS_COPY, true);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1174,5 +1346,14 @@ int main(void)
     RUN_TEST(test_delays_first_order);
     RUN_TEST(test_stat_reports);
     RUN_TEST(test_stat_answer);
+    RUN_TEST(test_copy_time_limit);
+    RUN_TEST(test_copy_other_frame);
+    RUN_TEST(test_copy_same_gateway);
+    RUN_TEST(test_copy_first_of_the_gateway);
+    RUN_TEST(test_copy_of_repetition);
+    RUN_TEST(test_copy_chain);
+    RUN_TEST(test_copy_clock_goes_back);
+    RUN_TEST(test_copy_best_class);
+    RUN_TEST(test_copy_other_fields);
     return UNITY_END();
 }
