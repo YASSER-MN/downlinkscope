@@ -17,6 +17,10 @@
 #             copy the measured values, without the captures, to data/
 #        bench/run.sh predict FILE FOLDER... [OPTION...]
 #             write the prediction from the runs in the folders (bench/model.py)
+#        bench/run.sh server-log FILE SINCE
+#             save the log of ChirpStack since a time (2026-12-24T21:30:00Z)
+#        bench/run.sh steps FILE [--from TIME] [--to TIME]
+#             time of each step of the server, from this log (bench/steps.py)
 #
 # Before: 'netns.sh up', 'bench.sh up', 'provision.py --devices 8', and 'make'
 # for validate.
@@ -228,13 +232,15 @@ main() {
     predict:[3-9] | predict:[1-9][0-9]) predict "${@:2}" ;;
     one:8) one "${@:2}" ;;
     campaign:[23]) campaign "${@:2}" ;;
+    server-log:3) bench/bench.sh log "${@:2}" ;;
+    steps:[2-6]) python3 bench/steps.py "${@:2}" ;;
     *) scenario "$@" ;;
     esac
 }
 
 scenario() {
     [[ $# -eq 1 || ($# -eq 2 && $1 =~ ^(validate|compare|store)$) ]] || {
-        sed -n '3,24p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '3,28p' "$0" | sed 's/^# \{0,1\}//'
         exit 2
     }
     if [[ $1 == compare || $1 == store ]]; then

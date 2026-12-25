@@ -53,6 +53,7 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 | `measures.py` | times of one run, used by the programs above |
 | `plan.py` | list of the runs of a campaign, in `campaigns/` |
 | `campaign.sh`, `campaign.py` | measure and check all the runs of a campaign, and continue after a stop |
+| `steps.py` | time of each step of ChirpStack, from its log (`run.sh server-log`, then `run.sh steps`) |
 | `provision.py` | creates the application, device profile, gateway and devices |
 | `chirpstack/` | Docker Compose file and configuration, see `chirpstack/UPSTREAM.md` |
 

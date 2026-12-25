@@ -14,6 +14,9 @@
 #             write the orders of ChirpStack and the answers that it gets from
 #             the gateway bridge (MQTT): "time topic content" on each line, with
 #             the content (protobuf) in hexadecimal
+#   log FILE SINCE
+#             save the log of ChirpStack since a time, for example
+#             2026-12-24T21:30:00Z. The log disappears with the container
 #
 # No command needs root rights. The user must be in the 'docker' group.
 
@@ -145,13 +148,21 @@ cmd_events() {
     [[ ${rc} -eq 27 ]] || die "mosquitto_sub failed (exit ${rc})"
 }
 
+cmd_log() {
+    [[ $# -eq 2 && $2 =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || die "usage: log FILE SINCE (2026-12-24T21:30:00Z)"
+    [[ ! -e $1 ]] || die "the file $1 exists"
+    require_env
+    compose logs --no-log-prefix --no-color --since "$2" chirpstack >"$1"
+}
+
 main() {
-    [[ $# -eq 1 || ${1:-} == events ]] || {
-        sed -n '3,18p' "$0" | sed 's/^# \{0,1\}//'
+    [[ $# -eq 1 || ${1:-} =~ ^(events|log)$ ]] || {
+        sed -n '3,21p' "$0" | sed 's/^# \{0,1\}//'
         exit 2
     }
     case "$1" in
     events) cmd_events "${@:2}" ;;
+    log) cmd_log "${@:2}" ;;
     up) cmd_up ;;
     down) cmd_down ;;
     reset) cmd_reset ;;

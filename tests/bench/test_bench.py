@@ -24,6 +24,7 @@ import airtime  # noqa: E402
 import campaign  # noqa: E402
 import model  # noqa: E402
 import plan  # noqa: E402
+import steps  # noqa: E402
 import validate  # noqa: E402
 
 PROGRAM = ROOT / os.environ.get("DLS_PROGRAM", "build/downlinkscope")
@@ -577,6 +578,89 @@ class Restart(unittest.TestCase):
         self.bad = {"d-1": 1}
         self.work(["d-1", "d"])
         self.assertEqual(self.tries(), {"d-1": "2", "d": "1"})
+
+
+class Steps(unittest.TestCase):
+    """The log of ChirpStack: the lines have the form of the real log, with its colour codes."""
+
+    TEXTS = {"a": "Uplink received f_type=ConfirmedDataUp", "b": "Device partially updated dev_eui=d1",
+             "c": "Downlink-frame saved downlink_id=7", "d": "Device partially updated dev_eui=d1",
+             "e": "Sending downlink frame region_id=eu868"}  # fmt: skip
+
+    def line(self, uplink, us, text, span="up"):
+        clock = f"2026-12-24T21:{us // 60000000:02}:{us // 1000000 % 60:02}.{us % 1000000:06}Z"
+        return (
+            f"\x1b[2m{clock}\x1b[0m \x1b[32m INFO\x1b[0m \x1b[1m{span}\x1b[0m\x1b[1m{{\x1b[0m\x1b[3mdeduplication_id"
+            f"\x1b[0m\x1b[2m=\x1b[0m{uplink}\x1b[1m}}\x1b[0m\x1b[2m:\x1b[0m \x1b[2mchirpstack\x1b[0m\x1b[2m:\x1b[0m {text}\n"
+        )
+
+    def uplink(self, number, start, times=(0, 5000, 107000, 111000, 111500), without=""):
+        """Between the five lines: a line that is not used. After them: the write of the TX_ACK."""
+        steps = zip("abcde", times, strict=True)
+        lines = [self.line(number, start + time, self.TEXTS[step]) for step, time in steps if step not in without]
+        other = self.line(number, start + times[1] + 1, "Metrics saved name=device:d1")
+        return [*lines[:2], other, *lines[2:], self.line(number, start + 300000, self.TEXTS["b"], span="tx_ack")]
+
+    def read(self, lines):
+        return steps.read_log("".join(lines))
+
+    def test_times(self):
+        uplinks, unused = self.read(self.uplink(1, 0) + self.uplink(2, 2200000, (0, 1, 3, 6, 10)))
+        self.assertEqual(unused, 0)
+        self.assertEqual([[time - times[0] for time in times] for times in uplinks],
+                         [[0, 5000, 107000, 111000, 111500], [0, 1, 3, 6, 10]])  # fmt: skip
+
+    def test_missing_line(self):
+        for step in "abcde":
+            with self.subTest(step=step):
+                uplinks, unused = self.read(self.uplink(1, 0, without=step) + self.uplink(2, 2200000))
+                self.assertEqual((len(uplinks), unused), (1, 1))
+
+    def test_mixed(self):
+        """The second uplink starts before the order of the first one leaves. The third one is alone."""
+        lines = sorted(self.uplink(1, 0) + self.uplink(2, 50000))
+        uplinks, unused = self.read(lines + self.uplink(3, 2200000))
+        self.assertEqual((len(uplinks), unused), (1, 2))
+
+    def test_other_uplinks(self):
+        """An unconfirmed uplink is not counted at all."""
+        self.TEXTS = self.TEXTS | {"a": "Uplink received f_type=UnconfirmedDataUp"}
+        self.assertEqual(self.read(self.uplink(1, 0)), ([], 0))
+
+    def program(self, *options):
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "log"
+            lines = self.uplink(1, 0) + self.uplink(2, 2200000, (0, 1000, 3000, 6000, 10000)) + self.uplink(3, 4400000, without="c")
+            path.write_text("".join(lines), encoding="utf-8")
+            command = [sys.executable, "-B", ROOT / "bench/steps.py", path, *options]
+            return subprocess.run(command, check=False, capture_output=True, text=True)
+
+    def test_program(self):
+        result = self.program()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            [line.split() for line in result.stdout.splitlines()],
+            [
+                "2 uplinks used, 1 not used".split(),
+                "ms min 5 % 50 % 95 % max".split(),
+                "a to b 1.000 1.000 1.000 5.000 5.000".split(),
+                "b to c 2.000 2.000 2.000 102.000 102.000".split(),
+                "c to d 3.000 3.000 3.000 4.000 4.000".split(),
+                "d to e 0.500 0.500 0.500 4.000 4.000".split(),
+                "a to e 10.000 10.000 10.000 111.500 111.500".split(),
+                "(a to b) + (c to d) 4.000 4.000 4.000 9.000 9.000".split(),
+            ],
+        )
+
+    def test_from_and_to(self):
+        """--from is inside, --to is outside. The first line of the uplink counts."""
+        start = "2026-12-24T21:00:02.200000Z"
+        self.assertIn("1 uplinks used, 1 not used", self.program("--from", start).stdout)
+        self.assertIn("1 uplinks used, 0 not used", self.program("--to", start).stdout)
+        self.assertIn("1 uplinks used, 0 not used", self.program("--from", start, "--to", "2026-12-24T21:00:04Z").stdout)
+
+    def test_no_uplink(self):
+        self.assertEqual(self.program("--from", "2026-12-25T00:00:00Z").returncode, 2)
 
 
 class Model(unittest.TestCase):
