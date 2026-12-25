@@ -77,7 +77,7 @@ Versions: ChirpStack 4.20.1, Gateway Bridge 4.1.2, `sx1302_hal` 2.1.0.
 | F3 | The bridge sends the RX2 item only after a `TX_ACK` with an error, with the same token | `semtechudp/backend.go`, `handleTXACK` |
 | F4 | The bridge needs a `PULL_DATA` at least each minute | `cmd/root.go`, `connection_timeout_duration` |
 | F5 | The gateway refuses an order when the lead time is 42 500 us or less | `jitqueue.c`, `jit_enqueue` |
-| F6 | ChirpStack sends no application event for an answer that contains only an ACK | `downlink/tx_ack.rs`, `is_application_payload` |
+| F6 | ChirpStack sends no application event for an accepted answer that contains only an ACK. If the gateway refuses both orders, ChirpStack sends an error event to the application, also for such an answer: code `DOWNLINK_GATEWAY`, with the text of the last refusal | `downlink/tx_ack.rs`, `is_application_payload`, `log_tx_ack_error`, `is_mac_only_downlink`; observed: `bench/run.sh refused` |
 | F7 | The bridge publishes the result of each item on `eu868/gateway/<EUI>/event/ack` | `forwarder.go`; message `gw.DownlinkTxAck` |
 | F8 | With the default configuration, each answer to a device that does not answer network commands contains three `NewChannelReq` in the payload, FPort 0 | observed: 31 bytes and not 12; `downlink/data.rs`, `set_phy_payloads` |
 | F9 | The gateway sends `TX_ACK` without error when the order enters the queue. It takes the order from the queue 30 to 40 ms before the start. If the radio still transmits another frame at that moment, the gateway drops the order and informs only its local log | `lora_pkt_fwd.c`, `thread_jit`, `TX_EMITTING`; `jitqueue.c`, `TX_JIT_DELAY` |
