@@ -867,3 +867,39 @@ gateway they drift, and the smallest value must come from a short time.
 
 What shows that the explanation is wrong: an accepted order for RX1 at 350 ms, or a refused order whose
 margin minus its wait is above 10 ms.
+
+## 17. Prediction of E19, published before its first run
+
+This section is on GitHub since DATE, before the first run of E19, and it does not change after that.
+
+E17 shows a loss, and F25 gives its cause: the scheduler counts one half of the round trip. E19 changes
+this cause and nothing else. The server is the one of E17, with `np` in the place of `np/2` at two places
+of its scheduler (`bench/tts/full-rtt.patch`). The delays, the devices, the gateway and the rules are the
+same.
+
+With `A = 2 d + e`, the server then takes RX1 if `R - p >= A + 32.5 ms`, else RX2 if
+`R + 1 s - p >= A + 32.5 ms`, else it sends no order. The test of the gateway does not change.
+
+The rule comes from the source code. Trial runs with the complete server on another computer agreed with
+it, before this text. The numbers of the table come only from the rule and from the values of `p` of
+`e0-tts`: `data/prediction-e19.csv`. The line of 250 ms gets its numbers after `e0-tts`, before the date
+above.
+
+| Delay `d` | RX1 | RX2 | LOST | LOST in E17 |
+|---|---|---|---|---|
+| 200 ms | 100 % | 0 % | 0 % | 0 % |
+| 250 ms | after `e0-tts` | after `e0-tts` | after `e0-tts` | after `e0-tts` |
+| 300 to 700 ms | 0 % | 100 % | 0 % | 100 % from 300 to 450 ms |
+
+Near 250 ms some uplinks are still lost: the server counts the lead time of the old gateway (32.5 ms), and
+the gateway of the bench needs 42.5 ms. The change has a cost: the server uses RX2 from about 254 ms, and
+not from about 509 ms, and an answer in RX2 occupies the radio longer. The first uplinks of a gateway are
+still lost on a slow link, because the server does not know the round trip yet (F24).
+
+What shows that the explanation of E17 is wrong: a lost uplink between 300 and 700 ms, after the first 5
+of a run.
+
+### Rules of the comparison
+
+As for E17: the five runs of a delay together, without the first 5 uplinks of each run, against the range
+of a campaign.
