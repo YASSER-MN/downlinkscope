@@ -57,6 +57,7 @@ build/downlinkscope -r FILE -v              # read a capture file (no root right
 sudo build/downlinkscope -i gw0 -v          # capture on an interface, stop with Ctrl-C
 sudo build/downlinkscope -i gw0 -w FILE -v  # the same, and store the packets in FILE
 build/downlinkscope -r FILE -s -o FILE.csv  # indicators, and one CSV line for each uplink
+build/downlinkscope -r FILE -d              # round trip of the link, time of the server
 ```
 
 Without `sudo`, give the right to capture one time:
@@ -92,6 +93,7 @@ and for RX2, one second later.
 | `RX2` | it did not, but it accepted the order for RX2 |
 | `LOST` | there is at least one order, and the capture shows no answer that accepts one |
 | `NO_ORDER` | no order for this uplink is in the capture |
+| `COPY` | another gateway received the same frame, and its line has the class |
 
 "Accepted" means that the order is in the queue of the gateway. The column
 `radio_busy` is 1 if the program calculates that the radio was still busy with
@@ -133,6 +135,10 @@ Margin of the orders in ms
 Sign of the margin equal to the answer: 20 of 20
 ```
 
+If a gateway sends its status reports (`stat`), `-s` also compares the orders that it accepted
+with the packets that it says it transmitted (`txnb`). The difference is the number of answers
+that the server counts and the antenna never sent.
+
 An uplink is "open" if the capture ends before its window RX2 and its class can
 still change: no order is accepted, and the order for RX2 is not refused. The
 rates do not count it. If the last lines do not say that
@@ -141,11 +147,31 @@ an order for another reason. If they say it, this is a proof only near a limit (
 section 6). Sections 9 to 11 of `docs/spec/SPEC.md` define each rule and each
 column.
 
+### Where the time goes
+
+`-d` divides the arrival of the orders into the time of the link and the time of the server.
+The server program answers each `PUSH_DATA` at once with a `PUSH_ACK`, so the capture shows the
+round trip. The same capture gives:
+
+```
+Gateway d15c000000000001: 10 uplinks, 10 with a round trip, 10 with an order
+                           min        5 %       50 %       95 %        max
+  Round trip in ms     761.008    761.008    762.316    762.472    762.472
+  Server in ms         331.227    331.227    339.095    342.526    342.526
+  RX1 in time up to a round trip of 618.405 ms, RX2 up to 809.202 ms
+
+```
+
+The round trip is 762 ms, and the limit for RX1 is 618 ms: each answer goes to RX2. If several
+gateways receive the frames, two more lines say how many lost answers would be in time through
+another gateway. Section 13 of `docs/spec/SPEC.md` defines the calculation and its limits.
+
 Limits:
 
-- An uplink that two gateways receive gives two lines, one for each gateway.
+- An uplink that two gateways receive gives two lines, one for each gateway. One of them has the
+  class `COPY`, and the indicators count the frame one time.
 - The program keeps all the uplinks and orders in memory until the end, only
-  with `-o` or `-s`.
+  with `-o`, `-s` or `-d`.
 - With a wrong `-R`, each order searches all the uplinks of the last 35.8
   minutes: 300 000 uplinks need 34 s, and 7 s with the correct value.
 - The filter `udp port 1700` reads the captured bytes. If another program

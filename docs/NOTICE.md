@@ -67,6 +67,7 @@ sudo setcap cap_net_raw+ep build/downlinkscope       # pour toujours, sans sudo 
 | `-w FICHIER` | avec `-i` : enregistrer les paquets capturés |
 | `-v` | écrire une ligne pour chaque paquet décodé |
 | `-s` | écrire les indicateurs à la fin |
+| `-d` | écrire le temps de la liaison et celui du serveur, pour chaque passerelle |
 | `-o FICHIER` | écrire un fichier CSV, une ligne pour chaque message montant |
 | `-R SECONDES` | délai de la fenêtre RX1, de 1 à 15 (défaut : 1) |
 | `-m MS` | temps dont la passerelle a besoin avant une émission (défaut : 42.5) |
@@ -75,7 +76,7 @@ Il faut exactement une source, `-r` ou `-i`. Les autres options se combinent.
 
 ## 5. Lire le résultat
 
-### Les quatre états d'un message
+### Les états d'un message
 
 | État | Signification |
 |---|---|
@@ -83,6 +84,7 @@ Il faut exactement une source, `-r` ou `-i`. Les autres options se combinent.
 | `RX2` | elle a accepté la réponse pour la deuxième fenêtre |
 | `LOST` | le serveur a envoyé une réponse, et la passerelle ne l'a pas acceptée |
 | `NO_ORDER` | aucune réponse du serveur n'est arrivée |
+| `COPY` | une autre passerelle a reçu le même message, et sa ligne donne l'état |
 
 « Acceptée » signifie que la réponse est dans la file d'attente de la passerelle.
 Si la radio émet déjà un autre message à ce moment, la passerelle abandonne la
@@ -94,6 +96,33 @@ a busy radio`.
 La marge est l'avance de la réponse, en millisecondes. Au-dessus de 0, la
 réponse arrive à temps. `-s` donne sa distribution, et `-o` sa valeur pour chaque
 message.
+
+### Où passe le temps
+
+`-d` sépare le temps de la liaison (`Round trip`, aller et retour) et le temps du serveur
+(`Server`). La dernière ligne donne le plus long aller-retour qui permet encore RX1, puis RX2 :
+
+```
+Gateway d15c000000000001: 10 uplinks, 10 with a round trip, 10 with an order
+                           min        5 %       50 %       95 %        max
+  Round trip in ms     761.008    761.008    762.316    762.472    762.472
+  Server in ms         331.227    331.227    339.095    342.526    342.526
+  RX1 in time up to a round trip of 618.405 ms, RX2 up to 809.202 ms
+```
+
+Ici, l'aller-retour dure 762 ms : trop pour RX1, assez court pour RX2. La limite de RX2 est valable
+si le serveur envoie la deuxième réponse seulement après un refus, comme ChirpStack par défaut.
+
+Si plusieurs passerelles reçoivent les messages, `-d` compte aussi les réponses perdues qui
+seraient arrivées à temps par une autre passerelle. Avec une capture pour chaque passerelle,
+`mergecap` les réunit. Leurs horloges doivent être d'accord à une milliseconde près.
+
+### Les réponses vraiment émises
+
+Une passerelle envoie un rapport toutes les 30 secondes, avec le nombre de paquets qu'elle a émis
+(`txnb`). S'il y en a deux ou plus, `-s` ajoute un tableau : les réponses acceptées, les réponses
+émises, et la différence. Une différence positive montre des réponses que le serveur croit parties, et
+que l'antenne n'a jamais émises.
 
 ### Le fichier CSV
 
@@ -172,9 +201,10 @@ problème, 2 si les options sont fausses.
 
 - Le protocole Semtech UDP seulement. L'outil ne lit pas Basics Station, qui utilise
   WebSocket, en général avec TLS (le chiffrement est une option de ce protocole).
-- Un message reçu par deux passerelles donne deux lignes.
+- Un message reçu par deux passerelles donne deux lignes. L'une des deux a l'état `COPY`, et les
+  indicateurs comptent le message une seule fois.
 - L'outil ne voit pas la radio. Il sait qu'une réponse est acceptée, et non que le
   capteur l'a reçue.
 
 La définition exacte de chaque sortie est dans `docs/spec/SPEC.md` (sections 8 à
-11). Le banc d'essai a sa propre notice : `bench/README.md`.
+11, et 13). Le banc d'essai a sa propre notice : `bench/README.md`.
