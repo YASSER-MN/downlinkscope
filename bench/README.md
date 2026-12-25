@@ -200,10 +200,11 @@ Some experiments change a setting. The list of the runs has one column for each 
 | `lead_time_ms` | 42.5 | simulated gateway and tool: 42.5 (`sx1302_hal`) or 32.5 (`packet_forwarder`) |
 | `duration_s` | empty | random times of the uplinks during this time, the seed is the repetition |
 
-`campaign.py` changes a setting only if the last run had another one
-(`results/server.json`). After a change, and at the start of each call, it sends 10
-uplinks that do not count. At the end, also after an error, the server gets its
-default settings again. The log is `results/server.log`.
+`campaign.py` applies all the settings at the start of each call, and after a run that shows a wrong
+one. Else it changes a setting only if the last run had another one (`results/server.json`). After
+that it sends 10 uplinks that do not count. At the end the server gets its default settings again, also
+after an error, a stop or the end of the terminal. The commands are in `results/server.log`. The log of
+ChirpStack disappears with its container, so the campaign stores it before: `results/NAME/server-TIME.log`.
 
 The program does not trust this file. A run is refused if one of these shows another setting:
 
@@ -212,7 +213,8 @@ The program does not trust this file. A run is refused if one of these shows ano
 - the windows that ChirpStack gave to MQTT. They show the data rate of RX2 also when no
   order goes to RX2;
 - the median of `p`: 300 to 400 ms with the default settings, 1 s more for each second that
-  the device has more than the region, and less with a shorter deduplication delay.
+  the device has more than the region, and less with a shorter deduplication delay;
+- `m`, `R` and the time from the first to the last uplink, in the result of the tool.
 
 In `runs.csv`, the columns `seen_capture` and `seen_mqtt` keep the first two. With
 `rx_window` = 2 there is no order for RX1, so `p` comes from the order for RX2 (column

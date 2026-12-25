@@ -5,16 +5,20 @@ Only the standard library is necessary.
 Usage: test_settings.py (from the root of the repository)
 """
 
+import contextlib
 import csv
+import io
 import json
 import os
 import pathlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "bench"))
@@ -101,11 +105,12 @@ class Server(unittest.TestCase):
         return done
 
     def test_uplinks_that_do_not_count(self):
-        """After each change, and one time at the start of a campaign: the server can be new."""
+        """After each change, and one time at the start of a campaign: the server can be new, so the note is not used."""
+        everything = ["bench/bench.sh", "provision", self.WARM]
         self.server.apply(DEFAULTS)
         self.take()
         self.server.prepare(RUN)
-        self.assertEqual(self.take(), [self.WARM])
+        self.assertEqual(self.take(), everything)
         self.server.prepare(RUN)
         self.assertEqual(self.take(), [])
         self.server.prepare(RUN | {"rx_window": "2"})
@@ -114,7 +119,7 @@ class Server(unittest.TestCase):
         self.assertEqual(self.take(), ["provision", self.WARM])
         self.server = self.new()
         self.server.prepare(RUN | {"rx_window": "2", "rx1_delay_s": "5"})
-        self.assertEqual(self.take(), [self.WARM])
+        self.assertEqual(self.take(), everything)
 
     def test_defaults_at_the_end(self):
         self.server.prepare(RUN | {"rx_window": "2"})
@@ -609,6 +614,170 @@ class Secondary(unittest.TestCase):
 
     def test_stored_experiment(self):
         self.assertEqual(self.analyse(ROOT / "data/e1").stdout, (ROOT / "data/e1/secondary.csv").read_text(encoding="ascii"))
+
+
+class Night(unittest.TestCase):
+    """The real main() of campaign.py, with a server and a measurement that only write what they do."""
+
+    NOTE = DEFAULTS | {"rx1_delay_s": "5", "region_delay_s": "5"}
+
+    def setUp(self):
+        self.root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.done = []
+        self.reasons = []
+        self.during = lambda: None
+        (self.root / "bench/campaigns").mkdir(parents=True)
+        (self.root / "results").mkdir()
+        with (self.root / "bench/campaigns/night.csv").open("w", newline="", encoding="ascii") as handle:
+            writer = csv.DictWriter(handle, plan.FIELDS, lineterminator="\n")
+            writer.writeheader()
+            for name in ("a", "b"):
+                line = dict.fromkeys(plan.FIELDS, "1") | self.NOTE | {"run": name, "lead_time_ms": "42.5", "duration_s": ""}
+                writer.writerow(line)
+        self.note = self.root / "results/server.json"
+        self.enterContext(mock.patch.multiple(campaign, ROOT=self.root, measure=self.measure, check=self.check))
+        self.enterContext(mock.patch.object(settings, "run_step", self.step))
+        self.enterContext(mock.patch.object(sys, "argv", ["campaign.py", "night", "1"]))
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            self.addCleanup(signal.signal, number, signal.signal(number, signal.SIG_DFL))
+
+    def step(self, step, _):
+        command = step[1]
+        self.done.append(command[1] if command[0] == "bench/bench.sh" else "warm-up" if "warm-up" in command else "provision")
+        if self.done[-1] == "log":
+            self.log = command[2:]
+
+    def measure(self, run, folder):
+        self.assertTrue(folder.is_dir())
+        self.done.append("measure")
+        self.during()
+
+    def check(self, run, folder, tries):
+        found = [self.reasons.pop(0)] if self.reasons else []
+        if "delay of" in "".join(found):
+            raise ValueError(found[0])
+        return {"run": run["run"], "p_50_ms": "341.000"}, found
+
+    def main(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return campaign.main()
+
+    ALL = ("up", "provision", "warm-up")
+    END = ("log", "up", "provision")
+
+    def test_order(self):
+        """At the start all the settings, at the end the log of the server and the default settings."""
+        self.assertEqual(self.main(), 0)
+        self.assertEqual(self.done, [*self.ALL, "measure", *self.END])
+        self.assertEqual(json.loads(self.note.read_text(encoding="ascii")), DEFAULTS)
+        path, since = self.log
+        self.assertRegex(path, r"^results/night/server-\d{8}T\d{6}Z\.log$")
+        self.assertRegex(since, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+
+    def test_old_note(self):
+        """A campaign was killed, and somebody started the server again: the note is wrong, and nobody knows it."""
+        self.note.write_text(json.dumps(self.NOTE), encoding="ascii")
+        self.main()
+        self.assertEqual(self.done[:4], [*self.ALL, "measure"])
+
+    def test_server_changed_during_the_campaign(self):
+        """After a refusal because of a setting, the next attempt applies all the settings again. Not after another reason."""
+        self.reasons = ["setting: median of p: 4340 ms, expected 300 to 400 ms", "1 open uplinks"]
+        self.assertEqual(self.main(), 0)
+        self.assertEqual(self.done, [*self.ALL, "measure", "log", *self.ALL, "measure", "measure", *self.END])
+
+    def test_wrong_delay_of_the_devices(self):
+        """The comparison with the events then stops with an error. The settings are also applied again."""
+        self.reasons = ["an order with a delay of 1 s"]
+        self.assertEqual(self.main(), 0)
+        self.assertEqual(self.done, [*self.ALL, "measure", "log", *self.ALL, "measure", *self.END])
+
+    def test_stop(self):
+        """Also if the terminal closes (SIGHUP), the server gets its default settings back."""
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            self.done.clear()
+            self.during = lambda number=number: os.kill(os.getpid(), number)
+            with self.assertRaises(KeyboardInterrupt):
+                self.main()
+            self.assertEqual(self.done[-4:], ["measure", *self.END], number)
+            self.assertEqual(json.loads(self.note.read_text(encoding="ascii")), DEFAULTS)
+
+    def test_nohup(self):
+        """A program that was started to ignore the end of the terminal goes on."""
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        self.during = lambda: os.kill(os.getpid(), signal.SIGHUP)
+        self.assertEqual(self.main(), 0)
+
+    def test_log_that_fails(self):
+        """The log helps to explain a run. It is not a result: without it, the settings still go back."""
+        def fail(step, log):
+            self.step(step, log)
+            if self.done[-1] == "log":
+                raise subprocess.CalledProcessError(1, step[1])
+
+        with mock.patch.object(settings, "run_step", fail):
+            self.assertEqual(self.main(), 0)
+        self.assertEqual(self.done[-3:], [*self.END])
+
+    def test_old_results(self):
+        """runs.csv with other columns: an error, and the file does not change."""
+        path = self.root / "results/night/runs.csv"
+        path.parent.mkdir()
+        path.write_text("run,date\n", encoding="ascii")
+        with contextlib.redirect_stderr(io.StringIO()) as text:
+            self.main()
+        self.assertEqual(path.read_text(encoding="ascii"), "run,date\n")
+        self.assertIn("other columns", text.getvalue() + "".join(
+            reason.read_text(encoding="utf-8") for reason in (self.root / "results/night").glob("failed/*/reason.txt")))  # fmt: skip
+
+
+class RealRun(unittest.TestCase):
+    """campaign.check() on a complete stored run: 360 ms, 200 uplinks, R = 1 s, m = 42.5 ms."""
+
+    def reasons(self, **changes):
+        run = dict.fromkeys(plan.FIELDS, "") | {"run": "d360-l0", "delay_ms": "360", "loss_pct": "0", "uplinks": "200",
+            "gap_s": "0.7", "devices": "8", "repetition": "1", "lead_time_ms": "42.5"} | DEFAULTS | changes  # fmt: skip
+        folder = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for path in (ROOT / "data/validation").glob("d360-l0.*"):
+            shutil.copy(path, folder)
+        env = folder / "d360-l0.json"
+        env.write_text(json.dumps(json.loads(env.read_text(encoding="utf-8")) | json.loads(campaign.settings_text(run))), encoding="utf-8")
+        return campaign.check(run, folder, 1)[1]
+
+    def test_good(self):
+        self.assertEqual(self.reasons(), [])
+
+    def test_wrong_setting(self):
+        """The file of the environment repeats the list. Only the run itself shows the real values."""
+        for changes, text in (({"rx2_sf": "9"}, "setting: orders of the capture"), ({"rx_window": "2"}, "setting: orders of the capture"),
+                              ({"dedup_ms": "50"}, "setting: median of p"), ({"lead_time_ms": "32.5"}, "the tool used m = 42.5 ms"),
+                              ({"duration_s": "3000"}, "the uplinks have")):  # fmt: skip
+            found = self.reasons(**changes)
+            self.assertTrue(any(reason.startswith(text) for reason in found), (changes, found))
+        with self.assertRaisesRegex(ValueError, "an order with a delay of 1 s"):
+            self.reasons(rx1_delay_s="5", region_delay_s="5")
+
+
+class Execute(unittest.TestCase):
+    def setUp(self):
+        self.log = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())) / "log"
+
+    def test_variables(self):
+        settings.run_step(({"DLS_RX_WINDOW": "2"}, ["bash", "-c", "echo window $DLS_RX_WINDOW"]), self.log)
+        self.assertEqual(self.log.read_text(encoding="utf-8").splitlines()[-1], "window 2")
+
+    def test_stop(self):
+        """The command gets SIGTERM and time to put the network back."""
+        script = 'trap "echo network is back; exit 0" TERM; echo ready; while :; do sleep 0.05; done'
+
+        def interrupt(*_):
+            raise KeyboardInterrupt
+
+        self.addCleanup(signal.signal, signal.SIGALRM, signal.signal(signal.SIGALRM, interrupt))
+        signal.setitimer(signal.ITIMER_REAL, 0.5)
+        with self.assertRaises(KeyboardInterrupt):
+            settings.execute(["bash", "-c", script], self.log)
+        self.assertEqual(self.log.read_text(encoding="utf-8"), "ready\nnetwork is back\n")
 
 
 if __name__ == "__main__":

@@ -2,12 +2,14 @@
 
 Two of them are values of the device profile (provision.py --update), the others are in the
 configuration files of ChirpStack (environment variables of docker-compose.yml, bench.sh up).
-The file results/server.json has the last settings that were applied. It is only a note: each run
-shows the real settings in its capture, in the orders that ChirpStack gave to MQTT, and in
-the time p. Used by campaign.py. Only the standard library is necessary.
+The file results/server.json has the last settings that were applied. It is only a note, and it can be
+wrong if somebody starts the server again: a campaign applies all the settings at its start, and after a
+run that shows a wrong one. Each run shows the real settings in its capture, in the orders that ChirpStack
+gave to MQTT, and in the time p. Used by campaign.py. Only the standard library is necessary.
 """
 
 import collections
+import datetime
 import json
 import os
 import pathlib
@@ -68,10 +70,13 @@ def run_step(step: Step, log: pathlib.Path) -> None:
 
 
 class Server:
-    """execute is a parameter, so that the tests need no bench."""
+    """execute is a parameter, so that the tests need no bench. log_folder: for the log of ChirpStack, as a
+    path from the root of the repository. None: the log is not stored."""
 
-    def __init__(self, path: pathlib.Path, execute: Callable[[Step], None] | None = None) -> None:
+    def __init__(self, path: pathlib.Path, execute: Callable[[Step], None] | None = None, log_folder: str | None = None) -> None:
         self.path = path
+        self.log_folder = log_folder
+        self.since = ""  # start of the log that belongs to the campaign
         self.execute = execute or (lambda step: run_step(step, path.with_name("server.log")))
         self.is_used = False
         self.is_warm = False
@@ -83,13 +88,30 @@ class Server:
             return None
         return content if isinstance(content, dict) and content.keys() == DEFAULTS.keys() else None
 
+    def forget(self) -> None:
+        """The settings are not known: the next run applies all of them."""
+        self.path.parent.mkdir(exist_ok=True)
+        self.path.write_text("{}\n", encoding="ascii")
+
+    def save_log(self) -> None:
+        """The log disappears with its container. It helps to explain a run, but it is not a result: an error
+        (its text is in server.log) does not stop the campaign."""
+        if self.log_folder is None or not self.since:
+            return
+        name = f"server-{datetime.datetime.now(datetime.UTC):%Y%m%dT%H%M%SZ}.log"
+        try:
+            self.execute(({}, ["bench/bench.sh", "log", f"{self.log_folder}/{name}", self.since]))
+        except (OSError, subprocess.CalledProcessError):
+            pass
+
     def apply(self, needed: dict[str, str]) -> None:
         steps = commands(needed, self.last())
         if not steps:
             return
+        if any(command == ["bench/bench.sh", "up"] for _, command in steps):  # it can replace the container
+            self.save_log()
         self.is_warm = False
-        self.path.parent.mkdir(exist_ok=True)
-        self.path.write_text("{}\n", encoding="ascii")  # not known, if a command fails or is stopped
+        self.forget()  # also if a command fails or is stopped
         for step in steps:
             self.execute(step)
         self.path.write_text(json.dumps(needed) + "\n", encoding="ascii")
@@ -97,15 +119,20 @@ class Server:
     def prepare(self, run: dict) -> None:
         """Before a run. After a change, and at the start of a campaign (the server can be new), 10
         uplinks that do not count: the first uplinks of a cold server can have another time p."""
+        if not self.is_used:
+            self.forget()
         self.is_used = True
         needed = {name: str(run[name]) for name in DEFAULTS}
         self.apply(needed)
+        self.since = self.since or f"{datetime.datetime.now(datetime.UTC):%Y-%m-%dT%H:%M:%SZ}"
         if not self.is_warm:
             self.execute(({}, ["bench/run.sh", "warm-up", needed["rx1_delay_s"]]))
             self.is_warm = True
 
     def restore(self) -> None:
         if self.is_used:
+            self.save_log()
+            self.since = ""
             self.apply(DEFAULTS)
 
 

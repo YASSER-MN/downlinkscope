@@ -29,7 +29,8 @@ import validate  # noqa: E402
 
 # The Makefile starts only this file: these tests are a part of it.
 from test_settings import (  # noqa: E402, F401
-    Causes, Columns, Commands, CompareSteps, Environment, Figures, Lists, Provision, Secondary, Seen, Server, Times,
+    Causes, Columns, Commands, CompareSteps, Environment, Execute, Figures, Lists, Night, Provision, RealRun, Secondary, Seen,
+    Server, Times,
 )  # fmt: skip
 
 PROGRAM = ROOT / os.environ.get("DLS_PROGRAM", "build/downlinkscope")
@@ -406,7 +407,10 @@ class Events(unittest.TestCase):
         script = (ROOT / "bench/bench.sh").read_text(encoding="utf-8")
         places = [script.index(topic) for topic in ("/command/down'", "/event/ack'", "'$SYS/broker/version'")]
         self.assertEqual(places, sorted(places))
-        self.assertIn("wait_for_events", (ROOT / "bench/run.sh").read_text(encoding="utf-8"))
+        script = (ROOT / "bench/run.sh").read_text(encoding="utf-8")
+        script = script[script.index("\nvalidate_run() {") :]
+        places = [script.index(text) for text in ("bench/bench.sh events", "\n    wait_for_events ", "bench/refsim.py")]
+        self.assertEqual(places, sorted(places))
 
 
 class TokenCase(unittest.TestCase):

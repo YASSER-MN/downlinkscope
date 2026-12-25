@@ -7,10 +7,12 @@ Usage: bench/run.sh campaign NAME [MAX_RUNS] (it calls this program)
   results/NAME/RUN/           files of a finished run
   results/NAME/runs.csv       one line for each finished run
   results/NAME/failed/RUN-N/  files of an attempt that failed, with reason.txt
+  results/NAME/server-*.log   log of ChirpStack
 
 Before a run, settings.py gives the server the settings of the list. At the end the server has
-its default settings again. A run is finished when its line is in runs.csv, and it is not measured again. The
-folder of an attempt that failed or that was stopped is moved, never deleted.
+its default settings again, also if the campaign is stopped or if its terminal closes. A run is
+finished when its line is in runs.csv, and it is not measured again. The folder of an attempt
+that failed or that was stopped is moved, never deleted.
 Exit code: 0 all the asked runs are finished, 1 a run failed 3 times, 2 an error. If 3
 runs one after the other failed 3 times, the campaign stops.
 """
@@ -98,6 +100,20 @@ def problems(run: dict, env: dict, line: dict, differences: dict[str, list[str]]
     return found
 
 
+def wrong_parameters(run: dict, tool: list[dict]) -> list[str]:
+    """RUN.json repeats the values of the list. The lines of the tool show the m and the R that it really used. run.sh
+    gives the same two values to the gateway. With random times, the uplinks fill the duration."""
+    found = []
+    used = sorted({(float(row["m_ms"]), int(row["rx1_delay_s"])) for row in tool})
+    if used != [(float(run["lead_time_ms"]), int(run["rx1_delay_s"]))]:
+        texts = [f"m = {m:g} ms and R = {r} s" for m, r in used]
+        found.append(f"the tool used {', '.join(texts) or 'nothing'}, and the list has {run['lead_time_ms']} ms and {run['rx1_delay_s']} s")
+    times = [float(row["time_s"]) for row in tool]
+    if run["duration_s"] and times and max(times) - min(times) < int(run["duration_s"]) / 4:
+        found.append(f"the uplinks have only {max(times) - min(times):.0f} s, and the list has {run['duration_s']} s")
+    return found
+
+
 def result_line(run: dict, env: dict, line: dict, tool: list[dict], tries: int, seen: dict[str, str]) -> dict:
     round_trip = to_us(str(env["round_trip_ms"]["avg"]))
     p_window = 2 if run["rx_window"] == "2" else 1
@@ -170,7 +186,7 @@ def check(run: dict, folder: pathlib.Path, tries: int) -> tuple[dict, list[str]]
     orders = read_commands(details["events"])
     seen = settings.seen(details["packets"], orders)
     result = result_line(run, env, line, tool, tries, seen)
-    found = problems(run, env, line, differences, n_open)
+    found = problems(run, env, line, differences, n_open) + wrong_parameters(run, tool)
     found += settings.wrong_settings(run, details["packets"], orders, result["p_50_ms"])
     if details["token_case"]:  # it replaces nothing: the run stays refused, with a clear first reason
         found.insert(0, details["token_case"])
@@ -275,14 +291,26 @@ def main() -> int:
         runs = [complete(run) for run in read_csv(ROOT / "bench/campaigns" / f"{args.name}.csv")]
         if not runs or list(runs[0]) != PLAN_FIELDS or len({run["run"] for run in runs}) != len(runs):
             raise ValueError("wrong list of runs")
-        server = settings.Server(ROOT / "results/server.json")
+        server = settings.Server(ROOT / "results/server.json", log_folder=f"results/{args.name}")
 
         def prepare_and_measure(run: dict, folder: pathlib.Path) -> None:
             server.prepare(run)
             measure(run, folder)
 
-        campaign = Campaign(runs, ROOT / "results" / args.name, prepare_and_measure, check)
-        signal.signal(signal.SIGTERM, stop)
+        def check_and_forget(run: dict, folder: pathlib.Path, tries: int) -> tuple[dict, list[str]]:
+            try:
+                line, found = check(run, folder, tries)
+            except ValueError:  # an order with a wrong R stops the comparison
+                server.forget()
+                raise
+            if any(reason.startswith("setting:") for reason in found):
+                server.forget()
+            return line, found
+
+        campaign = Campaign(runs, ROOT / "results" / args.name, prepare_and_measure, check_and_forget)
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            if signal.getsignal(number) != signal.SIG_IGN:  # nohup: go on when the terminal closes
+                signal.signal(number, stop)
         try:
             failed = campaign.work(args.max_runs)
         finally:  # also after an error, Ctrl-C or SIGTERM
