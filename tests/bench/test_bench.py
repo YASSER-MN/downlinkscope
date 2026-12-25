@@ -7,10 +7,12 @@ Usage: test_bench.py (from the root of the repository)
 
 import contextlib
 import copy
+import dataclasses
 import io
 import json
 import os
 import pathlib
+import random
 import subprocess
 import sys
 import tempfile
@@ -558,6 +560,38 @@ class Plan(unittest.TestCase):
             self.assertNotEqual(part, expected)
         self.assertEqual({(run["devices"], run["uplinks"], run["gap_s"], run["loss_pct"]) for run in runs}, {(8, 50, 2.2, 0)})
 
+    def test_e11(self):
+        """14 pairs with a better signal at the slow gateway, 2 pairs with the same signal, and the fast one alone."""
+        runs = plan.plan(plan.CAMPAIGNS["e11"])
+        first = {(run["delay_ms"], run["second_delay_ms"], run["signal"], run["priority"]) for run in runs}
+        slow = {(50, slow) for slow in (150, 240, 260)} | {(250, slow) for slow in (350, 380, 440, 460)}
+        slow |= {(290, slow) for slow in (330, 400, 430, 440, 455, 480, 500)}
+        expected = {(*pair, "-1,8", "") for pair in slow} | {(290, 470, "", ""), (290, 470, "", "100,1"), (290, "", "", "")}
+        self.assertEqual((first, len(runs)), (expected, 85))
+
+    def test_other_links(self):
+        def values(name, *columns):
+            runs = plan.plan(plan.CAMPAIGNS[name])
+            return len(runs), {tuple(run[column] for column in columns) for run in runs}
+
+        self.assertEqual(values("e12", "delay_ms", "delay_down_ms"), (15, {(100, 510), (305, 305), (510, 100)}))
+        delays = (0, 200, 300, 400, 600, 780, *range(792, 821, 4))
+        self.assertEqual(values("e13", "delay_ms", "bridge"), (70, {(delay, "gateway") for delay in delays}))
+        self.assertEqual(values("e14", "delay_ms", "jitter_ms"), (20, {(300, 40), (343, 40), (400, 40), (343, "")}))
+        four = {(devices, delay, factor, 1, 1, 300, 0) for devices in (10, 50) for delay in (100, 380) for factor in (12, 9)}
+        self.assertEqual(values("e15", "devices", "delay_ms", "rx2_sf", "half_duplex", "stat", "duration_s", "gap_s"), (40, four))
+        self.assertEqual(values("e16", "delay_ms", "uplinks", "repeat", "repeat_after_s", "fcnt_check"),
+                         (4, {(500, 20, 1, 3, 1), (100, 20, 1, 3, 1)}))  # fmt: skip
+
+    def test_second_pilot(self):
+        """One short run for each new mechanism, before the publication."""
+        runs = plan.plan(plan.CAMPAIGNS["pilot2"])
+        self.assertEqual({run["uplinks"] for run in runs}, {10})
+        columns = ("delay_ms", "second_delay_ms", "bridge", "repeat", "fcnt_check")
+        self.assertEqual({tuple(run[column] for column in columns) for run in runs}, {
+            (290, 400, "", "", ""), (290, 500, "", "", ""), (600, "", "gateway", "", ""), (100, "", "", 1, ""), (100, "", "", 1, 1),
+        })  # fmt: skip
+
     def test_pilot(self):
         runs = plan.plan(plan.CAMPAIGNS["pilot"])
         self.assertEqual(sorted(run["delay_ms"] for run in runs), [0, 300, 350, 400, 450])
@@ -930,6 +964,66 @@ class Model(unittest.TestCase):
                     self.assertGreaterEqual(2 * sum(before[: window + 1]), len(samples))
                     self.assertLess(2 * sum(after[: window + 1]), len(samples))
 
+    def other(self, delay_ms, samples=(340000,), times=TIMES, **changes):
+        changes = {name: round(value * 1000) if name in ("delay_down", "second_delay", "jitter") else value for name, value in changes.items()}
+        return self.shares(delay_ms, samples, dataclasses.replace(times, **changes))
+
+    def test_two_directions(self):
+        """Only the sum counts: 617.5 + 340 + 42.5 = 1000."""
+        for up, down in ((100, 517.5), (308.75, 308.75), (517.5, 100)):
+            self.assertEqual(self.other(up, delay_down=down), (0, 1, 0))
+            self.assertEqual(self.other(up - 0.001, delay_down=down), (1, 0, 0))
+
+    def test_bridge_on_the_gateway(self):
+        """The refusal does not cross the link: 2 x 807.75 + 340 + 2 + 42.5 = 2000."""
+        for delay, expected in ((308.749, (1, 0, 0)), (308.75, (0, 1, 0)), (807.749, (0, 1, 0)), (807.75, (0, 0, 1))):
+            self.assertEqual(self.other(delay, bridge_on_gateway=True), expected)
+
+    def test_half_with_the_bridge_on_the_gateway(self):
+        for times in (self.TIMES, self.ALL):
+            times = dataclasses.replace(times, bridge_on_gateway=True)
+            for samples in ([340000, 360000], [340000, 350000, 360000]):
+                for window, limit in enumerate(model.half_delays_us(samples, times)):
+                    before, after = (sum(model.shares(samples, at, times)[: window + 1]) for at in (limit - 1, limit))
+                    self.assertTrue(2 * before >= len(samples) > 2 * after)
+
+    def test_slow_gateway(self):
+        """The uplink over the fast link, the order over the slow one: 290 + 327.5 + 340 + 42.5 = 1000. The refusal
+        and the order for RX2 cross the slow link: 290 + 3 x 441.833 + 340 + 2 + 42.5 = 2000."""
+        for slow, expected in ((327.499, (1, 0, 0)), (327.5, (0, 1, 0)), (441.8, (0, 1, 0)), (441.9, (0, 0, 1))):
+            self.assertEqual(self.other(290, second_delay=slow, choice="slow"), expected, slow)
+
+    def test_copy_that_is_too_late(self):
+        """The server collects during 200 ms. A copy that comes later cannot get the answer."""
+        self.assertEqual(self.other(290, second_delay=489.999, choice="slow"), (0, 0, 1))
+        for choice in ("slow", "random", "priority"):
+            self.assertEqual(self.other(290, second_delay=490, choice=choice), (1, 0, 0))
+
+    def test_random_gateway(self):
+        for choice, fast in (("random", 1 / 2), ("priority", 100 / 101)):
+            rx1, rx2, lost = self.other(290, second_delay=470, choice=choice)
+            self.assertAlmostEqual(rx1, fast)
+            self.assertAlmostEqual((rx2, lost), (0, 1 - rx1))
+
+    def test_random_delay(self):
+        """The exact rates, compared with 100000 random links."""
+        generator = random.Random(1)
+        ways = [[generator.gauss(0, 40000) for _ in range(4)] for _ in range(100000)]
+        for delay in (300, 343, 400):
+            found = [0, 0, 0]
+            for way in ways:
+                first = 2000 * delay + sum(way[:2]) + 382500
+                found[0 if first < 10**6 else 1 if first + 2000 * delay + sum(way[2:]) + 2000 < 2 * 10**6 else 2] += 1
+            for value, count in zip(self.other(delay, jitter=40), found, strict=True):
+                self.assertAlmostEqual(100 * value, count / 1000, delta=0.6)
+        for value, expected in zip(self.other(343, jitter=0.001), self.other(343), strict=True):
+            self.assertAlmostEqual(value, expected)
+
+    def test_not_possible(self):
+        for changes in ({"second_delay": 200, "choice": "slow"}, {"second_delay": 400, "choice": "slow", "jitter": 40}):
+            with self.assertRaises(ValueError):
+                self.other(290, **changes)
+
     def test_samples(self):
         rows = [{"rx1_arrival_ms": "344.123"}, {"rx1_arrival_ms": ""}, {"rx1_arrival_ms": "325.000"}]
         self.assertEqual(model.p_samples_us(rows, 623), [343500, 324377])
@@ -982,6 +1076,23 @@ class Model(unittest.TestCase):
         self.assertIn("e 1.000 ms, p2 2.000 ms, k 0.500 ms", result.stderr)
         self.assertIn("RX1: fewer than 50 % in time from 303.000 ms (303.000 to 308.000)", result.stderr)
         self.assertIn("RX2: fewer than 50 % in time from 400.750 ms (400.750 to 403.250)", result.stderr)
+
+    def test_program_with_other_links(self):
+        """The columns of the setting come first, with the names of the results."""
+        for options, header, line in (
+            (["--second-delay", "440", "--choice", "slow"], "delay_ms,second_delay_ms,choice", "290,440,slow,0.0"),
+            (["--choice", "alone"], "delay_ms,second_delay_ms,choice", "290,,alone,100.0"),
+            (["--delay-down", "320"], "delay_up_ms,delay_down_ms", "290,320,33.3"),
+            (["--jitter", "0"], "delay_ms,jitter_ms", "290,0,100.0"),
+            (["--bridge", "gateway"], "delay_ms", "290,100.0"),
+        ):
+            result = self.program("ab", "--delays", "290:290:1", *options)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            rows = result.stdout.splitlines()
+            self.assertEqual(rows[0], header + ",rx1_pct,rx1_low_pct,rx1_high_pct,rx2_pct,rx2_low_pct,rx2_high_pct,lost_pct")
+            self.assertTrue(rows[1].startswith(line + ","), rows[1])
+        for options in (["--second-delay", "440"], ["--choice", "slow"], ["--second-delay", "440", "--choice", "alone"]):
+            self.assertEqual(self.program("ab", "--delays", "290:290:1", *options).returncode, 2)
 
     def test_missing_measurement(self):
         """Run a has no order for RX2 and no delay: p2 and e are never replaced by 0 in silence."""

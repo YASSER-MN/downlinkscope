@@ -1,0 +1,6 @@
+run,delay_ms,loss_pct,rx1_delay_s,devices,uplinks,gap_s,repetition,region_delay_s,dedup_ms,rx2_sf,rx_window,lead_time_ms,duration_s,second_delay_ms,signal,priority,delay_down_ms,jitter_ms,bridge,half_duplex,stat,repeat,repeat_after_s,fcnt_check
+d290-l0-R1-n8-g400-em1x8-01,290,0,1,8,10,2.2,1,1,200,12,0,42.5,,400,"-1,8",,,,,,,,,
+d100-l0-R1-n8-a1-o3-01,100,0,1,8,10,2.2,1,1,200,12,0,42.5,,,,,,,,,,1,3,
+d290-l0-R1-n8-g500-em1x8-01,290,0,1,8,10,2.2,1,1,200,12,0,42.5,,500,"-1,8",,,,,,,,,
+d600-l0-R1-n8-igateway-01,600,0,1,8,10,2.2,1,1,200,12,0,42.5,,,,,,,gateway,,,,,
+d100-l0-R1-n8-a1-o3-f1-01,100,0,1,8,10,2.2,1,1,200,12,0,42.5,,,,,,,,,,1,3,1

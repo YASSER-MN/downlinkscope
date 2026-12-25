@@ -2,6 +2,7 @@
 """model.py - prediction of the losses for a delay of the network, from measured values.
 
 Usage: model.py FOLDER... [-m 42.5] [-R 1] [--rx-window 0] [--p-shift 0] [--delays START:STOP:STEP ...]
+                [--second-delay MS --choice slow|random|priority] [--delay-down MS] [--jitter MS] [--bridge gateway]
 
 An uplink leaves the gateway at 0. The network has the delay d in each direction,
 and each round trip needs the time e more. The server needs the time p. So the
@@ -21,6 +22,19 @@ there is only the order for RX2, and it leaves directly:
 
 --p-shift is for another waiting time of the server: it is added to each value of p.
 
+Other links (experiments E11 to E14). In each line, "2 d" is the uplink and the first order, and the other
+"2 d" the refusal and the second order:
+
+  --delay-down     another delay from the server to the gateway: d + down, and d + down.
+  --second-delay   a second gateway receives the same frame, with the slower link s. The server starts when the
+                   first copy arrives. If it takes the slow gateway: d + s, and 2 s. A copy that comes 200 ms or
+                   more after the first one is not in the collection, so the server takes the fast gateway.
+                   --choice: the server takes the slow one ("slow", it has the better signal), one of the two
+                   by chance ("random"), or by chance with the weights 100 and 1 ("priority").
+  --jitter         each datagram has its own delay, with a normal distribution around d. The rates are then
+                   probabilities, calculated exactly for each value of p.
+  --bridge         the bridge runs on the gateway: 2 d as before, then 0, because the refusal does not cross the link.
+
 p is not one number: each measured value of p gives one result, and the output is
 the part of the values with each result. p2, e and k are medians. The interval is
 the same calculation with the values of p of each run alone: the lowest and the
@@ -33,11 +47,17 @@ import csv
 import dataclasses
 import json
 import pathlib
+import statistics
 import sys
 
 from measures import five_numbers, lead_differences_us, median, p2_samples_us, p_samples_us, read_csv, to_us
 
 US_PER_S = 10**6
+DEDUPLICATION_US = 200_000  # the default setting of the server
+# The part of the answers that goes to the slow gateway.
+SLOW_PART = {"slow": 1, "random": 1 / 2, "priority": 1 / 101}
+NORMAL = statistics.NormalDist()
+PARTS = 200  # of the numerical integration
 
 
 @dataclasses.dataclass(frozen=True)
@@ -51,6 +71,11 @@ class Times:
     rx1_delay: int
     rx_window: int = 0  # of ChirpStack. 0: RX1, then RX2 after a refusal. 2: only RX2
     p_shift: int = 0  # added to each value of p: another waiting time of the server
+    delay_down: int | None = None  # from the server to the gateway. None: the same as the other direction
+    second_delay: int | None = None  # of the link of a second gateway, which is slower
+    choice: str = ""  # of the gateway: one of SLOW_PART
+    jitter: int = 0  # standard deviation of the delay of each datagram
+    bridge_on_gateway: bool = False
 
 
 class Measured:
@@ -93,18 +118,57 @@ def delays_us(ranges: list[str]) -> list[int]:
     return sorted(delays)
 
 
-def shares(samples: list[int], delay: int, times: Times) -> tuple[int, int, int]:
-    """Number of samples with the result RX1, RX2 and lost."""
+def links(delay: int, times: Times) -> list[tuple[float, int, int]]:
+    """For each gateway that can get the answer: the part of the answers, the time in the network of the uplink
+    and the first order, and the time in the network of the refusal and the second order."""
+    down = delay if times.delay_down is None else times.delay_down
+    first = delay + down + times.e
+    fast = (1, first, 0 if times.bridge_on_gateway else first)
+    if times.second_delay is None:
+        return [fast]
+    if times.second_delay <= delay or times.jitter or times.delay_down is not None or times.bridge_on_gateway:
+        raise ValueError("the second gateway must have the slower link, with one constant delay in the two directions")
+    if times.second_delay - delay >= DEDUPLICATION_US:
+        return [fast]
+    slow = SLOW_PART[times.choice]
+    return [(1 - slow, *fast[1:]), (slow, delay + times.second_delay + times.e, 2 * times.second_delay + times.e)]
+
+
+def random_rates(rest: int, rest_rx2: int, jitter: int) -> tuple[float, float]:
+    """Probabilities of RX1 and RX2. rest: the time that the first two datagrams can lose. rest_rx2: all four.
+    The sum of two delays has a normal distribution too. RX2 is an integral over the time of the first two."""
+    sigma = jitter * 2**0.5
+    begin, end = max(rest / sigma, -8.0), 8.0
+    if begin >= end:
+        return 1.0, 0.0
+    step = (end - begin) / PARTS
+    total = 0.0
+    for index in range(PARTS + 1):  # rule of Simpson
+        x = begin + index * step
+        weight = 1 if index in (0, PARTS) else 4 if index % 2 else 2
+        total += weight * NORMAL.pdf(x) * NORMAL.cdf(rest_rx2 / sigma - x)
+    return NORMAL.cdf(rest / sigma), total * step / 3
+
+
+def shares(samples: list[int], delay: int, times: Times) -> tuple[float, float, float]:
+    """Number of samples with the result RX1, RX2 and lost. With a choice by chance, or random delays, each
+    sample gives a part to each result."""
     gateway = times.lead_time + times.k
     rx1 = rx2 = 0
-    for sample in samples:
-        p = sample + times.p_shift
-        if times.rx_window == 2:
-            rx2 += 2 * delay + times.e + p + gateway < times.rx1_delay + US_PER_S
-        elif 2 * delay + times.e + p + gateway < times.rx1_delay:
-            rx1 += 1
-        elif 4 * delay + 2 * times.e + p + times.p2 + gateway < times.rx1_delay + US_PER_S:
-            rx2 += 1
+    for part, first, second in links(delay, times):
+        for sample in samples:
+            rest = times.rx1_delay - first - sample - times.p_shift - gateway
+            rest_rx2 = rest + US_PER_S - second - times.p2
+            if times.rx_window == 2:
+                rx2 += part * (rest + US_PER_S > 0)
+            elif times.jitter:
+                rates = random_rates(rest, rest_rx2, times.jitter)
+                rx1 += part * rates[0]
+                rx2 += part * rates[1]
+            elif rest > 0:
+                rx1 += part
+            elif rest_rx2 > 0:
+                rx2 += part
     return rx1, rx2, len(samples) - rx1 - rx2
 
 
@@ -113,11 +177,13 @@ def half_delays_us(samples: list[int], times: Times) -> tuple[int, int]:
     the first one where fewer than half get it in time for RX1 or RX2. With R of 2 s or more,
     the two are equal: the round trip of the refusal is longer than the second between the windows."""
     rest = times.rx1_delay - times.lead_time - times.k - times.e - median(samples) - times.p_shift
-    rest_rx2 = rest + US_PER_S - times.e - times.p2
+    rest_rx2 = rest + US_PER_S - times.p2
     # Rounded up: at the result, the order is late.
     if times.rx_window == 2:
         return 0, max(0, -(-(rest + US_PER_S) // 2))
-    rx1, rx2 = max(0, -(-rest // 2)), max(0, -(-rest_rx2 // 4))
+    rx1 = max(0, -(-rest // 2))
+    # The refusal and the second order cross the link too, except if the bridge is on the gateway.
+    rx2 = max(0, -(-rest_rx2 // 2) if times.bridge_on_gateway else -(-(rest_rx2 - times.e) // 4))
     return rx1, max(rx1, rx2)
 
 
@@ -152,6 +218,8 @@ def print_values(runs: list[list[int]], times: Times) -> None:
     print(f"{len(runs)} runs, {len(samples)} values of p", file=sys.stderr)
     print(f"p in ms: {', '.join(numbers)}", file=sys.stderr)
     print(f"e {times.e / 1000:.3f} ms, p2 {times.p2 / 1000:.3f} ms, k {times.k / 1000:.3f} ms", file=sys.stderr)
+    if times.jitter or (times.second_delay, times.delay_down) != (None, None):
+        return  # one delay is not enough to give the limit
     alone = [half_delays_us(run, times) for run in runs]
     for window, limit in enumerate(half_delays_us(samples, times)):
         if times.rx_window == 2 and window == 0:
@@ -175,7 +243,15 @@ def main() -> int:
                         help="delays in one direction, in ms (default: 0:1000:50)")  # fmt: skip
     for name in ("e", "p2", "k"):
         parser.add_argument(f"--{name}", metavar="MS", help=f"use this value of {name}, and not the median")
+    parser.add_argument("--second-delay", metavar="MS", help="delay of a second gateway, which is slower. With --choice")
+    parser.add_argument("--choice", choices=(*SLOW_PART, "alone"),
+                        help="the gateway that gets the answer. alone: no second gateway, in the same table")  # fmt: skip
+    parser.add_argument("--delay-down", metavar="MS", help="delay from the server to the gateway (default: the same)")
+    parser.add_argument("--jitter", metavar="MS", help="standard deviation of the delay of each datagram")
+    parser.add_argument("--bridge", choices=("gateway",), help="the bridge runs on the gateway, not next to the server")
     args = parser.parse_args()
+    if (args.second_delay is None) != (args.choice in (None, "alone")):
+        parser.error("--second-delay and --choice slow|random|priority belong together")
 
     try:
         measured = Measured()
@@ -193,17 +269,30 @@ def main() -> int:
             rx1_delay=args.rx1_delay * US_PER_S,
             rx_window=args.rx_window,
             p_shift=to_us(args.p_shift),
+            delay_down=None if args.delay_down is None else to_us(args.delay_down),
+            second_delay=None if args.second_delay is None else to_us(args.second_delay),
+            choice=args.choice or "",
+            jitter=to_us(args.jitter or "0"),
+            bridge_on_gateway=args.bridge is not None,
         )
         delays = delays_us(args.delays)
+        lines = [prediction(measured.p, delay, times) for delay in delays]
     except (OSError, ValueError, KeyError) as exc:
         print(f"model.py: error: {exc}", file=sys.stderr)
         return 2
 
     writer = csv.writer(sys.stdout, lineterminator="\n")
     names = [f"{window}{part}_pct" for window in ("rx1", "rx2") for part in ("", "_low", "_high")]
-    writer.writerow(["delay_ms", *names, "lost_pct"])
-    for delay in delays:
-        writer.writerow([f"{delay / 1000:.3f}".rstrip("0").rstrip("."), *prediction(measured.p, delay, times)])
+    setting = {}  # the columns after the delay
+    if args.choice:
+        setting |= {"second_delay_ms": args.second_delay or "", "choice": args.choice}
+    if args.delay_down:
+        setting["delay_down_ms"] = args.delay_down
+    if args.jitter:
+        setting["jitter_ms"] = args.jitter
+    writer.writerow(["delay_up_ms" if args.delay_down else "delay_ms", *setting, *names, "lost_pct"])
+    for delay, line in zip(delays, lines, strict=True):
+        writer.writerow([f"{delay / 1000:.3f}".rstrip("0").rstrip("."), *setting.values(), *line])
     print_values(measured.p, times)
     return 0
 

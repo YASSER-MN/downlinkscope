@@ -22,6 +22,11 @@ model() {
     python3 bench/model.py "${RUNS}" --p2 "${P2_MS}" "${@:2}" >"data/prediction-$1.csv"
 }
 
+# more NAME OPTION...: more lines of the same table, with another setting
+more() {
+    python3 bench/model.py "${RUNS}" --p2 "${P2_MS}" "${@:2}" | tail -n +2 >>"data/prediction-$1.csv"
+}
+
 make --silent bench-lib
 model e1 --delays 0:1000:50 290:320:2 390:415:1
 model e4 -R 5 --delays 0:1000:50 2200:2250:50 2285:2330:5 2400:2400:1
@@ -31,6 +36,22 @@ model e7 --rx-window 2 --delays 0:1000:100 790:820:2
 model e9 -R 5 --p-shift 4000 --delays 250:250:1 290:320:5 350:350:1 392:412:5 500:500:1
 # deduplication_delay of 50 ms and not of 200 ms.
 model e10 --p-shift=-150 --delays 366:396:2 430:450:2
+# Section 14: two gateways, other links, the bridge on the gateway, a gateway that is deaf while it transmits.
+model e11 --choice alone --delays 290:290:1
+for pair in 50,150 50,240 50,260 250,350 250,380 250,440 250,460 \
+    290,330 290,400 290,430 290,440 290,455 290,480 290,500; do
+    more e11 --choice slow --delays "${pair%,*}:${pair%,*}:1" --second-delay "${pair#*,}"
+done
+more e11 --choice random --delays 290:290:1 --second-delay 470
+more e11 --choice priority --delays 290:290:1 --second-delay 470
+model e12 --delays 100:100:1 --delay-down 510
+more e12 --delays 305:305:1 --delay-down 305
+more e12 --delays 510:510:1 --delay-down 100
+model e13 --bridge gateway --delays 0:0:1 200:400:100 600:600:1 780:780:1 792:820:4
+model e14 --jitter 40 --delays 300:300:1 343:343:1 400:400:1
+more e14 --jitter 0 --delays 343:343:1
+python3 bench/load.py "${RUNS}" --p2 "${P2_MS}" --half-duplex >data/prediction-e15.csv
 python3 bench/load.py "${RUNS}" --p2 "${P2_MS}" >data/prediction-load.csv
 python3 bench/load.py "${RUNS}" --p2 "${P2_MS}" --curves >data/prediction-load-curves.csv
 python3 bench/analyse.py --limits "${RUNS}" --p2 "${P2_MS}" >data/prediction-limits.csv
+python3 bench/analyse.py --limits "${RUNS}" --p2 "${P2_MS}" --bridge gateway >data/prediction-limits-2.csv

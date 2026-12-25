@@ -82,6 +82,31 @@ CAMPAIGNS = {
         "delay_ms": steps((250, 250, 1), (290, 320, 5), (350, 350, 1), (392, 412, 5), (500, 500, 1)), "rx1_delay_s": [5],
     },
     "e10": NORMAL | {"delay_ms": steps((366, 396, 2), (430, 450, 2)), "dedup_ms": [50]},
+    # Two gateways. The slow one has the better signal (-1,8), or both have the same one. The last group has only
+    # the fast one.
+    "e11": NORMAL | {"groups": [
+        {"delay_ms": [50], "second_delay_ms": [150, 240, 260], "signal": ["-1,8"]},
+        {"delay_ms": [250], "second_delay_ms": [350, 380, 440, 460], "signal": ["-1,8"]},
+        {"delay_ms": [290], "second_delay_ms": [330, 400, 430, 440, 455, 480, 500], "signal": ["-1,8"]},
+        {"delay_ms": [290], "second_delay_ms": [470], "priority": ["", "100,1"]},
+        {"delay_ms": [290]},
+    ]},
+    # The same round trip, 610 ms, with other directions.
+    "e12": NORMAL | {"groups": [{"delay_ms": [up], "delay_down_ms": [610 - up]} for up in (100, 305, 510)]},
+    "e13": NORMAL | {
+        "delay_ms": steps((0, 0, 1), (200, 400, 100), (600, 600, 1), (780, 780, 1), (792, 820, 4)), "bridge": ["gateway"],
+    },
+    "e14": NORMAL | {"groups": [{"delay_ms": [300, 343, 400], "jitter_ms": [40]}, {"delay_ms": [343]}]},
+    "e15": RANDOM | {"delay_ms": [100, 380], "devices": [10, 50], "rx2_sf": [12, 9], "half_duplex": [1], "stat": [1]},
+    "e16": NORMAL | {
+        "delay_ms": [100, 500], "uplinks": [20], "repeat": [1], "repeat_after_s": [3], "fcnt_check": [1], "repetitions": 2,
+    },
+    # One short run for each mechanism of e11 to e16, before their first night. It is not a result.
+    "pilot2": NORMAL | {"uplinks": [10], "repetitions": 1, "groups": [
+        {"delay_ms": [290], "second_delay_ms": [400, 500], "signal": ["-1,8"]},
+        {"delay_ms": [600], "bridge": ["gateway"]},
+        {"delay_ms": [100], "repeat": [1], "repeat_after_s": [3], "fcnt_check": ["", 1]},
+    ]},
     # One short run for each new setting, before the first night. It is not a result.
     "trial": NORMAL | {"uplinks": [10], "repetitions": 1, "groups": [
         {"delay_ms": [500, 2250, 2400], "rx1_delay_s": [5], "region_delay_s": [5]},

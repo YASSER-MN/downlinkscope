@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """load.py - simulation: how many acknowledgements leave the antenna when several devices send?
 
-Usage: load.py FOLDER... [--p2 MS] [--runs 40] [--curves]
-  FOLDER    runs with the measured times of the server, for example data/e0/runs
-  --curves  more numbers of devices, for the lines of the figure
+Usage: load.py FOLDER... [--p2 MS] [--runs 40] [--curves | --half-duplex]
+  FOLDER         runs with the measured times of the server, for example data/e0/runs
+  --curves       more numbers of devices, for the lines of the figure
+  --half-duplex  the gateway hears nothing while it transmits, like a real one (experiment E15)
 
 Each device sends one confirmed uplink in each period of 20 s, at a random time. The
 order of the server arrives after a round trip of the network and one of the measured
@@ -18,9 +19,13 @@ If the queue refuses an order, the bridge sends the one for the next window, if 
 setting of the server has one. Not in the simulation: losses of the network, collisions
 of the uplinks on air, and the limit of the time on air in the regulation.
 
+With --half-duplex, an uplink is not received if a part of it is on the air during a frame
+of the gateway. Then the server does not see it, and there is no order.
+
 Output, one line for each setting: the part of the uplinks with an accepted order, the
 part whose order is transmitted, the range that contains the mean of five runs in 95 %
-of the cases, and the part of the time that the radio transmits.
+of the cases, and the part of the time that the radio transmits. With --half-duplex also
+the part that is not received, with its range. All the uplinks of the devices count.
 """
 
 import argparse
@@ -40,6 +45,7 @@ from semtech_queue import LOOK_PERIOD_US, SemtechQueue
 
 US_PER_S = 10**6
 ACK_BYTES = 12
+UPLINK_BYTES = 21  # a confirmed uplink of refsim.py: 56.6 ms on air at SF7
 PERIOD_S = 20.0
 SPACING_S = 10.0  # smallest time between two uplinks of one device
 DURATION_S = 300
@@ -52,6 +58,7 @@ class Setting:
     rx2_sf: int
     devices: int
     delay_ms: int
+    half_duplex: bool = False
 
 
 SETTINGS = [
@@ -63,6 +70,10 @@ CURVES = [
     Setting(window, factor, devices, delay)
     for window, factor, delay in ((0, 12, 100), (0, 12, 380), (1, 12, 100), (0, 9, 100), (0, 9, 380))
     for devices in (1, 2, 5, 10, 15, 20, 25, 30, 40, 50)
+]
+
+HALF_DUPLEX = [
+    Setting(0, factor, devices, delay, True) for factor in (12, 9) for delay in (100, 380) for devices in (10, 50)
 ]
 
 
@@ -89,8 +100,13 @@ def uplink_times(devices: int, generator: random.Random) -> list[int]:
     return times
 
 
-def simulate(setting: Setting, times: Times, seed: int) -> tuple[float, float, float]:
-    """Percent of the uplinks with an accepted order and with a transmitted one, and of the time on air."""
+def overlaps(frame: tuple[int, int, int], begin: int, end: int) -> bool:
+    return frame[0] < end and frame[1] > begin
+
+
+def simulate(setting: Setting, times: Times, seed: int) -> tuple[float, ...]:
+    """Percent of the uplinks with an accepted order and with a transmitted one, and of the time on air.
+    If the gateway is half-duplex, also of the uplinks that it does not receive."""
     generator = random.Random(seed)
     windows = {0: (1, 2), 1: (1,), 2: (2,)}[setting.rx_window]
     factors = {1: RX1_SF, 2: setting.rx2_sf}
@@ -101,18 +117,27 @@ def simulate(setting: Setting, times: Times, seed: int) -> tuple[float, float, f
     accepted: set[int] = set()
     transmitted: set[int] = set()
     on_air = 0
-    frame = (0, 0, -1)  # the last frame of the radio: start, end, uplink
+    frame = before = (0, 0, -1)  # the last two frames of the radio: start, end, uplink
+    uplink_airtime = lora_airtime_us(RX1_SF, 125, UPLINK_BYTES, True, 1)
+    deaf = 0
     looking = False
 
     uplinks = uplink_times(setting.devices, generator)
     number = itertools.count()  # two events at the same time stay in the order of their creation
-    events = [
-        (time + round_trip + generator.choice(times.p) + times.k, next(number), uplink, 0)
-        for uplink, time in enumerate(uplinks)
-    ]
+    arrivals = [time + round_trip + generator.choice(times.p) + times.k for time in uplinks]
+    if setting.half_duplex:  # the end of each uplink. A frame that starts before this moment cannot change any more
+        events = [(time, next(number), uplink, -1) for uplink, time in enumerate(uplinks)]
+    else:
+        events = [(arrival, next(number), uplink, 0) for uplink, arrival in enumerate(arrivals)]
     heapq.heapify(events)
     while events:
         now, _, uplink, index = heapq.heappop(events)
+        if index < 0:
+            if any(overlaps(sent, now - uplink_airtime, now) for sent in (before, frame)):
+                deaf += 1
+            else:
+                heapq.heappush(events, (arrivals[uplink], next(number), uplink, 0))
+            continue
         if uplink >= 0:  # an order arrives
             window = windows[index]
             start = uplinks[uplink] + window * US_PER_S
@@ -134,6 +159,8 @@ def simulate(setting: Setting, times: Times, seed: int) -> tuple[float, float, f
                 if now < frame[0]:
                     transmitted.discard(frame[2])
                     on_air -= frame[1] - frame[0]
+                else:
+                    before = frame
                 frame = (start, start + airtimes[window], uplink)
                 transmitted.add(uplink)
                 on_air += airtimes[window]
@@ -141,19 +168,30 @@ def simulate(setting: Setting, times: Times, seed: int) -> tuple[float, float, f
         if looking:
             heapq.heappush(events, (now + LOOK_PERIOD_US, next(number), -1, 0))
     count = len(uplinks) / 100
-    return len(accepted) / count, len(transmitted) / count, 100 * on_air / (DURATION_S * US_PER_S)
+    result = len(accepted) / count, len(transmitted) / count, 100 * on_air / (DURATION_S * US_PER_S)
+    return (*result, deaf / count) if setting.half_duplex else result
 
 
 def line(setting: Setting, times: Times, runs: int) -> dict:
     results = [simulate(setting, times, seed) for seed in range(runs)]
-    accepted, transmitted, on_air = (statistics.mean(values) for values in zip(*results, strict=True))
-    half = 1.96 * statistics.stdev(result[1] for result in results) / 5**0.5
+    accepted, transmitted, on_air, *deaf = (statistics.mean(values) for values in zip(*results, strict=True))
+
+    def limits(mean: float, column: int) -> tuple[str, str]:
+        half = 1.96 * statistics.stdev(result[column] for result in results) / 5**0.5
+        return f"{max(0.0, mean - half):.1f}", f"{min(100.0, mean + half):.1f}"
+
+    names = ("rx_window", "rx2_sf", "devices", "delay_ms")
+    first = {name: getattr(setting, name) for name in names}
+    if deaf:
+        first["not_received_pct"] = f"{deaf[0]:.1f}"
+        first["not_received_low_pct"], first["not_received_high_pct"] = limits(deaf[0], 3)
+    low, high = limits(transmitted, 1)
     return {
-        **dataclasses.asdict(setting),
+        **first,
         "accepted_pct": f"{accepted:.1f}",
         "transmitted_pct": f"{transmitted:.1f}",
-        "low_pct": f"{max(0.0, transmitted - half):.1f}",
-        "high_pct": f"{min(100.0, transmitted + half):.1f}",
+        "low_pct": low,
+        "high_pct": high,
         "on_air_pct": f"{on_air:.1f}",
     }
 
@@ -163,7 +201,9 @@ def main() -> int:
     parser.add_argument("folders", nargs="+", type=pathlib.Path, metavar="FOLDER")
     parser.add_argument("--p2", metavar="MS", help="use this value of p2, and not the median")
     parser.add_argument("--runs", type=int, default=40, help="simulated runs of each setting, 2 or more (default: 40)")
-    parser.add_argument("--curves", action="store_true", help="the settings of the lines of the figure")
+    choice = parser.add_mutually_exclusive_group()
+    choice.add_argument("--curves", action="store_true", help="the settings of the lines of the figure")
+    choice.add_argument("--half-duplex", action="store_true", help="the gateway hears nothing while it transmits")
     args = parser.parse_args()
     if args.runs < 2:
         parser.error("--runs must be 2 or more")
@@ -183,7 +223,8 @@ def main() -> int:
             p2=one_value("p2", args.p2, measured.p2),
             k=one_value("k", None, measured.k),
         )
-        lines = [line(setting, times, args.runs) for setting in (CURVES if args.curves else SETTINGS)]
+        settings = CURVES if args.curves else HALF_DUPLEX if args.half_duplex else SETTINGS
+        lines = [line(setting, times, args.runs) for setting in settings]
     except (OSError, ValueError, KeyError) as exc:
         print(f"load.py: error: {exc}", file=sys.stderr)
         return 2

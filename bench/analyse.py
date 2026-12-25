@@ -5,7 +5,8 @@ Usage: analyse.py NAME [--data data]
          reads data/NAME/runs.csv and data/prediction-*.csv, writes data/NAME/points.csv
          and, for an experiment about the delay, data/NAME/limits.csv
        analyse.py --limits FOLDER --p2 MS
-         the predicted limits, on the standard output (used by predict.sh)
+         the predicted limits, on the standard output (used by predict.sh). With --bridge gateway,
+         those of e13, which were published later (data/prediction-limits-2.csv)
 
 The rules are in docs/spec/SPEC.md, section 7. They and this program were published
 before the first run of E1. Exit code: 0 also if a prediction is wrong, because this is
@@ -46,6 +47,8 @@ LIMITS = {
     "e9": ("42.5", 5, 0, 4000),
     "e10": ("42.5", 1, 0, -150),
 }
+# The bridge on the gateway. The same values as in LIMITS.
+BRIDGE_LIMITS = {"e13": ("42.5", 1, 0, 0)}
 WINDOWS = {"RX1": ("RX1",), "in_time": ("RX1", "RX2")}  # in_time: RX1 or RX2
 # For the equation. The key is the change of the limit for 1 ms of p. In 300 simulated campaigns
 # with the runs of e0, 97 % of the differences or more were smaller.
@@ -229,17 +232,18 @@ def limits(name: str, runs: list[dict], data: pathlib.Path) -> list[dict]:
     return lines
 
 
-def predicted_limits(folder: pathlib.Path, p2: str | None) -> list[dict]:
+def predicted_limits(folder: pathlib.Path, p2: str | None, bridge_on_gateway: bool = False) -> list[dict]:
     """With the values of p of all the runs together, and of each run alone."""
     measured = Measured()
     for path in sorted(folder.glob("*.json")):
         measured.add(path)
     together = [p for run in measured.p for p in run]
     lines = []
-    for name, (lead_time, rx1_delay, rx_window, p_shift) in LIMITS.items():
+    for name, (lead_time, rx1_delay, rx_window, p_shift) in (BRIDGE_LIMITS if bridge_on_gateway else LIMITS).items():
         times = Times(
             e=one_value("e", None, measured.e), p2=one_value("p2", p2, measured.p2), k=one_value("k", None, measured.k),
             lead_time=to_us(lead_time), rx1_delay=rx1_delay * 10**6, rx_window=rx_window, p_shift=p_shift * 1000,
+            bridge_on_gateway=bridge_on_gateway,
         )  # fmt: skip
         alone = [half_delays_us(run, times) for run in measured.p]
         slower = half_delays_us([p + 1000 for p in together], times)
@@ -266,12 +270,13 @@ def main() -> int:
     parser.add_argument("--data", type=pathlib.Path, default=pathlib.Path("data"))
     parser.add_argument("--limits", type=pathlib.Path, metavar="FOLDER", help="write the predicted limits from the runs of FOLDER")
     parser.add_argument("--p2", metavar="MS", help="only with --limits")
+    parser.add_argument("--bridge", choices=("gateway",), help="only with --limits: the bridge runs on the gateway")
     args = parser.parse_args()
     if (args.name is None) == (args.limits is None):
         parser.error("give NAME or --limits FOLDER")
     try:
         if args.limits:
-            write(predicted_limits(args.limits, args.p2), sys.stdout)
+            write(predicted_limits(args.limits, args.p2, args.bridge is not None), sys.stdout)
             return 0
         folder = args.data / args.name
         runs = read_csv(folder / "runs.csv")

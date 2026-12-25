@@ -16,6 +16,7 @@ import re
 import socket
 import sys
 import unittest
+import unittest.mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "bench"))
@@ -371,6 +372,29 @@ class Load(unittest.TestCase):
     def test_only_rx1(self):
         """An order in the queue blocks 83.5 ms for the next one."""
         self.assertAlmostEqual(self.mean(1, 1, 12, 50, 100), 100 / (1 + 50 * 0.0835 / 20), delta=2)
+
+    def test_deaf_gateway(self):
+        """At 380 ms, each order goes to RX2. An uplink of 56.6 ms is not received if one part of it is on the air during
+        a frame of the gateway: the part of the time is the number of frames in a second, times the sum of the two times.
+        Only the frames to the other devices count: the uplinks of one device are 10 s apart or more."""
+        for devices, factor, frame in ((10, 12, 1.155072), (50, 12, 1.155072), (50, 9, 0.144384)):
+            setting = (0, factor, devices, 380, True)
+            lost, sent = self.mean(3, *setting), self.mean(1, *setting)
+            expected = sent * (devices - 1) / 20 * (frame + load.lora_airtime_us(7, 125, load.UPLINK_BYTES, True, 1) / 1e6)
+            self.assertAlmostEqual(lost, expected, delta=2)
+            self.assertLessEqual(self.mean(0, *setting), 100 - lost)
+
+    def test_deaf_gateway_with_one_device(self):
+        self.assertEqual(load.simulate(load.Setting(0, 12, 1, 380, True), self.TIMES, 1)[3], 0)
+
+    def test_deaf_gateway_same_as_the_bench(self):
+        """The size of a frame, and the two limits of an overlap, are those of refsim.py."""
+        with unittest.mock.patch.object(refsim, "cmac", return_value=bytes(16)):  # the test needs only the length
+            self.assertEqual(len(refsim.uplink_frame({"dev_addr": "01020304", "nwk_s_key": "00" * 16}, 0)), load.UPLINK_BYTES)
+        for start, end, expected in ((0, 100, False), (0, 101, True), (150, 160, True), (199, 300, True), (200, 300, False)):
+            radio = refsim.Radio(42_500)
+            radio.frame = (start, end, {})
+            self.assertEqual((radio.transmits(100, 200), load.overlaps((start, end, 0), 100, 200)), (expected, expected))
 
     def test_same_seed(self):
         setting = load.Setting(0, 12, 50, 100)
