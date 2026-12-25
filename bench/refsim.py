@@ -1,24 +1,30 @@
 #!/usr/bin/env python3
-"""refsim.py - small reference gateway for the DownlinkScope bench.
+"""refsim.py - the simulated gateway and the simulated devices of the DownlinkScope bench.
 
 It simulates ABP Class A devices and one gateway that speaks the Semtech UDP
-protocol, version 2. It has two uses:
-  - it makes the first captures, before the simulator in C exists;
-  - it is a second, independent implementation to check that simulator.
+protocol, version 2. Its log is the first truth that the tool is compared with.
 
-The rules of the gateway follow sx1302_hal 2.1.0:
-  - jit_enqueue(): an order is refused with TOO_LATE when its lead time is
-    42 500 us or less, and with TOO_EARLY when it is in the past (unsigned
-    32-bit difference);
-  - thread_jit(): an order that was accepted is dropped without a message to
-    the server if the radio still transmits another frame.
-Not simulated: the collision test between two orders in the queue, the duty
-cycle and the radio channel.
+The gateway does not decide itself if an order is accepted: the original queue of
+sx1302_hal 2.1.0 does it (semtech_queue.py, 'make bench-lib'). The rule in words is
+calculated too: TOO_LATE for a lead time of 42 500 us or less, TOO_EARLY for an order
+in the past (unsigned 32-bit difference). If the two differ, the program stops. Only
+a collision with another order, or a full queue, has no equivalent in the rule.
+
+The rest of thread_jit() of lora_pkt_fwd.c is in the class Radio. Each 10 ms, the
+gateway takes the next order if it starts in less than 40 ms. An accepted order has
+one of four ends, and the server learns none of them:
+  SENT         the radio transmits it
+  EMITTING     dropped, because the radio still transmits another frame
+  OVERWRITTEN  another order replaced it in the radio before its start
+  MISSED       nobody took it before its start. This is an error of this program
+Not simulated: the duty cycle and the radio channel.
 
 Each uplink gives one line in the log: RX1, RX2, LOST (each order refused) or
-NO_ORDER (no order received). The column radio_busy is 1 if the accepted
-order was dropped by the second rule. The packet log (--packets) has one line
-for each datagram that the gateway sent or received.
+NO_ORDER (no order received). The column radio has the end of the accepted order,
+radio_busy is 1 for EMITTING, and airtime_us is its time on air. The packet log
+(--packets) has one line for each datagram that the gateway sent or received. The
+original code writes a text for each refusal: it goes to the file of --queue-log, or
+to the standard error output.
 
 Requirements: pip install -r bench/requirements.lock
 """
@@ -28,8 +34,10 @@ import base64
 import csv
 import json
 import math
+import os
 import pathlib
 import random
+import re
 import select
 import socket
 import struct
@@ -37,23 +45,32 @@ import sys
 import time
 from collections.abc import Callable
 
-from cryptography.hazmat.primitives.ciphers import algorithms
-from cryptography.hazmat.primitives.cmac import CMAC
-
 from airtime import airtime_us
+from semtech_queue import LOOK_PERIOD_US, SemtechQueue
 
 NAMES = ["PUSH_DATA", "PUSH_ACK", "PULL_DATA", "PULL_RESP", "PULL_ACK", "TX_ACK"]
 PUSH_DATA, PUSH_ACK, PULL_DATA, PULL_RESP, PULL_ACK, TX_ACK = range(6)
+QUEUE_LEAD_US = 42_500  # the constants of jitqueue.c: 1.5 ms + 1 ms + 40 ms
 MAX_ADVANCE_US = 4 * 128 * 10**6
 PULL_PERIOD_S = 10.0
-FIELDS = ["dev_addr", "f_cnt", "tmst", "result", "error_rx1", "error_rx2", "lead_us_rx1", "lead_us_rx2", "radio_busy"]
+SPACING_S = 10.0  # smallest time between two uplinks of one device, with --duration
+US_PER_S = 10**6
+FIELDS = [
+    "dev_addr", "f_cnt", "tmst", "result", "error_rx1", "error_rx2", "lead_us_rx1", "lead_us_rx2", "radio_busy", "radio",
+    "airtime_us",
+]  # fmt: skip
 
 
-def tmst_now() -> int:
-    return (time.monotonic_ns() // 1000) & 0xFFFFFFFF
+def clock_us() -> int:
+    """The clock of the gateway. It never returns to 0: its last 32 bits are the counter tmst."""
+    return time.monotonic_ns() // 1000
 
 
 def cmac(key: bytes, data: bytes) -> bytes:
+    # Imported here, because the tests of the other parts have only the standard library.
+    from cryptography.hazmat.primitives.ciphers import algorithms
+    from cryptography.hazmat.primitives.cmac import CMAC
+
     mac = CMAC(algorithms.AES(key))
     mac.update(data)
     return mac.finalize()
@@ -66,16 +83,106 @@ def confirmed_uplink(dev_addr: bytes, key: bytes, f_cnt: int) -> bytes:
     return message + cmac(key, block + message)[:4]
 
 
+def uplink_times(devices: int, duration_s: int, period_s: int, generator: random.Random) -> list[tuple[int, int]]:
+    """(time in us, number of the device), sorted. Each device sends one time in each period, at a
+    random time, and two uplinks of one device are 10 s apart or more. This is the traffic of load.py."""
+    if period_s <= SPACING_S or duration_s < period_s or duration_s % period_s:
+        raise ValueError(f"the period must be more than {SPACING_S:.0f} s, and the duration a multiple of it")
+    times = []
+    for device in range(devices):
+        last = -SPACING_S
+        for period in range(duration_s // period_s):
+            while (moment := (period + generator.random()) * period_s) - last < SPACING_S:
+                pass
+            last = moment
+            times.append((round(moment * US_PER_S), device))
+    return sorted(times)
+
+
+class Radio:
+    """The queue and the radio of the gateway, without a clock and without a socket.
+
+    All the times are the clock of the gateway in us. They never return to 0: only the
+    original queue gets their last 32 bits. row is the line of the log of an uplink.
+    """
+
+    def __init__(self, min_lead_us: int, queue: SemtechQueue | None = None) -> None:
+        self.min_lead_us = min_lead_us
+        # The older gateway (packet_forwarder) has the same code with 30 ms and not 40 ms, so
+        # m is 32.5 ms. jitqueue.c has no parameter for it, but it uses the time only in the
+        # difference "start - now". "start - (now - 10 ms) <= 42.5 ms" is the same condition as
+        # "start - now <= 32.5 ms", and the look 40 ms before becomes one 30 ms before.
+        # Two limits: (1) an order whose start is over by 10 ms or less would look like one that
+        # is only late. The older gateway says TOO_EARLY, so such an order gets the real time.
+        # (2) The distance of a collision does not depend on the time: it stays 83.5 ms for two
+        # acknowledgements at SF7, and the older gateway has 73.5 ms.
+        self.shift_us = QUEUE_LEAD_US - min_lead_us
+        self.queue = queue or SemtechQueue()
+        self.waiting: list[tuple[int, int, dict]] = []  # start, end, row of the orders in the queue
+        self.frame: tuple[int, int, dict] = (0, 0, {})  # the last one that the radio got
+        self.planned_look = 0
+
+    def order(self, now: int, txpk: dict, row: dict) -> tuple[str, int]:
+        """An order from the server: the text for the TX_ACK, and the lead time. NONE: accepted."""
+        self.looks(now)
+        found = re.fullmatch(r"SF([7-9]|1[0-2])BW125", str(txpk["datr"]))
+        if not found or txpk["modu"] != "LORA" or txpk["codr"] != "4/5":
+            raise ValueError(f"the queue of the bench knows only LoRa, 125 kHz, 4/5: {txpk}")
+        unsigned = (txpk["tmst"] - now) % 2**32
+        lead = unsigned - 2**32 if unsigned >= 2**31 else unsigned
+        rule = "TOO_LATE" if unsigned <= self.min_lead_us else "TOO_EARLY" if unsigned > MAX_ADVANCE_US else "NONE"
+        time_of_queue = now - self.shift_us if lead >= 0 else now
+        crc = txpk.get("ncrc") is not True
+        answer = self.queue.order(time_of_queue, txpk["tmst"], int(found[1]), txpk["size"], crc)
+        if answer not in (rule, "COLLISION_PACKET"):
+            raise ValueError(f"the original queue says {answer} and the rule {rule}: lead {lead} us, {txpk}")
+        if answer == "NONE":
+            if not self.waiting:
+                self.planned_look = (now // LOOK_PERIOD_US + 1) * LOOK_PERIOD_US
+            self.waiting.append((now + lead, now + lead + airtime_us(txpk), row))
+        return answer, lead
+
+    def next_look(self) -> int | None:
+        """thread_jit() looks at the queue each 10 ms. If the queue is empty, a look changes nothing."""
+        return self.planned_look if self.waiting else None
+
+    def looks(self, now: int) -> None:
+        """All the looks up to now that are not done. Each one uses its planned time, so a late look
+        changes no result. A pause before an order is different: the order gets a smaller lead time.
+        The columns lead_min_us and lead_50_us of the campaign show it."""
+        while self.waiting and self.planned_look <= now:
+            self.look(self.planned_look)
+            self.planned_look += LOOK_PERIOD_US
+
+    def look(self, now: int) -> None:
+        taken = self.queue.take(now - self.shift_us)
+        for item in [item for item in self.waiting if item[0] % 2**32 == taken]:
+            self.waiting.remove(item)
+            start, _, row = item
+            if start < now:
+                row["radio"] = "MISSED"
+            elif self.frame[0] <= now < self.frame[1]:
+                row |= {"radio": "EMITTING", "radio_busy": 1}
+            else:
+                if now < self.frame[0]:
+                    self.frame[2]["radio"] = "OVERWRITTEN"
+                row["radio"] = "SENT"
+                self.frame = item
+        # The queue dropped each order whose start is over.
+        for item in [item for item in self.waiting if item[0] < now - self.shift_us]:
+            self.waiting.remove(item)
+            item[2]["radio"] = "MISSED"
+
+
 class Gateway:
     def __init__(self, args: argparse.Namespace) -> None:
         self.packets: list[tuple] = []  # the lines of the packet log
         self.eui = bytes.fromhex(args.gateway_eui)
-        self.min_lead_us = args.min_lead_us
+        self.radio = Radio(args.min_lead_us)
+        self.rx1_delay = args.rx1_delay
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.connect((args.server, args.port))
         self.uplinks: dict[int, dict] = {}
-        self.planned: list[tuple[float, float, float, dict]] = []  # check time, start, end, uplink
-        self.radio_end = 0.0
         self.next_pull = 0.0
         self.connected = False
         self.last_pull_answered = False
@@ -101,7 +208,8 @@ class Gateway:
     def uplink(self, device: dict, f_cnt: int) -> None:
         dev_addr = bytes.fromhex(device["dev_addr"])[::-1]
         frame = confirmed_uplink(dev_addr, bytes.fromhex(device["nwk_s_key"]), f_cnt)
-        tmst = tmst_now()
+        while (tmst := clock_us() % 2**32) in self.uplinks:
+            pass  # the value identifies the uplink
         row = dict.fromkeys(FIELDS, "") | {"dev_addr": device["dev_addr"], "f_cnt": f_cnt, "tmst": tmst}
         self.uplinks[tmst] = row | {"result": "NO_ORDER", "radio_busy": 0}
         rxpk = {
@@ -112,21 +220,20 @@ class Gateway:
 
     def order(self, token: bytes, body: bytes) -> None:
         txpk = json.loads(body)["txpk"]
-        now = tmst_now()
-        lead = (txpk["tmst"] - now) & 0xFFFFFFFF
-        error = "TOO_LATE" if lead <= self.min_lead_us else "TOO_EARLY" if lead > MAX_ADVANCE_US else "NONE"
+        now = clock_us()
+        window, row = "", {}  # an order that belongs to no uplink is also transmitted
+        for name, delay in (("rx1", self.rx1_delay), ("rx2", self.rx1_delay + 1)):
+            uplink = self.uplinks.get((txpk["tmst"] - delay * US_PER_S) % 2**32)
+            if uplink is not None:
+                window, row = name, uplink
+        error, lead = self.radio.order(now, txpk, row)
         # The original gateway puts no JSON text in the answer to an accepted order.
         self.send(TX_ACK, b"" if error == "NONE" else json.dumps({"txpk_ack": {"error": error}}).encode(), token)
-        for window, offset in (("rx1", 10**6), ("rx2", 2 * 10**6)):
-            row = self.uplinks.get((txpk["tmst"] - offset) & 0xFFFFFFFF)
-            if row is None:
-                continue
+        if window:
             row[f"error_{window}"] = error
-            row[f"lead_us_{window}"] = lead - 2**32 if lead >= 2**31 else lead
+            row[f"lead_us_{window}"] = lead
             row["result"] = window.upper() if error == "NONE" else "LOST"
-            if error == "NONE":
-                start = time.monotonic() + lead / 1e6
-                self.planned.append((start - 0.035, start, start + airtime_us(txpk) / 1e6, row))
+            row["airtime_us"] = airtime_us(txpk) if error == "NONE" else ""
 
     def run(self, seconds: float, done: Callable[[], bool] = lambda: False) -> None:
         """Work until the time is over, or until done() is true."""
@@ -134,13 +241,9 @@ class Gateway:
         while (now := time.monotonic()) < end and not done():
             if now >= self.next_pull:
                 self.pull()
-            for item in sorted((p for p in self.planned if p[0] <= now), key=lambda p: p[:3]):
-                self.planned.remove(item)
-                if now < self.radio_end:
-                    item[3]["radio_busy"] = 1
-                else:
-                    self.radio_end = item[2]
-            wake = min([end, self.next_pull] + [p[0] for p in self.planned])
+            self.radio.looks(clock_us())
+            look = self.radio.next_look()
+            wake = min(end, self.next_pull, math.inf if look is None else look / US_PER_S)
             if select.select([self.sock], [], [], max(0.0, wake - time.monotonic()))[0]:
                 data = self.sock.recv(65535)
                 self.note("received", data)
@@ -163,6 +266,18 @@ class Gateway:
         self.run(0.3)
 
 
+def redirect_original_texts(path: pathlib.Path | None):
+    """The original code writes on the descriptor 1 of the process. It gets the file of --queue-log or
+    the standard error output. The result is the real standard output."""
+    output = os.fdopen(os.dup(1), "w", newline="", encoding="ascii")
+    if path is None:
+        os.dup2(2, 1)
+    else:
+        with path.open("wb") as handle:
+            os.dup2(handle.fileno(), 1)
+    return output
+
+
 def main() -> int:
     bench = pathlib.Path(__file__).resolve().parent
     parser = argparse.ArgumentParser(description="Reference gateway of the DownlinkScope bench")
@@ -170,15 +285,25 @@ def main() -> int:
     parser.add_argument("--port", type=int, default=1700)
     parser.add_argument("--gateway-eui", default="d15c000000000001")
     parser.add_argument("--devices-file", type=pathlib.Path, default=bench / "devices.csv")
-    parser.add_argument("--count", type=int, default=5, help="number of uplinks (default: 5)")
-    parser.add_argument("--gap", type=float, default=1.2, help="seconds between two uplinks (default: 1.2)")
-    parser.add_argument("--min-lead-us", type=int, default=42500, help="42500: sx1302_hal, 32500: packet_forwarder")
+    traffic = parser.add_mutually_exclusive_group()
+    traffic.add_argument("--count", type=int, default=5, help="number of uplinks (default: 5)")
+    traffic.add_argument("--duration", type=int, metavar="SECONDS", help="random times: one uplink of each device in each period")
+    parser.add_argument("--gap", type=float, default=1.2, help="with --count: seconds between two uplinks (default: 1.2)")
+    parser.add_argument("--period", type=int, default=20, metavar="SECONDS", help="with --duration (default: 20)")
+    parser.add_argument("--seed", type=int, help="necessary with --duration: the same seed gives the same times")
+    parser.add_argument("--rx1-delay", type=int, choices=range(1, 16), default=1, metavar="R", help="1 to 15 s (default: 1)")
+    parser.add_argument(
+        "--min-lead-us", type=int, choices=(42500, 32500), default=42500, help="42500: sx1302_hal, 32500: packet_forwarder"
+    )
     parser.add_argument("--first-fcnt", type=int, default=0)
     parser.add_argument("--devices", type=int, help="use only the first DEVICES devices of the table")
-    parser.add_argument("--drain", type=float, default=4.0, help="seconds after the last uplink (default: 4)")
+    parser.add_argument("--drain", type=float, help="seconds after the last uplink (default: R + 3)")
     parser.add_argument("--log", type=pathlib.Path, help="CSV log (default: standard output)")
     parser.add_argument("--packets", type=pathlib.Path, help="CSV log of all the datagrams, sent and received")
+    parser.add_argument("--queue-log", type=pathlib.Path, help="texts of the original queue (default: standard error)")
     args = parser.parse_args()
+    if (args.duration is None) != (args.seed is None):
+        parser.error("--duration and --seed belong together")
 
     with args.devices_file.open(newline="", encoding="ascii") as handle:
         devices = list(csv.DictReader(handle))
@@ -186,38 +311,59 @@ def main() -> int:
         if not 1 <= args.devices <= len(devices):
             parser.error(f"--devices: the table has {len(devices)} devices")
         devices = devices[: args.devices]
-    if len(devices) * args.gap < 2.5 and args.count > len(devices):
+    times = None
+    if args.duration is not None:
+        try:
+            times = uplink_times(len(devices), args.duration, args.period, random.Random(args.seed))
+        except ValueError as exc:
+            parser.error(str(exc))
+    elif len(devices) * args.gap < args.rx1_delay + 1.5 and args.count > len(devices):
         print(f"warning: a device sends again before its RX2 window ends ({len(devices)} devices)", file=sys.stderr)
 
-    gateway = Gateway(args)
+    standard_output = redirect_original_texts(args.queue_log)
+    cmac(bytes(16), b"")  # loads the library now, and not at the first uplink
     try:
+        gateway = Gateway(args)
         gateway.run(10.0, lambda: gateway.connected)
         gateway.next_pull = time.monotonic() + PULL_PERIOD_S
         if not gateway.connected:
             print("error: no PULL_ACK from the server", file=sys.stderr)
             return 1
-        for index in range(args.count):
-            gateway.uplink(devices[index % len(devices)], args.first_fcnt + index // len(devices))
-            gateway.run(args.gap)
-        gateway.finish(args.drain)
+        if times is None:
+            for index in range(args.count):
+                gateway.uplink(devices[index % len(devices)], args.first_fcnt + index // len(devices))
+                gateway.run(args.gap)
+        else:
+            start = clock_us()
+            f_cnt = [args.first_fcnt] * len(devices)
+            for moment, device in times:
+                gateway.run((start + moment - clock_us()) / US_PER_S)
+                gateway.uplink(devices[device], f_cnt[device])
+                f_cnt[device] += 1
+        gateway.finish(args.rx1_delay + 3 if args.drain is None else args.drain)
+    except FileNotFoundError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     except OSError as exc:
         print(f"error: network: {exc}", file=sys.stderr)
         return 1
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
 
     rows = list(gateway.uplinks.values())
-    output = args.log.open("w", newline="", encoding="ascii") if args.log else sys.stdout
-    writer = csv.DictWriter(output, FIELDS, lineterminator="\n")
-    writer.writeheader()
-    writer.writerows(rows)
-    if args.log:
-        output.close()
+    with args.log.open("w", newline="", encoding="ascii") if args.log else standard_output as output:
+        writer = csv.DictWriter(output, FIELDS, lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
     if args.packets:
         with args.packets.open("w", newline="", encoding="ascii") as handle:
             lines = csv.writer(handle, lineterminator="\n")
             lines.writerow(["time_us", "direction", "type", "token", "bytes"])
             lines.writerows(gateway.packets)
     counts = {name: sum(row["result"] == name for row in rows) for name in ("RX1", "RX2", "LOST", "NO_ORDER")}
-    print(f"{counts}, radio busy: {sum(row['radio_busy'] for row in rows)}", file=sys.stderr)
+    ends = {name: sum(row["radio"] == name for row in rows) for name in ("SENT", "EMITTING", "OVERWRITTEN", "MISSED")}
+    print(f"{counts}, radio: {ends}", file=sys.stderr)
     return 0
 
 
