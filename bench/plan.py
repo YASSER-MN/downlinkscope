@@ -7,6 +7,14 @@ A campaign is a set of values for each parameter. Each combination is measured o
 time in each repetition. The order inside a repetition is random, with a fixed
 seed: a slow change of the computer cannot look like an effect of a parameter, and
 a campaign that stops early has nearly the same number of runs for each setting.
+
+  delay_ms, loss_pct           network
+  rx1_delay_s, rx2_sf          device profile: R in s, spreading factor of RX2
+  region_delay_s, dedup_ms, rx_window   files of the server
+  lead_time_ms                 gateway: 42.5 (sx1302_hal) or 32.5 (packet_forwarder)
+  devices, uplinks, gap_s      one uplink each gap_s seconds, from each device in turn
+  duration_s                   not empty: random times in this duration, one uplink of each
+                               device in each period of 20 s. The seed is the repetition.
 """
 
 import csv
@@ -14,39 +22,94 @@ import itertools
 import random
 import sys
 
-FIELDS = ["run", "delay_ms", "loss_pct", "rx1_delay_s", "devices", "uplinks", "gap_s", "repetition"]
+FIRST_FIELDS = ["run", "delay_ms", "loss_pct", "rx1_delay_s", "devices", "uplinks", "gap_s", "repetition"]
+# Added after e1. The name of the column in the name of a run, and the value of the older lists.
+ADDED = {
+    "region_delay_s": ("r", 1), "dedup_ms": ("u", 200), "rx2_sf": ("s", 12), "rx_window": ("w", 0),
+    "lead_time_ms": ("m", 42.5), "duration_s": ("t", ""),
+}  # fmt: skip
+FIELDS = [*FIRST_FIELDS, *ADDED]
 SEED = 20261224
+PERIOD_S = 20  # of refsim.py --duration
 
 # With a gap of 2.2 s, no order can meet a busy radio: an acknowledgement in RX2 needs 1.155 s.
+NORMAL = {"loss_pct": [0], "rx1_delay_s": [1], "devices": [8], "uplinks": [50], "gap_s": [2.2], "repetitions": 5}
+RANDOM = {"loss_pct": [0], "rx1_delay_s": [1], "duration_s": [300], "repetitions": 5}
+
+
+def steps(*ranges: tuple[int, int, int]) -> list[int]:
+    """Each range is (first, last, step). Sorted, each value one time."""
+    return sorted({delay for first, last, step in ranges for delay in range(first, last + 1, step)})
+
+
 CAMPAIGNS = {
     # Time p of the server, without losses of the network.
-    "e0": {
-        "delay_ms": [0, 100, 200], "loss_pct": [0], "rx1_delay_s": [1], "devices": [8], "uplinks": [50],
-        "gap_s": [2.2], "repetitions": 20,
-    },
+    "e0": NORMAL | {"delay_ms": [0, 100, 200], "repetitions": 20},
     # A short test of all the steps before e1. It is not a result.
-    "pilot": {
-        "delay_ms": [0, 300, 350, 400, 450], "loss_pct": [0], "rx1_delay_s": [1], "devices": [8], "uplinks": [10],
-        "gap_s": [2.2], "repetitions": 1,
-    },
+    "pilot": NORMAL | {"delay_ms": [0, 300, 350, 400, 450], "uplinks": [10], "repetitions": 1},
     # Experiment E1. The fine steps are near the two predicted limits. All the delays are in one random
     # order, so the coarse and the fine steps have the same conditions.
-    "e1": {
-        "delay_ms": sorted({*range(0, 1001, 50), *range(290, 321, 2), *range(392, 413, 2)}),
-        "loss_pct": [0], "rx1_delay_s": [1], "devices": [8], "uplinks": [50], "gap_s": [2.2], "repetitions": 5,
+    "e1": NORMAL | {"delay_ms": steps((0, 1000, 50), (290, 320, 2), (392, 412, 2))},
+    # The delays of the other experiments are those of data/prediction-*.csv.
+    "e2": NORMAL | {"delay_ms": [100, 380], "loss_pct": [0, 1, 5, 10]},
+    "e3": RANDOM | {"delay_ms": [100, 380], "devices": [1, 10, 50]},
+    "e4": NORMAL | {
+        "delay_ms": steps((0, 1000, 50), (2200, 2250, 50), (2285, 2330, 5), (2400, 2400, 1)),
+        "rx1_delay_s": [5], "region_delay_s": [5],
     },
+    "e5": NORMAL | {"delay_ms": steps((295, 325, 2), (394, 416, 2)), "lead_time_ms": [32.5]},
+    "e7": NORMAL | {"delay_ms": steps((0, 1000, 100), (790, 820, 2)), "rx_window": [2]},
+    "e8": RANDOM | {"devices": [10, 50], "groups": [
+        {"delay_ms": [100], "rx_window": [1]}, {"delay_ms": [100, 380], "rx2_sf": [9]},
+    ]},
+    "e9": NORMAL | {
+        "delay_ms": steps((250, 250, 1), (290, 320, 5), (350, 350, 1), (392, 412, 5), (500, 500, 1)), "rx1_delay_s": [5],
+    },
+    "e10": NORMAL | {"delay_ms": steps((366, 396, 2), (430, 450, 2)), "dedup_ms": [50]},
+    # One short run for each new setting, before the first night. It is not a result.
+    "trial": NORMAL | {"uplinks": [10], "repetitions": 1, "groups": [
+        {"delay_ms": [500, 2250, 2400], "rx1_delay_s": [5], "region_delay_s": [5]},
+        {"delay_ms": [500], "rx1_delay_s": [5]},
+        {"delay_ms": [350], "dedup_ms": [50]},
+        {"delay_ms": [500], "rx_window": [2]},
+        {"delay_ms": [380], "rx2_sf": [9]},
+        {"delay_ms": [311], "lead_time_ms": [32.5]},
+        {"delay_ms": [100], "devices": [10], "duration_s": [60]},
+        {"delay_ms": [380], "devices": [50], "duration_s": [60]},
+    ]},
 }  # fmt: skip
 
 
+def complete(run: dict) -> dict:
+    """A line of a list, also of one that is older than the added columns."""
+    return run | {name: run.get(name, str(value)) for name, (_, value) in ADDED.items()}
+
+
+def settings(campaign: dict) -> list[dict]:
+    """Each combination of the values, for each group."""
+    names = [*FIRST_FIELDS[1:-1], *ADDED]
+    normal = {"uplinks": [0], "gap_s": [0]} | {name: [value] for name, (_, value) in ADDED.items()}
+    found = []
+    for group in campaign.get("groups", [{}]):
+        values = normal | campaign | group
+        found += [dict(zip(names, line, strict=True)) for line in itertools.product(*(values[name] for name in names))]
+    for setting in found:
+        if setting["duration_s"] != "":
+            setting |= {"uplinks": setting["devices"] * (setting["duration_s"] // PERIOD_S), "gap_s": 0}
+    return found
+
+
 def plan(campaign: dict, seed: int = SEED) -> list[dict]:
-    names = FIELDS[1:-1]
-    settings = [dict(zip(names, values, strict=True)) for values in itertools.product(*(campaign[name] for name in names))]
+    every = settings(campaign)
     generator = random.Random(seed)
     runs = []
     for repetition in range(1, campaign["repetitions"] + 1):
-        for setting in generator.sample(settings, len(settings)):
+        for setting in generator.sample(every, len(every)):
             name = "d{delay_ms}-l{loss_pct}-R{rx1_delay_s}-n{devices}".format(**setting)
-            runs.append({"run": f"{name}-{repetition:02}", **setting, "repetition": repetition})
+            name += "".join(f"-{letter}{int(setting[column])}" for column, (letter, value) in ADDED.items() if setting[column] != value)
+            first = {column: setting[column] for column in FIRST_FIELDS[1:-1]}
+            added = {column: setting[column] for column in ADDED}
+            runs.append({"run": f"{name}-{repetition:02}", **first, "repetition": repetition, **added})
     if len({run["run"] for run in runs}) != len(runs):
         raise ValueError("two runs with the same name: put the uplinks and the gap in the name")
     return runs

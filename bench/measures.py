@@ -31,9 +31,11 @@ def read_csv(path: pathlib.Path) -> list[dict]:
     return rows
 
 
-def p_samples_us(tool: list[dict], round_trip_us: int) -> list[int]:
-    """Time of the server, for each uplink with an order for RX1."""
-    return [to_us(row["rx1_arrival_ms"]) - round_trip_us for row in tool if row["rx1_arrival_ms"]]
+def p_samples_us(tool: list[dict], round_trip_us: int, window: int = 1) -> list[int]:
+    """Time of the server, for each uplink with an order for RX1. window = 2: for RX2. This is correct
+    only if the server sends no order for RX1 (rx_window = 2), so that the one for RX2 leaves directly."""
+    name = f"rx{window}_arrival_ms"
+    return [to_us(row[name]) - round_trip_us for row in tool if row[name]]
 
 
 def p2_samples_us(tool: list[dict], round_trip_us: int) -> list[int]:

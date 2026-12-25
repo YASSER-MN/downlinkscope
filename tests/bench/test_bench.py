@@ -27,6 +27,9 @@ import plan  # noqa: E402
 import steps  # noqa: E402
 import validate  # noqa: E402
 
+# The Makefile starts only this file: these tests are a part of it.
+from test_settings import Columns, Commands, Environment, Lists, Provision, Seen, Server, Times  # noqa: E402, F401
+
 PROGRAM = ROOT / os.environ.get("DLS_PROGRAM", "build/downlinkscope")
 CAPTURE = ROOT / "tests/golden/smoke-d380.pcap"
 
@@ -404,6 +407,52 @@ class Events(unittest.TestCase):
         self.assertIn("wait_for_events", (ROOT / "bench/run.sh").read_text(encoding="utf-8"))
 
 
+class TokenCase(unittest.TestCase):
+    """The stored case of two open orders with the token 8959 (fact F16). Only three uplinks have their events."""
+
+    DIFFERENT = {"packets": [], "uplinks": [], "events": []}
+
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "tool.csv"
+            command = [PROGRAM, "-v", "-r", ROOT / "data/token/token.pcap", "-o", path]
+            cls.text = subprocess.run(command, check=True, capture_output=True, text=True).stdout
+            cls.tool = validate.read_csv(path)[:3]
+        events = validate.read_events((ROOT / "data/token/events.txt").read_text(encoding="ascii"), 1)
+        cls.events = validate.compare_events(events, cls.tool, 0)
+
+    def case(self, text=None, **differences):
+        shown = validate.read_verbose(text or self.text)
+        return validate.token_case(shown, self.DIFFERENT | {"events": self.events} | differences, 1, 804_800)
+
+    def test_stored_case(self):
+        self.assertEqual(len(self.events), 3)
+        self.assertEqual(self.case(), "token case (F16): the token 8959 for 00d15000/19 and 00d15002/19")
+
+    def test_another_difference(self):
+        """One more difference that the token does not explain: the reason is not only the token."""
+        other = f"uplink with tmst {self.tool[1]['tmst']}: class: event 'RX1', tool 'LOST'"
+        self.assertIsNone(self.case(events=[*self.events, other]))
+        self.assertIsNone(self.case(events=[*self.events, "no events or no uplinks"]))
+        self.assertIsNone(self.case(events=[]))
+        for name in ("packets", "uplinks"):
+            self.assertIsNone(self.case(**{name: ["x"]}))
+
+    def test_other_tokens(self):
+        """The orders of 00d15002 get another token: nothing explains the wrong event."""
+        lines = [line.replace("token=8959", "token=895a") if number > 22 else line
+                 for number, line in enumerate(self.text.splitlines())]  # fmt: skip
+        self.assertEqual("\n".join(lines).count("895a"), 4)
+        self.assertIsNone(self.case("\n".join(lines)))
+
+    def test_order_that_was_closed_before(self):
+        """The same token again, but the last answer of the first order was at the server long before."""
+        lines = self.text.splitlines()
+        far = [f"{float(line[:11]) + (5 if number > 22 else 0):11.6f}{line[11:]}" for number, line in enumerate(lines)]
+        self.assertIsNone(self.case("\n".join(far)))
+
+
 class Program(unittest.TestCase):
     """validate.py as a program, with a folder made from the reference capture at 380 ms."""
 
@@ -536,19 +585,22 @@ class Plan(unittest.TestCase):
             plan.plan(self.SMALL | {"gap_s": [1.2, 2.2]})
 
     def test_stored_list(self):
-        """The list in the repository is the output of the program."""
+        """The list in the repository is the output of the program. An older list has fewer columns: they
+        have the default values."""
         for name, content in plan.CAMPAIGNS.items():
             expected = [{key: str(value) for key, value in run.items()} for run in plan.plan(content)]
-            self.assertEqual(validate.read_csv(ROOT / f"bench/campaigns/{name}.csv"), expected)
+            stored = validate.read_csv(ROOT / f"bench/campaigns/{name}.csv")
+            self.assertEqual([plan.complete(run) for run in stored], expected)
 
 
 class Checks(unittest.TestCase):
     """A good run, and then one change for each check."""
 
-    RUN = {"run": "a", "delay_ms": "100", "loss_pct": "0", "rx1_delay_s": "1", "devices": "8", "uplinks": "50",
-           "gap_s": "2.2", "repetition": "1"}  # fmt: skip
+    RUN = plan.complete({"run": "a", "delay_ms": "100", "loss_pct": "0", "rx1_delay_s": "1", "devices": "8",
+                         "uplinks": "50", "gap_s": "2.2", "repetition": "1"})  # fmt: skip
     ENV = {"delay_ms": 100, "loss_pct": 0, "rx1_delay_s": 1, "uplinks": 50, "gap_s": 2.2, "round_trip_ms": {"avg": 200.7},
-           "modified": False}  # fmt: skip
+           "modified": False, "devices": 8, "region_delay_s": 1, "dedup_ms": 200, "rx2_sf": 12, "rx_window": 0,
+           "lead_time_ms": 42.5, "duration_s": None, "seed": None}  # fmt: skip
     LINE = {"uplinks": 50, "malformed": 0, "clock_spread_us": 4999, "overwritten": 0, "missed": 0, "lead_min_us": -10_000}
     SAME = {"packets": [], "uplinks": [], "events": []}
 
@@ -569,6 +621,7 @@ class Checks(unittest.TestCase):
             {"env": {"round_trip_ms": {"avg": 199.999}}}, {"env": {"round_trip_ms": {"avg": 203.001}}},
             {"env": {"delay_ms": 0, "round_trip_ms": {"avg": 200.7}}}, {"env": {"loss_pct": 1}},
             {"env": {"rx1_delay_s": 2}}, {"env": {"uplinks": 49}}, {"env": {"gap_s": 1.2}},
+            {"env": {"lead_time_ms": 32.5}}, {"env": {"devices": 7}}, {"env": {"duration_s": 60}}, {"env": {"rx_window": 2}},
             {"env": {"modified": True}}, {"line": {"overwritten": 1}}, {"line": {"missed": 1}},
         ]  # fmt: skip
         for change in changes:

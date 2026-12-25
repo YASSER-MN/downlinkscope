@@ -8,7 +8,8 @@ Usage: bench/run.sh campaign NAME [MAX_RUNS] (it calls this program)
   results/NAME/runs.csv       one line for each finished run
   results/NAME/failed/RUN-N/  files of an attempt that failed, with reason.txt
 
-A run is finished when its line is in runs.csv, and it is not measured again. The
+Before a run, settings.py gives the server the settings of the list. At the end the server has
+its default settings again. A run is finished when its line is in runs.csv, and it is not measured again. The
 folder of an attempt that failed or that was stopped is moved, never deleted.
 Exit code: 0 all the asked runs are finished, 1 a run failed 3 times, 2 an error. If 3
 runs one after the other failed 3 times, the campaign stops.
@@ -20,15 +21,18 @@ import json
 import math
 import os
 import pathlib
+import signal
 import statistics
 import subprocess
 import sys
 import time
 from collections.abc import Callable
 
+import settings
 from measures import number_columns, p2_samples_us, p_samples_us, read_csv, to_us
 from plan import FIELDS as PLAN_FIELDS
-from validate import check_run
+from plan import complete
+from validate import check_run, read_commands
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MAX_TRIES = 3
@@ -47,10 +51,21 @@ FIELDS = [
     *PLAN_FIELDS, "date", *CLASSES, *RADIO,
     *(f"{name}_{part}_ms" for name in ("p", "p2", "rx1_margin", "rx2_margin") for part in ("min", "5", "50", "95", "max")),
     "round_trip_min_ms", "round_trip_avg_ms", "round_trip_max_ms", *LEADS, "load_average", "commit", "modified", "tries",
+    # p comes from the orders of this window. The other two: number of orders with each delay and data rate.
+    "p_window", "seen_capture", "seen_mqtt",
 ]  # fmt: skip
 
 
 # --- One run --------------------------------------------------------------
+
+
+def settings_text(run: dict) -> str:
+    """The settings of a run that its command line does not have, as JSON: for run.sh, and for RUN.json."""
+    content: dict = {name: int(run[name]) for name in ("devices", *settings.DEFAULTS)}
+    content["lead_time_ms"] = float(run["lead_time_ms"])
+    content["duration_s"] = int(run["duration_s"]) if run["duration_s"] else None
+    content["seed"] = int(run["repetition"]) if run["duration_s"] else None
+    return json.dumps(content)
 
 
 def problems(run: dict, env: dict, line: dict, differences: dict[str, list[str]], n_open: int) -> list[str]:
@@ -58,9 +73,12 @@ def problems(run: dict, env: dict, line: dict, differences: dict[str, list[str]]
     found = [f"{name}: {len(texts)} differences, first: {texts[0]}" for name, texts in differences.items() if texts]
     if env["modified"]:
         found.append("the code had changes that are not committed")
-    for name in ("delay_ms", "loss_pct", "rx1_delay_s", "uplinks", "gap_s"):
+    for name in ("delay_ms", "loss_pct", "uplinks", "gap_s"):
         if float(env[name]) != float(run[name]):
             found.append(f"{name}: {env[name]}, and the list has {run[name]}")
+    for name, value in json.loads(settings_text(run)).items():
+        if env[name] != value:
+            found.append(f"{name}: {env[name]}, and the list has {value}")
     if line["uplinks"] != int(run["uplinks"]):
         found.append(f"the tool has {line['uplinks']} uplinks, and the list {run['uplinks']}")
     if n_open > 0:
@@ -80,8 +98,9 @@ def problems(run: dict, env: dict, line: dict, differences: dict[str, list[str]]
     return found
 
 
-def result_line(run: dict, env: dict, line: dict, tool: list[dict], tries: int) -> dict:
+def result_line(run: dict, env: dict, line: dict, tool: list[dict], tries: int, seen: dict[str, str]) -> dict:
     round_trip = to_us(str(env["round_trip_ms"]["avg"]))
+    p_window = 2 if run["rx_window"] == "2" else 1
 
     def margins(window: str) -> list[int]:
         return [to_us(row[f"{window}_margin_ms"]) for row in tool if row[f"{window}_margin_ms"]]
@@ -90,13 +109,14 @@ def result_line(run: dict, env: dict, line: dict, tool: list[dict], tries: int) 
         **{name: run[name] for name in PLAN_FIELDS},
         "date": env["date"],
         **{name: line[name] for name in (*CLASSES, *RADIO)},
-        **number_columns("p", p_samples_us(tool, round_trip)),
+        **number_columns("p", p_samples_us(tool, round_trip, p_window)),
         **number_columns("p2", p2_samples_us(tool, round_trip)),
         **number_columns("rx1_margin", margins("rx1")),
         **number_columns("rx2_margin", margins("rx2")),
         **{f"round_trip_{part}_ms": env["round_trip_ms"][part] for part in ("min", "avg", "max")},
         **{name: line[name] for name in LEADS},
         "load_average": env["load_average"], "commit": env["commit"], "modified": env["modified"], "tries": tries,
+        "p_window": p_window, **seen,
     }  # fmt: skip
 
 
@@ -136,19 +156,25 @@ def summary(rows: list[dict], part: int = 20) -> list[str]:
 def measure(run: dict, folder: pathlib.Path) -> None:
     """Measure with run.sh. Its messages go to RUN.log."""
     names = ("run", "delay_ms", "loss_pct", "uplinks", "gap_s", "devices")
-    command = [ROOT / "bench/run.sh", "one", os.path.relpath(folder, ROOT), *(run[name] for name in names)]
-    with (folder / f"{run['run']}.log").open("w", encoding="utf-8") as log:
-        subprocess.run(command, check=True, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, cwd=ROOT)
+    command = ["bench/run.sh", "one", os.path.relpath(folder, ROOT), *(run[name] for name in names), settings_text(run)]
+    settings.execute(command, folder / f"{run['run']}.log")
 
 
 def check(run: dict, folder: pathlib.Path, tries: int) -> tuple[dict, list[str]]:
     """The line of runs.csv, and the reasons why the run is not good."""
     base = folder / run["run"]
     env = json.loads(base.with_name(base.name + ".json").read_text(encoding="utf-8"))
-    line, differences = check_run(base, ROOT / "build/downlinkscope")
+    line, differences, details = check_run(base, ROOT / "build/downlinkscope")
     tool = read_csv(base.with_name(base.name + ".tool.csv"))
     n_open = sum(row["complete"] != "1" for row in tool)
-    return result_line(run, env, line, tool, tries), problems(run, env, line, differences, n_open)
+    orders = read_commands(details["events"])
+    seen = settings.seen(details["packets"], orders)
+    result = result_line(run, env, line, tool, tries, seen)
+    found = problems(run, env, line, differences, n_open)
+    found += settings.wrong_settings(run, details["packets"], orders, result["p_50_ms"])
+    if details["token_case"]:  # it replaces nothing: the run stays refused, with a clear first reason
+        found.insert(0, details["token_case"])
+    return result, found
 
 
 # --- All the runs ---------------------------------------------------------
@@ -182,6 +208,8 @@ class Campaign:
     def store(self, line: dict) -> None:
         path = self.folder / "runs.csv"
         is_new = not path.exists()
+        if not is_new and path.read_text(encoding="ascii").splitlines()[0] != ",".join(FIELDS):
+            raise ValueError(f"{path} has other columns: it belongs to an older version")
         with path.open("a", newline="", encoding="ascii") as handle:
             writer = csv.DictWriter(handle, FIELDS, lineterminator="\n")
             if is_new:
@@ -234,20 +262,32 @@ class Campaign:
         return failed
 
 
+def stop(number: int, _: object) -> None:
+    raise KeyboardInterrupt(f"signal {number}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Measure the runs of a campaign")
     parser.add_argument("name")
     parser.add_argument("max_runs", type=int, nargs="?", help="stop after this number of runs")
     args = parser.parse_args()
     try:
-        runs = read_csv(ROOT / "bench/campaigns" / f"{args.name}.csv")
+        runs = [complete(run) for run in read_csv(ROOT / "bench/campaigns" / f"{args.name}.csv")]
         if not runs or list(runs[0]) != PLAN_FIELDS or len({run["run"] for run in runs}) != len(runs):
             raise ValueError("wrong list of runs")
-        if any(run["rx1_delay_s"] != "1" for run in runs):
-            raise ValueError("only rx1_delay_s = 1 is possible now: it is a value of the device profile")
-        campaign = Campaign(runs, ROOT / "results" / args.name, measure, check)
-        failed = campaign.work(args.max_runs)
-    except (OSError, ValueError, KeyError) as exc:
+        server = settings.Server(ROOT / "results/server.json")
+
+        def prepare_and_measure(run: dict, folder: pathlib.Path) -> None:
+            server.prepare(run)
+            measure(run, folder)
+
+        campaign = Campaign(runs, ROOT / "results" / args.name, prepare_and_measure, check)
+        signal.signal(signal.SIGTERM, stop)
+        try:
+            failed = campaign.work(args.max_runs)
+        finally:  # also after an error, Ctrl-C or SIGTERM
+            server.restore()
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
         print(f"campaign.py: error: {exc}", file=sys.stderr)
         return 2
     print(f"{len(campaign.finished())} of {len(runs)} runs finished")

@@ -1,0 +1,334 @@
+#!/usr/bin/env python3
+"""test_settings.py - tests of the settings of the server and of the lists of runs, without the bench.
+
+Only the standard library is necessary.
+Usage: test_settings.py (from the root of the repository)
+"""
+
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "bench"))
+sys.dont_write_bytecode = True
+
+import campaign  # noqa: E402
+import plan  # noqa: E402
+import settings  # noqa: E402
+import validate  # noqa: E402
+
+PROGRAM = ROOT / os.environ.get("DLS_PROGRAM", "build/downlinkscope")
+VENV = ROOT / "bench/.venv/bin/python"
+DEFAULTS = settings.DEFAULTS
+RUN = {"rx1_delay_s": "1", "region_delay_s": "1", "dedup_ms": "200", "rx2_sf": "12", "rx_window": "0"}
+
+
+class Commands(unittest.TestCase):
+    def files(self, **changes):
+        """The variables of the only command."""
+        ((variables, command),) = settings.commands(DEFAULTS | changes, DEFAULTS)
+        self.assertEqual(command, ["bench/bench.sh", "up"])
+        return variables
+
+    def test_no_change(self):
+        self.assertEqual(settings.commands(DEFAULTS, DEFAULTS), [])
+        needed = DEFAULTS | {"rx_window": "2"}
+        self.assertEqual(settings.commands(needed, needed), [])
+
+    def test_each_value_of_the_files(self):
+        """Compose gets all the variables each time: a missing one would put its default value back."""
+        normal = {"DLS_REGION_RX1_DELAY": "1", "DLS_DEDUP_DELAY": "200ms", "DLS_RX_WINDOW": "0"}
+        self.assertEqual(self.files(region_delay_s="5"), normal | {"DLS_REGION_RX1_DELAY": "5"})
+        self.assertEqual(self.files(dedup_ms="50"), normal | {"DLS_DEDUP_DELAY": "50ms"})
+        for window in "12":
+            self.assertEqual(self.files(rx_window=window), normal | {"DLS_RX_WINDOW": window})
+
+    def test_each_value_of_the_devices(self):
+        """All the devices: ChirpStack copies the profile into the session only at the activation."""
+        for changes, delay, rate in (({"rx1_delay_s": "5"}, "5", "0"), ({"rx2_sf": "9"}, "1", "3")):
+            ((variables, command),) = settings.commands(DEFAULTS | changes, DEFAULTS)
+            self.assertEqual(variables, {})
+            self.assertEqual(command[1:], ["bench/provision.py", "--update", "--devices", "50", "--rx1-delay", delay,
+                                           "--rx2-dr", rate])  # fmt: skip
+
+    def test_not_known(self):
+        """Everything, and the server first: provision.py needs it."""
+        for last in (None, {}):
+            steps = settings.commands(DEFAULTS, last)
+            self.assertEqual([command[0] for _, command in steps], ["bench/bench.sh", "bench/.venv/bin/python"])
+
+    def test_files_of_the_server(self):
+        """Each variable has the old value as its default, and one file of ChirpStack uses it."""
+        folder = ROOT / "bench/chirpstack"
+        compose = (folder / "docker-compose.yml").read_text(encoding="utf-8")
+        files = [(folder / f"configuration/chirpstack/{name}.toml").read_text(encoding="utf-8")
+                 for name in ("region_eu868", "chirpstack")]  # fmt: skip
+        for name, (variable, form) in settings.IN_FILES.items():
+            self.assertIn(f"- {variable}=${{{variable}:-{form.format(DEFAULTS[name])}}}\n", compose)
+        self.assertRegex(files[0], r"\n +rx_window=\$DLS_RX_WINDOW\n")
+        self.assertRegex(files[0], r"\n +rx1_delay=\$DLS_REGION_RX1_DELAY\n")
+        self.assertRegex(files[1], r'\n +deduplication_delay="\$DLS_DEDUP_DELAY"\n')
+
+
+class Server(unittest.TestCase):
+    WARM = "bench/run.sh"
+
+    def setUp(self):
+        self.path = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())) / "results/server.json"
+        self.done = []
+        self.fail = None
+        self.server = self.new()
+
+    def new(self):
+        return settings.Server(self.path, self.execute)
+
+    def execute(self, step):
+        self.done.append(step[1][0] if step[1][0] != "bench/.venv/bin/python" else "provision")
+        if self.done[-1] == self.fail:
+            raise subprocess.CalledProcessError(1, step[1])
+
+    def take(self):
+        done, self.done = self.done, []
+        return done
+
+    def test_uplinks_that_do_not_count(self):
+        """After each change, and one time at the start of a campaign: the server can be new."""
+        self.server.apply(DEFAULTS)
+        self.take()
+        self.server.prepare(RUN)
+        self.assertEqual(self.take(), [self.WARM])
+        self.server.prepare(RUN)
+        self.assertEqual(self.take(), [])
+        self.server.prepare(RUN | {"rx_window": "2"})
+        self.assertEqual(self.take(), ["bench/bench.sh", self.WARM])
+        self.server.prepare(RUN | {"rx_window": "2", "rx1_delay_s": "5"})
+        self.assertEqual(self.take(), ["provision", self.WARM])
+        self.server = self.new()
+        self.server.prepare(RUN | {"rx_window": "2", "rx1_delay_s": "5"})
+        self.assertEqual(self.take(), [self.WARM])
+
+    def test_defaults_at_the_end(self):
+        self.server.prepare(RUN | {"rx_window": "2"})
+        self.take()
+        self.server.restore()
+        self.assertEqual(self.take(), ["bench/bench.sh"])
+        self.server.restore()
+        self.assertEqual(self.take(), [])
+        self.assertEqual(self.server.last(), DEFAULTS)
+
+    def test_command_that_fails(self):
+        """The settings are then not known, and the next attempt applies all of them."""
+        self.server.apply(DEFAULTS)
+        self.take()
+        self.fail = "provision"
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.server.prepare(RUN | {"rx1_delay_s": "5"})
+        self.assertIsNone(self.server.last())
+        self.take()
+        self.fail = None
+        self.server.prepare(RUN)
+        self.assertEqual(self.take(), ["bench/bench.sh", "provision", self.WARM])
+
+    def test_wrong_file(self):
+        self.path.parent.mkdir()
+        for text in ("", "[]", "{}", '{"rx_window": "0"}'):
+            self.path.write_text(text, encoding="ascii")
+            self.assertIsNone(self.server.last())
+
+
+class Seen(unittest.TestCase):
+    """The settings in a real run: 380 ms, R = 1 s, each order for RX1 refused, RX2 at SF12."""
+
+    BOTH = ((1, 7), (2, 12))
+
+    @classmethod
+    def setUpClass(cls):
+        command = [PROGRAM, "-v", "-r", ROOT / "tests/golden/smoke-d380.pcap"]
+        cls.text = subprocess.run(command, check=True, capture_output=True, text=True).stdout
+
+    def wrong(self, text=None, server=(BOTH,), p="341.000", **changes):
+        """The first words of each reason."""
+        found = settings.wrong_settings(RUN | changes, validate.read_verbose(text or self.text), list(server), p)
+        return [re.match(r"setting: ([a-z ]+)", reason)[1] for reason in found]
+
+    def without(self, *parts):
+        return "\n".join(line for line in self.text.splitlines() if not all(part in line for part in parts))
+
+    def test_good(self):
+        self.assertEqual(self.wrong(), [])
+        self.assertEqual(settings.seen(validate.read_verbose(self.text), [self.BOTH] * 10),
+                         {"seen_capture": "10 x 1 s SF7; 10 x 2 s SF12", "seen_mqtt": "10 x 1 s SF7 + 2 s SF12"})  # fmt: skip
+
+    def test_wrong_delay_of_the_device(self):
+        both = ((5, 7), (6, 12))
+        self.assertEqual(self.wrong(rx1_delay_s="5", region_delay_s="5"), ["orders of the capture", "orders of the server"])
+        self.assertEqual(self.wrong(server=[both]), ["orders of the server"])
+
+    def test_wrong_data_rate(self):
+        """At a small delay, no order goes to RX2: only the orders of the server show the data rate."""
+        self.assertEqual(self.wrong(rx2_sf="9"), ["orders of the capture", "orders of the server"])
+        self.assertEqual(self.wrong(self.without("PULL_RESP", "SF12"), rx2_sf="9"), ["orders of the server"])
+        self.assertEqual(self.wrong(self.text.replace("SF12BW125", "SF9BW125")), ["orders of the capture"])
+
+    def test_wrong_window(self):
+        rx1, rx2 = self.without("PULL_RESP", "SF12"), self.without("PULL_RESP", "SF7")
+        self.assertEqual(self.wrong(rx1, [((1, 7),)], rx_window="1"), [])
+        self.assertEqual(self.wrong(rx2, [((2, 12),)], rx_window="2"), [])
+        self.assertEqual(self.wrong(rx1, rx_window="1"), ["orders of the server"])
+        self.assertEqual(self.wrong(rx2, rx_window="1"), ["orders of the capture", "orders of the server"])
+        self.assertEqual(self.wrong(rx1, rx_window="2"), ["orders of the capture", "orders of the server"])
+        self.assertEqual(self.wrong(rx2, [((2, 12),)]), ["orders of the server"])
+
+    def test_one_wrong_order(self):
+        """The setting changed during the run."""
+        self.assertEqual(self.wrong(server=[self.BOTH] * 9 + [((1, 7),)]), ["orders of the server"])
+
+    def test_no_order(self):
+        self.assertEqual(self.wrong(self.without("PULL_RESP"), [], ""),
+                         ["orders of the capture", "orders of the server", "median of p"])  # fmt: skip
+
+    def test_time_of_the_server(self):
+        """p shows the waiting times: 300 to 400 ms, 4 s more (E9), 150 ms less (E10)."""
+        for changes, low, high in (({}, 300, 400), ({"dedup_ms": "50"}, 150, 250)):
+            for p, is_good in ((low - 1, False), (low, True), (high, True), (high + 1, False)):
+                self.assertEqual(self.wrong(p=str(p), **changes), [] if is_good else ["median of p"], (changes, p))
+        self.assertEqual(settings.p_range_ms(RUN | {"rx1_delay_s": "5"}), (4300, 4400))
+        self.assertEqual(settings.p_range_ms(RUN | {"rx1_delay_s": "5", "region_delay_s": "5"}), (300, 400))
+
+    def test_orders_of_the_server(self):
+        """The bytes that ChirpStack wrote for the three uplinks of data/token."""
+        text = (ROOT / "data/token/events.txt").read_text(encoding="ascii")
+        self.assertEqual(validate.read_commands(text), [self.BOTH] * 3)
+
+
+def published(name, column="delay_ms"):
+    return [float(row[column]) for row in validate.read_csv(ROOT / f"data/prediction-{name}.csv")]
+
+
+class Lists(unittest.TestCase):
+    COUNTS = {"e1": 230, "e2": 40, "e3": 30, "e4": 170, "e5": 140, "e7": 130, "e8": 30, "e9": 75, "e10": 135}
+
+    def runs(self, name):
+        return plan.plan(plan.CAMPAIGNS[name])
+
+    def values(self, name, *columns):
+        return {tuple(run[column] for column in columns) for run in self.runs(name)}
+
+    def test_numbers(self):
+        self.assertEqual({name: len(self.runs(name)) for name in self.COUNTS}, self.COUNTS)
+
+    def test_published_delays(self):
+        """e1 is a part of its prediction, which has steps of 1 ms near the second limit."""
+        for name in ("e4", "e5", "e7", "e9", "e10"):
+            self.assertEqual(sorted(delay for (delay,) in self.values(name, "delay_ms")), published(name), name)
+        self.assertLessEqual({delay for (delay,) in self.values("e1", "delay_ms")}, set(published("e1")))
+
+    def test_published_load(self):
+        """Each line of the prediction is in e3 or in e8, one time."""
+        columns = ("rx_window", "rx2_sf", "devices", "delay_ms")
+        rows = validate.read_csv(ROOT / "data/prediction-load.csv")
+        predicted = [tuple(int(row[column]) for column in columns) for row in rows]
+        self.assertEqual(sorted([*self.values("e3", *columns), *self.values("e8", *columns)]), sorted(predicted))
+        self.assertEqual({setting[:2] for setting in self.values("e3", *columns)}, {(0, 12)})
+
+    def test_settings(self):
+        """The settings of the server and of the gateway, one form for each campaign, but e8 has two."""
+        columns = ("rx1_delay_s", "region_delay_s", "dedup_ms", "rx2_sf", "rx_window", "lead_time_ms")
+        normal = (1, 1, 200, 12, 0, 42.5)
+        expected = {name: {normal} for name in ("e0", "e1", "e2", "e3", "pilot")} | {
+            "e4": {(5, 5, 200, 12, 0, 42.5)}, "e5": {(1, 1, 200, 12, 0, 32.5)}, "e7": {(1, 1, 200, 12, 2, 42.5)},
+            "e8": {(1, 1, 200, 12, 1, 42.5), (1, 1, 200, 9, 0, 42.5)}, "e9": {(5, 1, 200, 12, 0, 42.5)},
+            "e10": {(1, 1, 50, 12, 0, 42.5)},
+        }  # fmt: skip
+        self.assertEqual({name: self.values(name, *columns) for name in expected}, expected)
+
+    def test_traffic(self):
+        for name in ("e2", "e4", "e5", "e7", "e9", "e10"):
+            self.assertEqual(self.values(name, "devices", "uplinks", "gap_s", "duration_s"), {(8, 50, 2.2, "")}, name)
+        self.assertEqual(self.values("e3", "devices", "uplinks", "duration_s"), {(1, 15, 300), (10, 150, 300), (50, 750, 300)})
+        self.assertEqual(self.values("e2", "delay_ms", "loss_pct"), {(d, q) for d in (100, 380) for q in (0, 1, 5, 10)})
+
+    def test_old_names(self):
+        """A new column changes the name only if its value is not the default one."""
+        self.assertIn("d292-l0-R1-n8-01", {run["run"] for run in self.runs("e1")})
+        self.assertIn("d2300-l0-R5-n8-r5-01", {run["run"] for run in self.runs("e4")})
+        for name in plan.CAMPAIGNS:
+            for run in self.runs(name):
+                self.assertRegex(run["run"], r"^d\d[0-9a-zA-Z-]*-\d\d$")
+
+    def test_complete(self):
+        old = {"run": "a", "rx1_delay_s": "1"}
+        extra = {"region_delay_s": "1", "dedup_ms": "200", "rx2_sf": "12", "rx_window": "0", "lead_time_ms": "42.5",
+                 "duration_s": ""}  # fmt: skip
+        self.assertEqual(plan.complete(old), old | extra)
+        self.assertEqual(plan.complete(old | {"rx_window": "2"}), old | extra | {"rx_window": "2"})
+
+
+class Times(unittest.TestCase):
+    """The end of a run: after the last uplink, the gateway waits until each order arrived."""
+
+    LONGEST_P_MS = 800  # e0, e1 and data/validation: 760 ms
+
+    def drain(self, rx1_delay, delay):
+        command = ["bash", ROOT / "bench/run.sh", "drain", str(rx1_delay), str(delay)]
+        return float(subprocess.run(command, check=True, capture_output=True, text=True).stdout)
+
+    def test_each_list(self):
+        """The order for RX2 arrives 4 d + p after its uplink. e4 at 2400 ms: 9.94 s."""
+        cases = set()
+        for content in plan.CAMPAIGNS.values():
+            cases |= {(run["rx1_delay_s"], run["region_delay_s"], run["delay_ms"]) for run in plan.plan(content)}
+        largest = {}  # the largest delay decides
+        for rx1_delay, region_delay, delay in cases:
+            largest[rx1_delay, region_delay] = max(delay, largest.get((rx1_delay, region_delay), 0))
+        self.assertEqual(largest[5, 5], 2400)
+        for (rx1_delay, region_delay), delay in largest.items():
+            last_order = 4 * delay / 1000 + self.LONGEST_P_MS / 1000 + max(0, rx1_delay - region_delay)
+            for time in (last_order, rx1_delay + 1):
+                self.assertGreaterEqual(self.drain(rx1_delay, delay), time + 0.5, (rx1_delay, delay))
+
+
+class Columns(unittest.TestCase):
+    def test_p_from_the_other_window(self):
+        """With only RX2, p comes from the order for RX2, and the column p_window says it."""
+        row = {"rx1_arrival_ms": "", "rx1_margin_ms": "", "rx2_arrival_ms": "1341.000", "rx2_margin_ms": "616.500"}
+        env = {"round_trip_ms": {"min": 1000, "avg": 1000, "max": 1000}, "date": "x", "load_average": "", "commit": "",
+               "modified": False}  # fmt: skip
+        line = dict.fromkeys((*campaign.CLASSES, *campaign.RADIO, *campaign.LEADS), 0)
+        for window, expected in (("2", ("341.000", "2")), ("0", ("", "1"))):
+            run = plan.complete(dict.fromkeys(plan.FIELDS[:8], "1")) | {"rx_window": window}
+            result = campaign.result_line(run, env, line, [row], 1, {"seen_capture": "", "seen_mqtt": ""})
+            self.assertEqual((result["p_50_ms"], str(result["p_window"])), expected)
+            self.assertEqual(list(result), campaign.FIELDS)
+
+
+@unittest.skipUnless(VENV.exists(), "no Python environment of the bench")
+class Provision(unittest.TestCase):
+    def test_update(self):
+        """The profile gets the two values, and the request has the number of the existing profile."""
+        with tempfile.TemporaryDirectory() as folder:
+            command = [VENV, "-B", ROOT / "bench/provision.py", "--dry-run", "--update", "--rx1-delay", "5", "--rx2-dr", "3",
+                       "--devices", "2", "--devices-file", pathlib.Path(folder) / "devices.csv"]  # fmt: skip
+            text = subprocess.run(command, check=True, capture_output=True, text=True).stdout
+        part = text.split("--- UpdateDeviceProfileRequest\n")[1].split("\n---")[0]
+        for expected in ('id: "<profile-id>"', "abp_rx1_delay: 5", "abp_rx2_dr: 3", 'name: "dls-abp-class-a"'):
+            self.assertIn(expected, part)
+        self.assertNotIn("CreateDeviceProfileRequest", text)
+
+
+class Environment(unittest.TestCase):
+    def test_settings_of_a_run(self):
+        """run.sh gets the settings as one JSON text, for the file of the environment."""
+        run = plan.complete(dict.fromkeys(plan.FIELDS[:8], "1")) | {"rx_window": "2"}
+        content = json.loads(campaign.settings_text(run))
+        self.assertEqual((content["rx_window"], content["devices"], content["duration_s"]), (2, 1, None))
+
+
+if __name__ == "__main__":
+    unittest.main()

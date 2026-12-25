@@ -13,6 +13,9 @@
 #        bench/run.sh campaign NAME [MAX_RUNS]
 #             measure the runs of bench/campaigns/NAME.csv that are not finished,
 #             MAX_RUNS at the most (bench/campaign.py). Results: results/NAME/
+#        bench/run.sh wrong-setting
+#             test of the check: the server only uses RX2, and the run needs both
+#             windows. PASS if the campaign refuses the run
 #        bench/run.sh compare FOLDER
 #             only compare a folder of validate again. It needs no network
 #        bench/run.sh store FOLDER
@@ -36,9 +39,13 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 readonly PYTHON="bench/.venv/bin/python"
 readonly TOOL="build/downlinkscope"
-# Parameters of the tool: m of sx1302_hal, and R of the device profile.
-readonly LEAD_TIME_MS=42.5
-readonly RX1_DELAY_S=1
+# Parameters of the tool and of the gateway: m of sx1302_hal, and R of the device profile. The
+# function one changes them for a run of a campaign.
+LEAD_TIME_MS=42.5
+RX1_DELAY_S=1
+# Times of the uplinks: --count and --gap, or --duration and --seed. Empty: --count and --gap.
+RANDOM_TIMES=()
+SETTINGS="{}"
 # The root-owned copy needs no password (see bench/README.md).
 if [[ -x /usr/local/sbin/dls-netns ]]; then
     NETNS=(sudo -n /usr/local/sbin/dls-netns)
@@ -92,11 +99,11 @@ print_validation_env() {
     code_is_committed || modified=true
     print_env "$1" "$3" "$4" | jq --argjson loss_pct "$2" --argjson drain_s "$5" --arg rtt "$6" \
         --argjson m "${LEAD_TIME_MS}" --argjson r "${RX1_DELAY_S}" --argjson modified "${modified}" \
-        --arg tool "$("${TOOL}" --version)" --arg images "$(bench/bench.sh versions)" \
+        --argjson settings "${SETTINGS}" --arg tool "$("${TOOL}" --version)" --arg images "$(bench/bench.sh versions)" \
         '. + {modified: $modified, loss_pct: $loss_pct, drain_s: $drain_s,
               round_trip_ms: ($rtt | split("/") | map(tonumber)
                               | {min: .[0], avg: .[1], max: .[2], mdev: .[3]}),
-              lead_time_ms: $m, rx1_delay_s: $r, tool: $tool, images: ($images | split("\n"))}'
+              lead_time_ms: $m, rx1_delay_s: $r, tool: $tool, images: ($images | split("\n"))} + $settings'
 }
 
 CAPTURE_FILE=""
@@ -148,14 +155,25 @@ compare_live() {
     echo "live: the CSV file and the indicators are equal to those of the capture file: PASS"
 }
 
+# drain_s R DELAY: seconds from the last uplink to the end. The last window, then the longest exchange (the
+# order for RX2 arrives 4 d + p after its uplink), and 1 s.
+drain_s() {
+    awk -v r="$1" -v d="$2" 'BEGIN { print r + 1 + 4 * d / 1000 + 1 }'
+}
+
 # validate_run DIR DELAY LOSS COUNT GAP [NAME] [DEVICES]
 validate_run() {
     local base="$1/${6:-d$2-l$3}" drain seconds verified round_trip
     echo "--- delay $2 ms, loss $3 %, $4 uplinks, one each $5 s"
-    # After the last uplink: the last window, the longest exchange, 1 s.
-    drain="$(awk -v r="${RX1_DELAY_S}" -v d="$2" 'BEGIN { print r + 1 + 4 * d / 1000 + 1 }')"
+    local traffic=(--count "$4" --gap "$5") sending
+    sending="$(awk -v n="$4" -v g="$5" 'BEGIN { print n * g }')"
+    if [[ ${#RANDOM_TIMES[@]} -gt 0 ]]; then
+        traffic=(--duration "${RANDOM_TIMES[0]}" --seed "${RANDOM_TIMES[1]}")
+        sending="${RANDOM_TIMES[0]}"
+    fi
+    drain="$(drain_s "${RX1_DELAY_S}" "$2")"
     # Wait below, PULL_DATA up to 10 times, uplinks, drain, last PULL_ACK, reserve.
-    seconds="$(awk -v n="$4" -v g="$5" -v w="${drain}" 'BEGIN { printf "%d", 2 + 10 + n * g + 2 * w + 8 }')"
+    seconds="$(awk -v t="${sending}" -v w="${drain}" 'BEGIN { printf "%d", 2 + 10 + t + 2 * w + 8 }')"
 
     # The round trip is measured without loss. A wrong delay stops the script.
     "${NETNS[@]}" set --delay "$2" --loss 0
@@ -177,7 +195,8 @@ validate_run() {
     local capture=$! events="${EVENTS_PID}"
     sleep 2
     "${NETNS[@]}" exec "${PWD}/${PYTHON}" "${PWD}/bench/refsim.py" \
-        --count "$4" --gap "$5" --drain "${drain}" --devices "${7:-8}" --rx1-delay "${RX1_DELAY_S}" \
+        "${traffic[@]}" --drain "${drain}" --devices "${7:-8}" --rx1-delay "${RX1_DELAY_S}" \
+        --min-lead-us "$(awk -v m="${LEAD_TIME_MS}" 'BEGIN { print m * 1000 }')" \
         --log "${PWD}/${base}.gateway.csv" --packets "${PWD}/${base}.packets.csv" \
         --queue-log "${PWD}/${base}.gateway.log"
     kill -0 "${events}" 2>/dev/null || die "the client of the events stopped before the gateway"
@@ -267,10 +286,23 @@ predict() {
         --delays 0:1000:50 290:320:2 390:415:1 >"$1"
 }
 
-# one DIR NAME DELAY LOSS UPLINKS GAP DEVICES: one run of a campaign
+# one DIR NAME DELAY LOSS UPLINKS GAP DEVICES SETTINGS: one run of a campaign
+# SETTINGS: a JSON text from campaign.py. All its values go to the file of the environment.
 one() {
+    SETTINGS="$8"
+    LEAD_TIME_MS="$(jq -r .lead_time_ms <<<"$8")"
+    RX1_DELAY_S="$(jq -r .rx1_delay_s <<<"$8")"
+    read -r -a RANDOM_TIMES < <(jq -r 'if .duration_s then "\(.duration_s) \(.seed)" else "" end' <<<"$8") || true
     trap leave_network EXIT
     validate_run "$1" "$3" "$4" "$5" "$6" "$2" "$7"
+}
+
+# warm_up R: 10 uplinks that do not count, after a change of the server (bench/settings.py)
+warm_up() {
+    trap leave_network EXIT
+    "${NETNS[@]}" set --delay 0 --loss 0
+    "${NETNS[@]}" exec "${PWD}/${PYTHON}" "${PWD}/bench/refsim.py" --count 10 --gap 1.2 --devices 8 \
+        --rx1-delay "$1" --log /dev/null --queue-log /dev/null
 }
 
 # campaign NAME [MAX_RUNS]
@@ -292,7 +324,10 @@ campaign() {
 main() {
     case "${1:-}:$#" in
     predict:[3-9] | predict:[1-9][0-9]) predict "${@:2}" ;;
-    one:8) one "${@:2}" ;;
+    one:9) one "${@:2}" ;;
+    warm-up:2) warm_up "$2" ;;
+    drain:3) drain_s "$2" "$3" ;;
+    wrong-setting:1) require_build && python3 bench/wrong_setting.py ;;
     campaign:[23]) campaign "${@:2}" ;;
     server-log:3) bench/bench.sh log "${@:2}" ;;
     steps:[2-8]) python3 bench/steps.py "${@:2}" ;;
@@ -302,7 +337,7 @@ main() {
 
 scenario() {
     [[ $# -eq 1 || ($# -eq 2 && $1 =~ ^(validate|compare|store)$) ]] || {
-        sed -n '3,31p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '3,34p' "$0" | sed 's/^# \{0,1\}//'
         exit 2
     }
     if [[ $1 == compare || $1 == store ]]; then

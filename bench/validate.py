@@ -23,6 +23,7 @@ Only the standard library is necessary.
 """
 
 import argparse
+import collections
 import csv
 import itertools
 import json
@@ -65,12 +66,14 @@ def read_verbose(text: str) -> list[dict]:
     """The output of -v. A line without a token keeps its text, so it is a difference."""
     packets = []
     for line in text.splitlines():
-        match = re.fullmatch(r" *-?\d+\.\d{6} ([A-Z_]+) +\S+ > (\S+) token=([0-9a-f]{4})( .*)?", line)
+        match = re.fullmatch(r" *(-?\d+\.\d{6}) ([A-Z_]+) +\S+ > (\S+) token=([0-9a-f]{4})( .*)?", line)
         if match:
-            direction = SENT if match[2].endswith(":1700") else RECEIVED
-            packets.append({"direction": direction, "type": match[1], "token": match[3]})
+            direction = SENT if match[3].endswith(":1700") else RECEIVED
+            names = dict(re.findall(r"(\w+)=(\S+)", match[5] or ""))
+            packet = {"direction": direction, "type": match[2], "token": match[4]}
+            packets.append(packet | {"time_us": to_us(match[1] + "e3"), "fields": names})
         else:
-            packets.append({"direction": RECEIVED, "type": line.strip(), "token": ""})
+            packets.append({"direction": RECEIVED, "type": line.strip(), "token": "", "time_us": 0, "fields": {}})
     return packets
 
 
@@ -152,6 +155,19 @@ def read_command(content: bytes, rx1_delay_s: int) -> tuple[int, int, list[str]]
     if not isinstance(context, bytes) or len(context) != 4:
         raise ValueError("a context that is not a tmst")
     return one(content, 3), int.from_bytes(context, "big"), windows
+
+
+def read_commands(text: str) -> list[tuple[tuple[int, int], ...]]:
+    """The file of 'bench.sh events': for each downlink, (delay in s, spreading factor) of each order.
+    The server gives all its orders to the bridge at once, also those that the gateway never gets."""
+    found = []
+    for line in text.splitlines():
+        parts = line.split(" ")
+        if len(parts) == 3 and parts[1].endswith("/command/down"):
+            items = many(bytes.fromhex(parts[2]), 5)
+            # tx_info, then: timing, delay, delay, seconds. And: modulation, lora, spreading factor
+            found.append(tuple((one(item, 3, 6, 2, 1, 1), one(item, 3, 3, 3, 2)) for item in items))
+    return found
 
 
 def read_answer(content: bytes, windows: dict[int, list[str]]) -> tuple[int, str, dict[str, str]]:
@@ -301,10 +317,10 @@ def compare_events(
         wrong = [f"{name}: event '{text}', tool '{row[name]}'" for name, text in columns.items() if row[name] != text]
         if wrong:
             differences.append(f"uplink with tmst {orders[number]}: {'; '.join(wrong)}")
-    if len(answers) != len(answered):
-        differences.append(f"{len(answers)} answers for {len(answered)} uplinks")
-    if len(orders) != len(commanded):
-        differences.append(f"{len(orders)} downlinks for {len(commanded)} uplinks")
+    several = collections.Counter(orders[number] for number, _, _ in answers)
+    differences += [f"uplink with tmst {tmst}: {count} answers" for tmst, count in sorted(several.items()) if count > 1]
+    several = collections.Counter(orders.values())
+    differences += [f"uplink with tmst {tmst}: {count} downlinks" for tmst, count in sorted(several.items()) if count > 1]
     for tmst in sorted(commanded - uplinks.keys() - answered):
         differences.append(f"uplink with tmst {tmst}: ChirpStack sent an order, and the tool has no uplink")
     for tmst in sorted(with_order - commanded):
@@ -325,11 +341,50 @@ def compare_events(
     return differences
 
 
+def token_case(
+    packets: list[dict], differences: dict[str, list[str]], rx1_delay_s: int, round_trip_us: int
+) -> str | None:
+    """Do two open orders with one token explain all the differences? Then the gateway bridge gave the
+    answer of one order to the other one (fact F16), and the tool is not the cause. The run is
+    not good in each case. packets: from read_verbose(). The result: the reason, or None.
+
+    An order is open at the bridge until its last TX_ACK arrives there. The capture is at the gateway, so
+    the next order was sent before this moment if it comes less than one round trip after the TX_ACK."""
+    if not differences["events"] or any(found for name, found in differences.items() if name != "events"):
+        return None
+    wrong = set()
+    for text in differences["events"]:
+        match = re.match(r"uplink with tmst (\d+): ", text)
+        if match is None:
+            return None
+        wrong.add(int(match[1]))
+    names: dict[int, str] = {}  # tmst of an uplink: device and counter
+    open_orders: dict[str, dict[int, list[int]]] = {}  # token: {uplink: [first order, last order or answer]}
+    for packet in packets:
+        fields, token, time = packet["fields"], packet["token"], packet["time_us"]
+        if packet["type"] == "PUSH_DATA" and "addr" in fields:
+            names[int(fields["tmst"])] = f"{fields['addr']}/{fields['fcnt']}"
+        elif packet["type"] == "PULL_RESP" and fields.get("tmst", "none") != "none":
+            for delay in (rx1_delay_s, rx1_delay_s + 1):
+                uplink = (int(fields["tmst"]) - delay * 10**6) % 2**32
+                if uplink in names:
+                    open_orders.setdefault(token, {}).setdefault(uplink, [time, time])[1] = time
+        elif packet["type"] == "TX_ACK" and token in open_orders:
+            last = max(open_orders[token].values(), key=lambda times: times[1])
+            last[1] = time
+    for token, uplinks in open_orders.items():
+        for left, right in itertools.combinations(sorted(uplinks, key=lambda uplink: uplinks[uplink]), 2):
+            if wrong <= {left, right} and uplinks[right][0] - uplinks[left][1] < round_trip_us:
+                return f"token case (F16): the token {token} for {names[left]} and {names[right]}"
+    return None
+
+
 # --- One run --------------------------------------------------------------
 
 
-def check_run(base: pathlib.Path, program: pathlib.Path) -> tuple[dict, dict[str, list[str]]]:
-    """The line of validation.csv, and the differences of each comparison."""
+def check_run(base: pathlib.Path, program: pathlib.Path) -> tuple[dict, dict[str, list[str]], dict]:
+    """The line of validation.csv, the differences of each comparison, and the texts for the reason of a
+    refused run: the packets of the capture, the file of the events and the token case."""
 
     def file(suffix: str) -> pathlib.Path:
         return base.with_name(base.name + suffix)
@@ -337,11 +392,13 @@ def check_run(base: pathlib.Path, program: pathlib.Path) -> tuple[dict, dict[str
     env = json.loads(file(".json").read_text(encoding="utf-8"))
     gateway, tool = read_csv(file(".gateway.csv")), read_csv(file(".tool.csv"))
     verbose = subprocess.run([program, "-v", "-r", file(".pcap")], check=True, capture_output=True, text=True)
-    events = read_events(file(".events.txt").read_text(encoding="ascii"), env["rx1_delay_s"])
+    events_text = file(".events.txt").read_text(encoding="ascii")
+    events = read_events(events_text, env["rx1_delay_s"])
     log = read_csv(file(".packets.csv"))
+    packets = read_verbose(verbose.stdout)
 
     differences = {
-        "packets": compare_packets(log, read_verbose(verbose.stdout)),
+        "packets": compare_packets(log, packets),
         "uplinks": compare_uplinks(gateway, tool),
         "events": compare_events(events, tool, env["loss_pct"]),
     }
@@ -369,7 +426,11 @@ def check_run(base: pathlib.Path, program: pathlib.Path) -> tuple[dict, dict[str
         **number_columns("p", p_samples_us(tool, round_trip)),
         **number_columns("p2", p2_samples_us(tool, round_trip)),
     }  # fmt: skip
-    return line, differences
+    return line, differences, {
+        "packets": packets,
+        "events": events_text,
+        "token_case": token_case(packets, differences, env["rx1_delay_s"], round_trip),
+    }  # fmt: skip
 
 
 def table(lines: list[dict]) -> list[str]:
@@ -399,8 +460,10 @@ def main() -> int:
                 if path.name.removesuffix(suffix) not in names:
                     raise ValueError(f"{path} belongs to no .json file")
         for base in (path.with_suffix("") for path in files):
-            line, differences = check_run(base, args.tool.resolve())
+            line, differences, details = check_run(base, args.tool.resolve())
             lines.append(line)
+            if details["token_case"]:
+                print(f"{base.name}: {details['token_case']}")
             for name, found in differences.items():
                 if found:
                     failed = True
