@@ -45,7 +45,7 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 | `bench.sh` | starts and stops the ChirpStack containers |
 | `engine.sh` | private Docker Engine, only for WSL 2 with Docker Desktop |
 | `probe.py` | sends a Semtech `PULL_DATA` packet and waits for `PULL_ACK` |
-| `refsim.py` | reference gateway and devices in Python: first captures, and check of the C simulator |
+| `refsim.py` | simulated gateway and devices. The original queue of Semtech decides if an order is accepted |
 | `airtime.py` | time on air of an order (specification, section 9) |
 | `run.sh` | runs one scenario and stores its capture, its log and its environment in `results/` |
 | `validate.py` | compares the tool with the log of the gateway and with the events of ChirpStack |
@@ -119,12 +119,15 @@ make
 bench/run.sh validate 10            # a try with 10 uplinks for each run, 5 minutes
 bench/run.sh validate               # 7 runs of 200 uplinks, about 20 minutes
 bench/run.sh compare results/<time>-validate    # only the comparison, again
+bench/run.sh live                   # the tool captures itself, 100 uplinks, 2 minutes
+bench/run.sh compare data/validation            # the stored runs, without a bench
 ```
 
 At the end, `validate.py` compares the tool with two sources that do not use its
 code: the log of the reference gateway, and the events of ChirpStack on MQTT.
 Expected: "no difference" and exit code 0. It writes `validation.csv` in the
-folder.
+folder. `run.sh live` also compares the live output of the tool with its output for the
+file that it wrote. The file `.gateway.log` has the texts of the original queue.
 
 `model.py` calculates the losses for other delays from the measured runs. The
 median of the server time changes by about 5 ms between equal runs, so use many

@@ -17,11 +17,23 @@ import sys
 FIELDS = ["run", "delay_ms", "loss_pct", "rx1_delay_s", "devices", "uplinks", "gap_s", "repetition"]
 SEED = 20261224
 
-# Time p of the server, without losses of the network.
+# With a gap of 2.2 s, no order can meet a busy radio: an acknowledgement in RX2 needs 1.155 s.
 CAMPAIGNS = {
+    # Time p of the server, without losses of the network.
     "e0": {
         "delay_ms": [0, 100, 200], "loss_pct": [0], "rx1_delay_s": [1], "devices": [8], "uplinks": [50],
         "gap_s": [2.2], "repetitions": 20,
+    },
+    # A short test of all the steps before e1. It is not a result.
+    "pilot": {
+        "delay_ms": [0, 300, 350, 400, 450], "loss_pct": [0], "rx1_delay_s": [1], "devices": [8], "uplinks": [10],
+        "gap_s": [2.2], "repetitions": 1,
+    },
+    # Experiment E1. The fine steps are near the two predicted limits. All the delays are in one random
+    # order, so the coarse and the fine steps have the same conditions.
+    "e1": {
+        "delay_ms": sorted({*range(0, 1001, 50), *range(290, 321, 2), *range(392, 413, 2)}),
+        "loss_pct": [0], "rx1_delay_s": [1], "devices": [8], "uplinks": [50], "gap_s": [2.2], "repetitions": 5,
     },
 }  # fmt: skip
 

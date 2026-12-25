@@ -108,6 +108,85 @@ class Uplinks(unittest.TestCase):
         self.assertTrue(all(-5000 < value < 0 for value in differences), differences)
 
 
+class RadioMarks(unittest.TestCase):
+    """The end of each accepted order: the gateway looks 40 to 30 ms before the start, the tool uses 35 ms.
+    Each uplink here is 1 s before its start (RX1), and each frame is 1 s long."""
+
+    AIR = 1_000_000
+
+    def compare(self, *orders, first_tmst=2**32 - 1_500_000, late=()):
+        """orders: (start in us, the column radio of the log, radio_busy of the tool).
+        late: for each order, the time in us that its uplink needed to get to the capture."""
+        gateway, tool = [], []
+        for number, (start, radio, busy) in enumerate(orders):
+            captured = 7_000_000 + start + (late[number] if late else 0)
+            same = {"dev_addr": "00d15000", "f_cnt": str(number), "tmst": str((first_tmst + start) % 2**32)}
+            log = {"result": "RX1", "error_rx1": "NONE", "error_rx2": "", "radio": radio, "airtime_us": str(self.AIR)}
+            gateway.append(same | log | {"radio_busy": str(int(radio == "EMITTING"))})
+            seen = {"time_s": f"{captured // 10**6}.{captured % 10**6:06}", "radio_busy": str(busy), "complete": "1"}
+            tool.append(same | seen | {"class": "RX1", "rx1_answer": "NONE", "rx2_answer": ""})
+        found, boundary = validate.compare_radio(gateway, tool)
+        self.assertEqual(validate.compare_uplinks(gateway, tool), found)
+        return len(found), boundary
+
+    def test_each_side_of_the_limits(self):
+        """The first frame ends at 1 s. The second order starts later by the number of us in the table."""
+        for later, radio, busy, expected in (
+            (30_000, "EMITTING", 1, (0, 0)), (29_999, "SENT", 1, (1, 0)),  # the look is before the end
+            (30_000, "SENT", 1, (0, 1)), (34_999, "SENT", 1, (0, 1)), (34_999, "SENT", 0, (1, 0)),
+            (35_000, "SENT", 0, (0, 0)), (35_000, "SENT", 1, (1, 0)), (35_000, "EMITTING", 0, (0, 1)),
+            (39_999, "EMITTING", 0, (0, 1)), (40_000, "EMITTING", 0, (1, 0)), (40_000, "SENT", 0, (0, 0)),
+        ):  # fmt: skip
+            with self.subTest(later=later, radio=radio, busy=busy):
+                self.assertEqual(self.compare((0, "SENT", 0), (self.AIR + later, radio, busy)), expected)
+
+    def test_chain(self):
+        """The two sides differ for the second order. Then each one has another last frame, and the third
+        order is busy for only one of them. Both are correct, and both orders count."""
+        second, third = self.AIR + 37_000, 2 * self.AIR + 60_000
+        self.assertEqual(self.compare((0, "SENT", 0), (second, "EMITTING", 0), (third, "SENT", 1)), (0, 2))
+        self.assertEqual(self.compare((0, "SENT", 0), (second, "EMITTING", 0), (third, "SENT", 0)), (1, 1))
+        self.assertEqual(self.compare((0, "SENT", 0), (second, "EMITTING", 0), (third, "EMITTING", 1)), (1, 1))
+
+    def test_two_clocks(self):
+        """The tool knows only the time of the capture. The second uplink came to it 1.3 ms late: its
+        distance to the end of the first frame is 35.8 ms for the tool and 34.5 ms for the gateway."""
+        orders = (0, "SENT", 0), (self.AIR + 34_500, "SENT", 0)
+        self.assertEqual(self.compare(*orders, late=(0, 1_300)), (0, 0))
+        self.assertEqual(self.compare(*orders), (1, 0))
+        # The clock of the tool changes nothing for the gateway.
+        orders = (0, "SENT", 0), (self.AIR + 29_500, "SENT", 1)
+        self.assertEqual(self.compare(*orders, late=(0, 1_300)), (1, 0))
+
+    def test_first_order(self):
+        self.assertEqual(self.compare((0, "SENT", 0)), (0, 0))
+        self.assertEqual(self.compare((0, "EMITTING", 1)), (1, 0))
+
+    def test_other_ends(self):
+        """A lost order that the tool cannot see, and an accepted order without an end."""
+        for radio in ("OVERWRITTEN", "MISSED", ""):
+            self.assertEqual(self.compare((0, radio, 0))[0], 1, radio)
+
+    def test_order_of_the_starts(self):
+        """An order for RX2 starts after the order for RX1 of the next uplink."""
+        rows = [
+            {"tmst": "0", "result": "RX2", "radio": "EMITTING", "airtime_us": "1000000"},
+            {"tmst": "500000", "result": "RX1", "radio": "SENT", "airtime_us": "1000000"},
+        ]
+        tool = [
+            {"class": "RX2", "radio_busy": "1", "time_s": "0.000000"},
+            {"class": "RX1", "radio_busy": "0", "time_s": "0.500000"},
+        ]
+        self.assertEqual(validate.compare_radio(rows, tool), ([], 0))
+
+    def test_old_log(self):
+        """The log of an older gateway has no column radio: radio_busy is compared."""
+        row = {"result": "RX1", "radio_busy": "1"}
+        self.assertEqual(validate.radio_of(row), "EMITTING")
+        self.assertEqual(validate.radio_of(row | {"radio_busy": "0"}), "SENT")
+        self.assertEqual(validate.radio_of({"result": "LOST", "radio_busy": "0"}), "")
+
+
 class Numbers(unittest.TestCase):
     def test_lead(self):
         gateway = [{"lead_us_rx1": "-1000", "lead_us_rx2": "600000"}, {"lead_us_rx1": "", "lead_us_rx2": ""}]
@@ -360,6 +439,8 @@ class Program(unittest.TestCase):
         self.expect(0, "1 runs, 10 uplinks: no difference")
         line = validate.read_csv(self.folder / "validation.csv")[0]
         self.assertEqual((line["RX2"], line["events"], line["events_missing"], line["malformed"]), ("10", "10", "0", "0"))
+        names = ("radio_busy", "sent", "overwritten", "missed", "boundary")
+        self.assertEqual([line[name] for name in names], ["0", "10", "0", "0", "0"])
 
     def test_difference_in_the_packets(self):
         self.replace(".packets.csv", "sent,TX_ACK", "sent,PUSH_DATA")
@@ -421,6 +502,22 @@ class Plan(unittest.TestCase):
         orders = [[(run["delay_ms"], run["loss_pct"]) for run in runs[at : at + 6]] for at in range(0, 24, 6)]
         self.assertGreater(len({tuple(order) for order in orders}), 1)
 
+    def test_e1(self):
+        """46 delays, all in one random order in each of the 5 repetitions."""
+        runs = plan.plan(plan.CAMPAIGNS["e1"])
+        expected = sorted({*range(0, 1001, 50), *range(290, 321, 2), *range(392, 413, 2)})
+        self.assertEqual((len(expected), len(runs)), (46, 230))
+        for repetition in range(5):
+            part = [run["delay_ms"] for run in runs[46 * repetition : 46 * (repetition + 1)]]
+            self.assertEqual(sorted(part), expected)
+            self.assertNotEqual(part, expected)
+        self.assertEqual({(run["devices"], run["uplinks"], run["gap_s"], run["loss_pct"]) for run in runs}, {(8, 50, 2.2, 0)})
+
+    def test_pilot(self):
+        runs = plan.plan(plan.CAMPAIGNS["pilot"])
+        self.assertEqual(sorted(run["delay_ms"] for run in runs), [0, 300, 350, 400, 450])
+        self.assertEqual({run["uplinks"] for run in runs}, {10})
+
     def test_same_name(self):
         with self.assertRaises(ValueError):
             plan.plan(self.SMALL | {"gap_s": [1.2, 2.2]})
@@ -439,7 +536,7 @@ class Checks(unittest.TestCase):
            "gap_s": "2.2", "repetition": "1"}  # fmt: skip
     ENV = {"delay_ms": 100, "loss_pct": 0, "rx1_delay_s": 1, "uplinks": 50, "gap_s": 2.2, "round_trip_ms": {"avg": 200.7},
            "modified": False}  # fmt: skip
-    LINE = {"uplinks": 50, "malformed": 0, "clock_spread_us": 4999}
+    LINE = {"uplinks": 50, "malformed": 0, "clock_spread_us": 4999, "overwritten": 0, "missed": 0}
     SAME = {"packets": [], "uplinks": [], "events": []}
 
     def problems(self, env=None, line=None, differences=None, n_open=0):
@@ -459,7 +556,7 @@ class Checks(unittest.TestCase):
             {"env": {"round_trip_ms": {"avg": 199.999}}}, {"env": {"round_trip_ms": {"avg": 203.001}}},
             {"env": {"delay_ms": 0, "round_trip_ms": {"avg": 200.7}}}, {"env": {"loss_pct": 1}},
             {"env": {"rx1_delay_s": 2}}, {"env": {"uplinks": 49}}, {"env": {"gap_s": 1.2}},
-            {"env": {"modified": True}},
+            {"env": {"modified": True}}, {"line": {"overwritten": 1}}, {"line": {"missed": 1}},
         ]  # fmt: skip
         for change in changes:
             with self.subTest(change=change):
@@ -481,6 +578,13 @@ class Checks(unittest.TestCase):
                 "last minus first: 5.000, standard error 2.915",
             ],
         )
+
+    def test_summary_of_a_pilot(self):
+        """One run for each delay has no standard error. One run alone has no standard deviation."""
+        rows = [{"date": str(n), "delay_ms": str(100 * n), "p_50_ms": f"{340 + n}.000"} for n in range(3)]
+        line = "medians of p in ms: 3 runs, lowest 340.000, highest 342.000, mean 341.000, standard deviation 1.000"
+        self.assertEqual(campaign.summary(rows), [line])
+        self.assertEqual(campaign.summary(rows[:1]), ["medians of p in ms: 1 runs, 340.000"])
 
     def test_malformed_count(self):
         text = "downlinkscope: 46 datagrams, 0 malformed; 20 packets, 0 malformed\n"

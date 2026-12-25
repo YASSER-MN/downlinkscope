@@ -8,7 +8,10 @@ Usage: validate.py results/<time>-validate [--tool build/downlinkscope]
      datagrams are two sequences: their common order is not defined to the
      microsecond.
   B  uplinks: the log of the gateway and the CSV file of the tool have the same
-     uplinks in the same order, with the same class, answers and radio_busy.
+     uplinks in the same order, with the same class, answers and radio_busy. If a frame
+     ends 40 to 30 ms before the start of an order, the two can decide differently, and
+     both are correct: the column boundary counts these orders (specification, section 9).
+     An order with the end OVERWRITTEN or MISSED, or without an end, is a difference.
   C  events: the class and the two answers that ChirpStack gets from the gateway
      bridge are those of the tool. ChirpStack and the bridge are the work of other people.
   D  numbers without a verdict: clocks, p and p2.
@@ -49,6 +52,9 @@ STATUSES = [
     "GPS_UNLOCKED", "QUEUE_FULL", "INTERNAL_ERROR", "DUTY_CYCLE_OVERFLOW",
 ]  # fmt: skip
 OK = 1
+# Before the start of an order: the first and the last moment when the gateway can take it from its
+# queue (sx1302_hal, a look each 10 ms), and the moment that the tool uses.
+FIRST_LOOK_US, LAST_LOOK_US, TOOL_LOOK_US = 40_000, 30_000, 35_000
 
 # --- Files ----------------------------------------------------------------
 
@@ -207,22 +213,65 @@ def compare_packets(log: list[dict], shown: list[dict]) -> list[str]:
 # Column of the gateway, column of the tool.
 COLUMNS = [
     ("dev_addr", "dev_addr"), ("f_cnt", "f_cnt"), ("tmst", "tmst"), ("result", "class"),
-    ("error_rx1", "rx1_answer"), ("error_rx2", "rx2_answer"), ("radio_busy", "radio_busy"),
+    ("error_rx1", "rx1_answer"), ("error_rx2", "rx2_answer"),
 ]  # fmt: skip
+
+
+def radio_of(row: dict) -> str:
+    """The end of the accepted order. The older logs have only radio_busy."""
+    if "radio" in row:
+        return row["radio"]
+    if row["result"] not in ("RX1", "RX2"):
+        return ""
+    return "EMITTING" if row["radio_busy"] == "1" else "SENT"
+
+
+def compare_radio(gateway: list[dict], tool: list[dict]) -> tuple[list[str], int]:
+    """Each side is checked with its own last frame and its own clock: tmst for the gateway, and the
+    time of the capture for the tool. The differences, and the number of orders where both sides are
+    correct and not equal. An order for RX2 starts 1 s later than one for RX1."""
+    orders = []  # start for the gateway, start for the tool, number, airtime, radio, busy
+    ticks = 0
+    for number, (left, right) in enumerate(zip(gateway, tool, strict=False), 1):
+        if number > 1:
+            ticks += (int(left["tmst"]) - int(gateway[number - 2]["tmst"])) % 2**32
+        if left["result"] in ("RX1", "RX2") and left["result"] == right["class"]:
+            window = 1_000_000 if left["result"] == "RX2" else 0
+            starts = ticks + window, to_us(right["time_s"] + "e3") + window
+            orders.append((*starts, number, int(left["airtime_us"]), left["radio"], right["radio_busy"] == "1"))
+    wrong = {}  # number of the uplink: the first reason
+    end = -math.inf  # of the last frame that this side transmitted
+    for start, _, number, airtime, radio, _ in sorted(orders):
+        possible = {"EMITTING": end > start - FIRST_LOOK_US, "SENT": end <= start - LAST_LOOK_US}
+        if not possible.get(radio, False):
+            wrong[number] = f"uplink {number}: radio: log '{radio}', and its last frame ends {end - start} us after the start"
+        if radio == "SENT":
+            end = start + airtime
+    end = -math.inf
+    for _, start, number, airtime, _, busy in sorted(orders, key=lambda order: order[1]):
+        if busy != (end > start - TOOL_LOOK_US):
+            text = f"uplink {number}: radio_busy: tool {busy}, and its last frame ends {end - start} us after the start"
+            wrong.setdefault(number, text)
+        if not busy:
+            end = start + airtime
+    boundary = sum(number not in wrong and busy != (radio == "EMITTING") for _, _, number, _, radio, busy in orders)
+    return [wrong[number] for number in sorted(wrong)], boundary
 
 
 def compare_uplinks(gateway: list[dict], tool: list[dict]) -> list[str]:
     differences = [] if gateway and tool else ["no uplinks"]
+    has_radio = bool(gateway) and "radio" in gateway[0]
     for number, (left, right) in enumerate(itertools.zip_longest(gateway, tool), 1):
         if left is None or right is None:
             differences.append(f"uplink {number}: log {left}, tool {right}")
             continue
-        wrong = [f"{b}: log '{left[a]}', tool '{right[b]}'" for a, b in COLUMNS if left[a] != right[b]]
+        columns = COLUMNS if has_radio else [*COLUMNS, ("radio_busy", "radio_busy")]
+        wrong = [f"{b}: log '{left[a]}', tool '{right[b]}'" for a, b in columns if left[a] != right[b]]
         if right["complete"] != "1":
             wrong.append(f"complete: tool '{right['complete']}', and the capture has a datagram after the last window")
         if wrong:
             differences.append(f"uplink {number}: {'; '.join(wrong)}\n    log  {left}\n    tool {right}")
-    return differences
+    return differences + (compare_radio(gateway, tool)[0] if has_radio else [])
 
 
 def compare_events(
@@ -297,6 +346,7 @@ def check_run(base: pathlib.Path, program: pathlib.Path) -> tuple[dict, dict[str
 
     round_trip = to_us(str(env["round_trip_ms"]["avg"]))
     classes = [row["class"] for row in tool]
+    ends = [radio_of(row) for row in gateway]
     differences_of_lead = lead_differences_us(gateway, tool)
     leads = five_numbers(differences_of_lead) if differences_of_lead else [""] * 5
     line = {
@@ -305,6 +355,8 @@ def check_run(base: pathlib.Path, program: pathlib.Path) -> tuple[dict, dict[str
         "events_missing": sum(row["class"] != "NO_ORDER" for row in tool) - len(events[1]),
         **{name: classes.count(name) for name in ("RX1", "RX2", "LOST", "NO_ORDER")},
         "radio_busy": sum(row["radio_busy"] == "1" for row in tool),
+        **{name.lower(): ends.count(name) for name in ("SENT", "OVERWRITTEN", "MISSED")},
+        "boundary": compare_radio(gateway, tool)[1] if gateway and "radio" in gateway[0] else 0,
         **{f"differences_{name}": len(found) for name, found in differences.items()},
         "malformed": malformed_count(verbose.stderr),
         "round_trip_ms": f"{round_trip / 1000:.3f}",

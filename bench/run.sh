@@ -7,6 +7,8 @@
 #   validate  7 runs of UPLINKS uplinks (default 200) with delays from 0 to
 #             500 ms and losses of 0 and 10 %. bench/validate.py compares the
 #             tool with the log of the gateway and with the events of ChirpStack
+#   live      100 uplinks at 306 ms. The tool itself captures, and its output is
+#             compared with the output for the file that it writes (T8, T14)
 #
 #        bench/run.sh campaign NAME [MAX_RUNS]
 #             measure the runs of bench/campaigns/NAME.csv that are not finished,
@@ -14,7 +16,8 @@
 #        bench/run.sh compare FOLDER
 #             only compare a folder of validate again. It needs no network
 #        bench/run.sh store FOLDER
-#             copy the measured values, without the captures, to data/
+#             copy the measured values to data/. With the captures for validate
+#             and live, without them for the others
 #        bench/run.sh predict FILE FOLDER... [OPTION...]
 #             write the prediction from the runs in the folders (bench/model.py)
 #        bench/run.sh server-log FILE SINCE
@@ -22,8 +25,8 @@
 #        bench/run.sh steps FILE [--from TIME] [--to TIME] [--csv FILE]
 #             time of each step of the server, from this log (bench/steps.py)
 #
-# Before: 'netns.sh up', 'bench.sh up', 'provision.py --devices 8', and 'make'
-# for validate.
+# Before: 'netns.sh up', 'bench.sh up', 'provision.py --devices 8', 'make' and
+# 'make bench-lib'.
 # Result: results/<UTC time>-<scenario>/ with the capture, the logs and the
 # environment of each run.
 
@@ -48,6 +51,11 @@ die() {
     exit 1
 }
 
+# The tool and the queue of the gateway must come from the current source.
+require_build() {
+    make -q all bench-lib >/dev/null 2>&1 || die "the build is old or missing: run 'make' and 'make bench-lib' first"
+}
+
 # print_env DELAY COUNT GAP
 print_env() {
     jq -n --arg commit "$(git rev-parse HEAD)" --arg date "$(date -u +%FT%TZ)" \
@@ -68,16 +76,20 @@ measure() {
     local capture=$!
     sleep 1
     "${NETNS[@]}" exec "${PWD}/${PYTHON}" "${PWD}/bench/refsim.py" \
-        --count "$3" --gap "$4" --log "${PWD}/${base}.csv"
+        --count "$3" --gap "$4" --log "${PWD}/${base}.csv" --queue-log "${PWD}/${base}.gateway.log"
     wait "${capture}"
+}
+
+# Only the code counts: the journal can change during a campaign.
+code_is_committed() {
+    git diff --quiet HEAD -- bench src include third_party Makefile
 }
 
 # print_validation_env DELAY LOSS COUNT GAP DRAIN ROUND_TRIP
 # ROUND_TRIP: the four numbers of ping, "min/avg/max/mdev"
 print_validation_env() {
     local modified=false
-    # Only the code counts: the journal can change during a campaign.
-    git diff --quiet HEAD -- bench src include third_party Makefile || modified=true
+    code_is_committed || modified=true
     print_env "$1" "$3" "$4" | jq --argjson loss_pct "$2" --argjson drain_s "$5" --arg rtt "$6" \
         --argjson m "${LEAD_TIME_MS}" --argjson r "${RX1_DELAY_S}" --argjson modified "${modified}" \
         --arg tool "$("${TOOL}" --version)" --arg images "$(bench/bench.sh versions)" \
@@ -89,11 +101,13 @@ print_validation_env() {
 
 CAPTURE_FILE=""
 EVENTS_PID=""
+# The program that captures: tcpdump, or the tool itself in the scenario live.
+LISTENER="tcpdump"
 
 # Stop the capture and the events of the current run, if they still work. Only the
-# tcpdump of this file: it gave up its root rights, so this user can stop it.
+# program with this file: it has no root rights, so this user can stop it.
 stop_listeners() {
-    [[ -z ${CAPTURE_FILE} ]] || pkill -INT -u "$(id -u)" -f "^tcpdump .*${CAPTURE_FILE}" || true
+    [[ -z ${CAPTURE_FILE} ]] || pkill -INT -u "$(id -u)" -f "^${LISTENER} .*${CAPTURE_FILE}" || true
     # The client has its own process group, because docker is a child of bench.sh.
     [[ -z ${EVENTS_PID} ]] || kill -- "-${EVENTS_PID}" 2>/dev/null || true
     CAPTURE_FILE=""
@@ -104,6 +118,22 @@ stop_listeners() {
 leave_network() {
     stop_listeners
     "${NETNS[@]}" set --delay 0 --loss 0
+}
+
+# capture_live BASE SECONDS: the tool captures, and writes its CSV file and its indicators at the end.
+capture_live() {
+    "${NETNS[@]}" live timeout --signal=INT "$2" "${LISTENER}" -i gw0 -w "${CAPTURE_FILE}" \
+        -o "${PWD}/$1.live.csv" -s -m "${LEAD_TIME_MS}" -R "${RX1_DELAY_S}" \
+        >"$1.live.summary.txt" 2>"$1.live.last.txt"
+}
+
+# compare_live BASE: the live output and the output for the file of -w
+compare_live() {
+    cat "$1.live.last.txt"
+    [[ $(cat "$1.live.last.txt") == *"; 0 dropped by the kernel" ]] || die "live: packets are lost"
+    cmp "$1.live.csv" "$1.tool.csv" || die "live: the two CSV files are different"
+    cmp "$1.live.summary.txt" "$1.summary.txt" || die "live: the two texts are different"
+    echo "live: the CSV file and the indicators are equal to those of the capture file: PASS"
 }
 
 # validate_run DIR DELAY LOSS COUNT GAP [NAME] [DEVICES]
@@ -126,12 +156,17 @@ validate_run() {
     setsid bench/bench.sh events "${base}.events.txt" "${seconds}" &
     EVENTS_PID=$!
     CAPTURE_FILE="${PWD}/${base}.pcap"
-    "${NETNS[@]}" capture "${CAPTURE_FILE}" "${seconds}" &
+    if [[ ${LISTENER} == tcpdump ]]; then
+        "${NETNS[@]}" capture "${CAPTURE_FILE}" "${seconds}" &
+    else
+        capture_live "${base}" "${seconds}" &
+    fi
     local capture=$! events="${EVENTS_PID}"
     sleep 2
     "${NETNS[@]}" exec "${PWD}/${PYTHON}" "${PWD}/bench/refsim.py" \
-        --count "$4" --gap "$5" --drain "${drain}" --devices "${7:-8}" \
-        --log "${PWD}/${base}.gateway.csv" --packets "${PWD}/${base}.packets.csv"
+        --count "$4" --gap "$5" --drain "${drain}" --devices "${7:-8}" --rx1-delay "${RX1_DELAY_S}" \
+        --log "${PWD}/${base}.gateway.csv" --packets "${PWD}/${base}.packets.csv" \
+        --queue-log "${PWD}/${base}.gateway.log"
     kill -0 "${events}" 2>/dev/null || die "the client of the events stopped before the gateway"
     # tcpdump can keep a datagram for 1 s before it writes it. With a wait of 0.5 s, 9
     # of 29 attempts at 0 ms lost the last two. If the stop fails, the capture ends alone.
@@ -145,7 +180,7 @@ validate_run() {
 
 # scenario_validate DIR COUNT
 scenario_validate() {
-    [[ -x ${TOOL} ]] || die "no ${TOOL}: run 'make' first"
+    require_build
     trap leave_network EXIT
     # 306 and 402 ms are near the limits of RX1 and of RX2: two classes in one run.
     # With a gap of 0.7 s, orders meet a busy radio.
@@ -158,11 +193,20 @@ scenario_validate() {
     validate_run "$1" 360 10 "$2" 0.7
 }
 
+# scenario_live DIR: 306 ms is near the limit of RX1, so the run has two classes.
+scenario_live() {
+    require_build
+    trap leave_network EXIT
+    LISTENER="${PWD}/${TOOL}"
+    validate_run "$1" 306 0 100 0.7
+    compare_live "$1/d306-l0"
+}
+
 # Why does the time p of the server change? The settings go forward and then back,
 # so a slow change with the time, the gap and the delay have different effects.
 # scenario_server_time DIR
 scenario_server_time() {
-    [[ -x ${TOOL} ]] || die "no ${TOOL}: run 'make' first"
+    require_build
     trap leave_network EXIT
     validate_run "$1" 0 0 100 1.2 1-d0-g1.2
     validate_run "$1" 0 0 100 0.7 2-d0-g0.7
@@ -172,12 +216,15 @@ scenario_server_time() {
     validate_run "$1" 0 0 100 1.2 6-d0-g1.2
 }
 
-# store DIR: copy the measured values, without the captures, to data/
+# store DIR: copy the measured values to data/
 store() {
     case "$1" in
-    *-validate | *-validate/)
-        mkdir -p data/validation
-        cp -- "$1"/validation.csv "$1"/*.json "$1"/*.tool.csv "$1"/*.gateway.csv data/validation/
+    *-validate | *-validate/ | *-live | *-live/)
+        # All the files: anybody can then repeat 'run.sh compare' without a bench.
+        local folder=data/validation
+        [[ $1 != *-live && $1 != *-live/ ]] || folder=data/live
+        mkdir -p "${folder}"
+        cp -- "$1"/* "${folder}/"
         ;;
     *-server-time | *-server-time/)
         mkdir -p data/server-time
@@ -192,7 +239,7 @@ store() {
         cp -- "$1"/runs.csv "${target}/"
         cp -- "$1"/d*/*.json "$1"/d*/*.tool.csv "$1"/d*/*.gateway.csv "${target}/runs/"
         ;;
-    *) die "not a folder of validate, of server-time or of a campaign: $1" ;;
+    *) die "not a folder of validate, of live, of server-time or of a campaign: $1" ;;
     esac
 }
 
@@ -216,7 +263,7 @@ one() {
 # campaign NAME [MAX_RUNS]
 campaign() {
     [[ $1 =~ ^[a-z0-9]+$ ]] || die "wrong name of a campaign: $1"
-    [[ -x ${TOOL} ]] || die "no ${TOOL}: run 'make' first"
+    require_build
     if [[ ! -e bench/campaigns/$1.csv ]]; then
         local list
         list="$(python3 bench/plan.py "$1")" || die "no campaign with the name $1"
@@ -224,6 +271,8 @@ campaign() {
         printf '%s\n' "${list}" >"bench/campaigns/$1.csv"
         echo "created bench/campaigns/$1.csv"
     fi
+    # campaign.py refuses each run of a changed code, but only after its measurement.
+    [[ ${2:-} == 0 ]] || code_is_committed || die "the code has changes that are not committed"
     exec python3 bench/campaign.py "$@"
 }
 
@@ -240,7 +289,7 @@ main() {
 
 scenario() {
     [[ $# -eq 1 || ($# -eq 2 && $1 =~ ^(validate|compare|store)$) ]] || {
-        sed -n '3,28p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '3,31p' "$0" | sed 's/^# \{0,1\}//'
         exit 2
     }
     if [[ $1 == compare || $1 == store ]]; then
@@ -264,6 +313,11 @@ scenario() {
     validate)
         mkdir -p "${dir}"
         scenario_validate "${dir}" "${count}"
+        compare "${dir}"
+        ;;
+    live)
+        mkdir -p "${dir}"
+        scenario_live "${dir}"
         compare "${dir}"
         ;;
     server-time)

@@ -34,10 +34,15 @@ MAX_TRIES = 3
 MAX_CLOCK_SPREAD_US = 5000
 MAX_EXTRA_ROUND_TRIP_US = 3000
 CLASSES = ("RX1", "RX2", "LOST", "NO_ORDER")
+# radio_busy: from the tool. The others: from the log of the gateway, and its comparison with the tool.
+RADIO = ("radio_busy", "sent", "overwritten", "missed", "boundary")
+# Lead time of the gateway minus lead time of the tool. A large negative value: the program of the
+# gateway was slow. No limit refuses a run, but the value is there for the analysis.
+LEADS = ("lead_min_us", "lead_50_us")
 FIELDS = [
-    *PLAN_FIELDS, "date", *CLASSES, "radio_busy",
+    *PLAN_FIELDS, "date", *CLASSES, *RADIO,
     *(f"{name}_{part}_ms" for name in ("p", "p2", "rx1_margin", "rx2_margin") for part in ("min", "5", "50", "95", "max")),
-    "round_trip_min_ms", "round_trip_avg_ms", "round_trip_max_ms", "load_average", "commit", "modified", "tries",
+    "round_trip_min_ms", "round_trip_avg_ms", "round_trip_max_ms", *LEADS, "load_average", "commit", "modified", "tries",
 ]  # fmt: skip
 
 
@@ -61,6 +66,9 @@ def problems(run: dict, env: dict, line: dict, differences: dict[str, list[str]]
         found.append(f"round trip: {extra} us more than two delays")
     if line["malformed"] != 0:
         found.append(f"{line['malformed']} malformed datagrams or packets")
+    for name in ("overwritten", "missed"):
+        if line[name] != 0:
+            found.append(f"{line[name]} orders with the end {name.upper()}")
     if line["clock_spread_us"] >= MAX_CLOCK_SPREAD_US:
         found.append(f"the clocks moved by {line['clock_spread_us']} us")
     return found
@@ -75,21 +83,25 @@ def result_line(run: dict, env: dict, line: dict, tool: list[dict], tries: int) 
     return {
         **{name: run[name] for name in PLAN_FIELDS},
         "date": env["date"],
-        **{name: line[name] for name in (*CLASSES, "radio_busy")},
+        **{name: line[name] for name in (*CLASSES, *RADIO)},
         **number_columns("p", p_samples_us(tool, round_trip)),
         **number_columns("p2", p2_samples_us(tool, round_trip)),
         **number_columns("rx1_margin", margins("rx1")),
         **number_columns("rx2_margin", margins("rx2")),
         **{f"round_trip_{part}_ms": env["round_trip_ms"][part] for part in ("min", "avg", "max")},
+        **{name: line[name] for name in LEADS},
         "load_average": env["load_average"], "commit": env["commit"], "modified": env["modified"], "tries": tries,
     }  # fmt: skip
 
 
 def summary(rows: list[dict], part: int = 20) -> list[str]:
     """Does p change with the delay, or with the time? The values are the medians of the
-    runs. The standard error is the standard deviation divided by the root of the number."""
+    runs. The standard error is the standard deviation divided by the root of the number, so
+    a comparison needs two runs or more in each group."""
     rows = sorted(rows, key=lambda row: row["date"])
     values = [float(row["p_50_ms"]) for row in rows]
+    if len(values) == 1:
+        return [f"medians of p in ms: 1 runs, {values[0]:.3f}"]
     lines = [
         f"medians of p in ms: {len(values)} runs, lowest {min(values):.3f}, highest {max(values):.3f}, "
         f"mean {statistics.mean(values):.3f}, standard deviation {statistics.stdev(values):.3f}"
@@ -106,10 +118,12 @@ def summary(rows: list[dict], part: int = 20) -> list[str]:
 
     delays = sorted({int(row["delay_ms"]) for row in rows})
     by_delay = {delay: [float(row["p_50_ms"]) for row in rows if int(row["delay_ms"]) == delay] for delay in delays}
-    compare(
-        [(f"delay {delay} ms", group) for delay, group in by_delay.items()], f"{delays[-1]} ms minus {delays[0]} ms"
-    )
-    compare([(f"first {part} runs", values[:part]), (f"last {part} runs", values[-part:])], "last minus first")
+    if min(len(group) for group in by_delay.values()) > 1:
+        compare(
+            [(f"delay {delay} ms", group) for delay, group in by_delay.items()], f"{delays[-1]} ms minus {delays[0]} ms"
+        )
+    if len(values) >= 2 * part:
+        compare([(f"first {part} runs", values[:part]), (f"last {part} runs", values[-part:])], "last minus first")
     return lines
 
 

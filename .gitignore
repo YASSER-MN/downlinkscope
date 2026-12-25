@@ -15,6 +15,9 @@ compile_commands.json
 *.pcapng
 # Reference captures of the tests are small and stay in the repository
 !/tests/golden/*.pcap
+# The captures of the validation: the comparison can be repeated without a bench
+!/data/validation/*.pcap
+!/data/live/*.pcap
 
 # Python
 __pycache__/
