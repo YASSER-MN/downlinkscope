@@ -10,7 +10,8 @@ Usage: bench/run.sh campaign NAME [MAX_RUNS] (it calls this program)
 
 A run is finished when its line is in runs.csv, and it is not measured again. The
 folder of an attempt that failed or that was stopped is moved, never deleted.
-Exit code: 0 all the asked runs are finished, 1 a run failed 3 times, 2 an error.
+Exit code: 0 all the asked runs are finished, 1 a run failed 3 times, 2 an error. If 3
+runs one after the other failed 3 times, the campaign stops.
 """
 
 import argparse
@@ -31,6 +32,7 @@ from validate import check_run
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MAX_TRIES = 3
+MAX_FAILED_RUNS = 3  # one after the other: then the campaign stops, because nobody looks at night
 MAX_CLOCK_SPREAD_US = 5000
 MAX_EXTRA_ROUND_TRIP_US = 3000
 # Fixed before e1, from 67 stored runs (bench/README.md): the largest wait was 3.5 ms.
@@ -212,6 +214,7 @@ class Campaign:
                 self.put_aside(run["run"], "stopped before its end")
         todo = [run for run in self.runs if run["run"] not in finished][:max_runs]
         failed = []
+        in_a_row = 0
         start = time.monotonic()
         for number, run in enumerate(todo, 1):
             for attempt in range(1, MAX_TRIES + 1):
@@ -224,6 +227,10 @@ class Campaign:
             left = (time.monotonic() - start) / number * (len(todo) - number) / 60
             result = f"p {line['p_50_ms']} ms" if line is not None else "FAILED"
             print(f"{number}/{len(todo)} {run['run']}: {result}, about {left:.0f} min left", flush=True)
+            in_a_row = in_a_row + 1 if line is None else 0
+            if in_a_row == MAX_FAILED_RUNS:
+                print(f"stop: {in_a_row} runs one after the other failed all their attempts", flush=True)
+                break
         return failed
 
 

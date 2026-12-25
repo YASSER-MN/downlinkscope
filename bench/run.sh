@@ -120,6 +120,18 @@ leave_network() {
     "${NETNS[@]}" set --delay 0 --loss 0
 }
 
+# wait_for_events FILE: until the client of the events has its first line, 10 s at the most. With a
+# fixed wait of 2 s, one of 231 attempts of e1 lost the first order.
+wait_for_events() {
+    local i
+    for i in {1..100}; do
+        [[ ! -s $1 ]] || return 0
+        kill -0 "${EVENTS_PID}" 2>/dev/null || die "the client of the events stopped at its start"
+        sleep 0.1
+    done
+    die "the client of the events is not ready after $((i / 10)) s"
+}
+
 # capture_live BASE SECONDS: the tool captures, and writes its CSV file and its indicators at the end.
 capture_live() {
     "${NETNS[@]}" live timeout --signal=INT "$2" "${LISTENER}" -i gw0 -w "${CAPTURE_FILE}" \
@@ -153,8 +165,9 @@ validate_run() {
     "${NETNS[@]}" set --loss "$3"
     print_validation_env "$2" "$3" "$4" "$5" "${drain}" "${round_trip}" >"${base}.json"
 
-    setsid bench/bench.sh events "${base}.events.txt" "${seconds}" &
+    setsid bench/bench.sh events "${base}.events.txt" "$((seconds + 10))" &
     EVENTS_PID=$!
+    wait_for_events "${base}.events.txt"
     CAPTURE_FILE="${PWD}/${base}.pcap"
     if [[ ${LISTENER} == tcpdump ]]; then
         "${NETNS[@]}" capture "${CAPTURE_FILE}" "${seconds}" &

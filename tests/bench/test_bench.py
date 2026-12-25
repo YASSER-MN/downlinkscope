@@ -390,6 +390,19 @@ class Events(unittest.TestCase):
     def test_no_event_is_not_equal(self):
         self.assertTrue(self.compare("", rows=[], loss=True))
 
+    def test_first_line_of_the_broker(self):
+        """The client asks for this topic last, so the line shows that it gets all the events. It is not an event."""
+        ready = "1766600000.000000000 $SYS/broker/version 6d6f73717569\n"
+        self.assertEqual(validate.read_events(ready + self.TEXT, 1), validate.read_events(self.TEXT, 1))
+        self.assertTrue(self.compare(ready, rows=[]))
+
+    def test_event_client_is_ready(self):
+        """bench.sh asks for the topic of the broker after the two others, and run.sh waits for the first line."""
+        script = (ROOT / "bench/bench.sh").read_text(encoding="utf-8")
+        places = [script.index(topic) for topic in ("/command/down'", "/event/ack'", "'$SYS/broker/version'")]
+        self.assertEqual(places, sorted(places))
+        self.assertIn("wait_for_events", (ROOT / "bench/run.sh").read_text(encoding="utf-8"))
+
 
 class Program(unittest.TestCase):
     """validate.py as a program, with a folder made from the reference capture at 380 ms."""
@@ -666,6 +679,21 @@ class Restart(unittest.TestCase):
         self.assertEqual(self.work(), [])
         self.assertEqual(self.tries(), {"a": "1", "c": "1", "b": "4"})
         self.assertEqual(sorted(path.name for path in (self.folder / "failed").iterdir()), ["b-1", "b-2", "b-3"])
+
+    def test_three_failed_runs_stop_the_campaign(self):
+        """Three runs one after the other without a good attempt: the cause is not chance."""
+        self.bad = dict.fromkeys("bcd", 9)
+        self.assertEqual(self.work("abcde"), ["b", "c", "d"])
+        self.assertEqual(self.measured, list("abbbcccddd"))
+        self.assertIn("stop: 3 runs one after the other failed", self.output)
+        self.bad = {}
+        self.assertEqual(self.work("abcde"), [])
+
+    def test_failed_runs_with_a_good_one_between(self):
+        self.bad = dict.fromkeys("abde", 9)
+        self.assertEqual(self.work("abcdef"), list("abde"))
+        self.assertEqual(self.measured, list("aaabbbcdddeeef"))
+        self.assertNotIn("stop", self.output)
 
     def test_error_of_the_measurement(self):
         self.bad = {"a": "error"}

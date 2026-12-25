@@ -52,6 +52,8 @@ STATUSES = [
     "GPS_UNLOCKED", "QUEUE_FULL", "INTERNAL_ERROR", "DUTY_CYCLE_OVERFLOW",
 ]  # fmt: skip
 OK = 1
+# Not an event: the broker sends it when the client is ready (bench.sh events).
+READY_TOPIC = "$SYS/broker/version"
 # Before the start of an order: the first and the last moment when the gateway can take it from its
 # queue (sx1302_hal, a look each 10 ms), and the moment that the tool uses.
 FIRST_LOOK_US, LAST_LOOK_US, TOOL_LOOK_US = 40_000, 30_000, 35_000
@@ -179,6 +181,8 @@ def read_events(text: str, rx1_delay_s: int) -> tuple[dict[int, int], list[tuple
         parts = line.split(" ")
         if len(parts) != 3:
             raise ValueError(f"events: not three parts: '{line}'")
+        if parts[1] == READY_TOPIC:
+            continue
         content = bytes.fromhex(parts[2])
         if parts[1].endswith("/command/down"):
             number, tmst, windows_of_order = read_command(content, rx1_delay_s)

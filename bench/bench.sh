@@ -142,8 +142,11 @@ cmd_events() {
     [[ $# -eq 2 && $2 =~ ^[1-9][0-9]*$ ]] || die "usage: events FILE SECONDS"
     require_env
     local rc=0
+    # The broker sends its version at once to a new client. This topic is the last one, so
+    # the first line of the file shows that the client gets all the events from now on.
+    # shellcheck disable=SC2016  # $SYS is a topic, not a variable
     compose exec -T mosquitto mosquitto_sub -W "$2" -F '%U %t %x' \
-        -t 'eu868/gateway/+/command/down' -t 'eu868/gateway/+/event/ack' >"$1" || rc=$?
+        -t 'eu868/gateway/+/command/down' -t 'eu868/gateway/+/event/ack' -t '$SYS/broker/version' >"$1" || rc=$?
     # 27: the time is over, which is the normal end.
     [[ ${rc} -eq 27 ]] || die "mosquitto_sub failed (exit ${rc})"
 }
