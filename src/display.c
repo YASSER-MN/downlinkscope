@@ -1,5 +1,5 @@
 /*
- * display.c - the text of the option -v, and the counters of the last line.
+ * display.c - the text of the options -v and -a, and the counters of the last line.
  *
  * Every text that comes from the network goes through write_quoted(): a
  * message must not control the terminal.
@@ -10,6 +10,8 @@
 
 #include <arpa/inet.h>
 #include <inttypes.h>
+
+#define TIME_TEXT 32
 
 /* --- One packet --------------------------------------------------------- */
 
@@ -111,15 +113,30 @@ static void write_packet(FILE *out, bool is_order, const struct dls_packet *pack
 
 /* --- Parts of a line ---------------------------------------------------- */
 
-/* The time after the first datagram, on 11 characters. It can be negative. */
-static void write_time(const struct dls_display *display, int64_t time_us)
+/* The time after the first datagram. It can be negative. */
+static const char *time_after_first(char *text, const struct dls_display *display, int64_t time_us)
 {
     int64_t since = time_us - display->first_us;
     uint64_t size = since < 0 ? 0 - (uint64_t)since : (uint64_t)since;
-    char text[32];
-    snprintf(text, sizeof text, "%s%" PRIu64 ".%06" PRIu64, since < 0 ? "-" : "", size / 1000000,
+    snprintf(text, TIME_TEXT, "%s%" PRIu64 ".%06" PRIu64, since < 0 ? "-" : "", size / 1000000,
              size % 1000000);
-    fprintf(display->out, "%11s", text);
+    return text;
+}
+
+/* The same, on 11 characters. */
+static void write_time(FILE *out, const struct dls_display *display, int64_t time_us)
+{
+    char text[TIME_TEXT];
+    fprintf(out, "%11s", time_after_first(text, display, time_us));
+}
+
+/* " gw=0123456789abcdef" */
+static void write_gateway(FILE *out, const uint8_t *eui)
+{
+    fputs(" gw=", out);
+    for (size_t i = 0; i < 8; i++) {
+        fprintf(out, "%02x", eui[i]);
+    }
 }
 
 static void write_endpoint(FILE *out, uint8_t ip_version, const uint8_t *address, uint16_t port)
@@ -147,10 +164,7 @@ static void write_token(FILE *out, const struct dls_semtech_msg *msg)
 {
     fprintf(out, " token=%02x%02x", msg->token[0], msg->token[1]);
     if (msg->type == DLS_PUSH_DATA || msg->type == DLS_PULL_DATA || msg->type == DLS_TX_ACK) {
-        fputs(" gw=", out);
-        for (size_t i = 0; i < sizeof msg->eui; i++) {
-            fprintf(out, "%02x", msg->eui[i]);
-        }
+        write_gateway(out, msg->eui);
     }
 }
 
@@ -191,6 +205,46 @@ static void write_tx_ack(FILE *out, const struct dls_semtech_msg *msg)
     }
 }
 
+/* --- Alarms ------------------------------------------------------------- */
+
+static void write_alarm_start(const struct dls_display *display, int64_t time_us, const char *name,
+                              const uint8_t *gateway)
+{
+    write_time(display->alarm_out, display, time_us);
+    fprintf(display->alarm_out, " ALARM %s", name);
+    write_gateway(display->alarm_out, gateway);
+}
+
+/* A correct packet of a PUSH_DATA. */
+static void check_alarm(const struct dls_display *display, int64_t time_us, const uint8_t *gateway,
+                        const struct dls_lorawan_frame *frame)
+{
+    struct dls_alarm alarm = dls_alarms_frame(display->alarms, time_us, gateway, frame);
+    if (alarm.kind == DLS_ALARM_REPLAY) {
+        char first[TIME_TEXT];
+        write_alarm_start(display, time_us, "REPLAY", gateway);
+        fprintf(display->alarm_out, " addr=%08" PRIx32 " fcnt=%u first=%s newest=%u\n",
+                alarm.dev_addr, alarm.f_cnt, time_after_first(first, display, alarm.first_us),
+                alarm.newest_f_cnt);
+    } else if (alarm.kind == DLS_ALARM_JOIN_BURST) {
+        write_alarm_start(display, time_us, "JOIN_BURST", gateway);
+        fprintf(display->alarm_out, " joins=%d window=%" PRId64 "s\n", DLS_BURST_JOINS,
+                DLS_BURST_US / 1000000);
+    }
+}
+
+void dls_display_tx_time(const struct dls_display *display, const struct dls_txtime *txtime)
+{
+    for (size_t i = 0; i < txtime->n_alarms; i++) {
+        const struct dls_tx_alarm *alarm = &txtime->alarms[i];
+        int64_t used_ms = (alarm->used_us + 500) / 1000;
+        write_alarm_start(display, alarm->time_us, "TX_TIME", alarm->gateway);
+        fprintf(display->alarm_out, " band=%s used=%" PRId64 ".%03" PRId64 "s limit=%" PRId64 "s\n",
+                dls_band_name(alarm->band), used_ms / 1000, used_ms % 1000,
+                dls_band_limit_us(alarm->band) / 1000000);
+    }
+}
+
 /* --- Datagrams ---------------------------------------------------------- */
 
 static void count_datagram(struct dls_display *display, int64_t time_us)
@@ -208,7 +262,7 @@ void dls_display_bad_frame(struct dls_display *display, int64_t time_us,
     count_datagram(display, time_us);
     display->bad_frames[status]++;
     if (display->out != NULL) {
-        write_time(display, time_us);
+        write_time(display->out, display, time_us);
         fprintf(display->out, " MALFORMED error=%s bytes=%zu\n", dls_datagram_status_name(status),
                 captured);
     }
@@ -223,7 +277,7 @@ static void write_message_start(const struct dls_display *display, int64_t time_
         [DLS_PUSH_DATA] = "PUSH_DATA", [DLS_PUSH_ACK] = "PUSH_ACK", [DLS_PULL_DATA] = "PULL_DATA",
         [DLS_PULL_RESP] = "PULL_RESP", [DLS_PULL_ACK] = "PULL_ACK", [DLS_TX_ACK] = "TX_ACK",
     };
-    write_time(display, time_us);
+    write_time(display->out, display, time_us);
     write_head(display->out, names[msg->type], datagram);
     write_token(display->out, msg);
 }
@@ -243,6 +297,10 @@ static void show_packets(struct dls_display *display, int64_t time_us,
             write_packet(display->out, msg->type == DLS_PULL_RESP, &msg->packets[i], error, &frame);
             fputc('\n', display->out);
         }
+        if (display->alarms != NULL && msg->type == DLS_PUSH_DATA && error == DLS_PACKET_NO_ERROR &&
+            msg->packets[i].crc >= 0) {
+            check_alarm(display, time_us, msg->eui, &frame);
+        }
     }
 }
 
@@ -254,7 +312,7 @@ void dls_display_message(struct dls_display *display, int64_t time_us,
     if (status != DLS_SEMTECH_OK) {
         display->bad_messages[status]++;
         if (display->out != NULL) {
-            write_time(display, time_us);
+            write_time(display->out, display, time_us);
             write_head(display->out, "MALFORMED", datagram);
             fprintf(display->out, " error=%s bytes=%zu\n", dls_semtech_status_name(status),
                     datagram->content_len);

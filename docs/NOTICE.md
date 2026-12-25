@@ -68,6 +68,7 @@ sudo setcap cap_net_raw+ep build/downlinkscope       # pour toujours, sans sudo 
 | `-v` | écrire une ligne pour chaque paquet décodé |
 | `-s` | écrire les indicateurs à la fin |
 | `-d` | écrire le temps de la liaison et celui du serveur, pour chaque passerelle |
+| `-a` | écrire une ligne pour chaque alarme : trame répétée, rafale de demandes, temps d'émission trop long |
 | `-o FICHIER` | écrire un fichier CSV, une ligne pour chaque message montant |
 | `-R SECONDES` | délai de la fenêtre RX1, de 1 à 15 (défaut : 1) |
 | `-m MS` | temps dont la passerelle a besoin avant une émission (défaut : 42.5) |
@@ -123,6 +124,46 @@ Une passerelle envoie un rapport toutes les 30 secondes, avec le nombre de paque
 (`txnb`). S'il y en a deux ou plus, `-s` ajoute un tableau : les réponses acceptées, les réponses
 émises, et la différence. Une différence positive montre des réponses que le serveur croit parties, et
 que l'antenne n'a jamais émises.
+
+### Alarmes
+
+`-a` écrit une ligne pour chaque signe qui demande l'attention de l'administrateur. Avec `-v`, la ligne
+vient juste après celle du paquet. Les lignes `TX_TIME` viennent à la fin.
+
+```
+ 106.750000 ALARM REPLAY gw=d15c000000000002 addr=00d15001 fcnt=4 first=41.200000 newest=9
+ 212.000000 ALARM JOIN_BURST gw=d15c000000000002 joins=10 window=10s
+3600.107000 ALARM TX_TIME gw=d15c000000000002 band=869.4-869.65 used=360.382s limit=360s
+```
+
+Le protocole Semtech UDP ne vérifie pas l'identité de la passerelle. Tout programme qui atteint le port
+UDP du serveur peut donc lui envoyer une trame déjà capturée, ou beaucoup de demandes de connexion. Les
+deux premières alarmes montrent ces cas.
+
+| Alarme | Signification | Que faire |
+|---|---|---|
+| `REPLAY` | une trame ancienne du capteur `addr` est revenue, après une trame plus récente. `first` est l'heure de sa première arrivée | comparer l'adresse IP de la source (`-v`) avec celle de la passerelle, et limiter l'accès au port UDP 1700 |
+| `JOIN_BURST` | dix demandes de connexion (`JOIN_REQUEST`) en moins de 10 s par la même passerelle | chercher une coupure de courant récente. Sinon, vérifier la source comme pour `REPLAY` |
+| `TX_TIME` | en une heure, la passerelle a émis plus longtemps que la limite légale de la bande : 1 % ou 10 % du temps | réduire le nombre de messages confirmés, ou le facteur d'étalement (SF) des réponses |
+
+Une alarme n'est pas toujours une attaque :
+
+- Un capteur sans réponse répète sa trame la plus récente. C'est normal, et l'outil n'écrit rien.
+- Après une coupure de courant, beaucoup de capteurs se connectent en même temps.
+- Si les liaisons de deux passerelles ont des délais très différents, une copie en retard peut donner un
+  faux `REPLAY`.
+- La loi permet un temps plus long à une passerelle qui écoute avant d'émettre (LBT). La capture ne le montre pas.
+
+Avec `-s`, les dernières lignes donnent le nombre d'alarmes et le plus long temps d'émission en une heure,
+pour chaque bande :
+
+```
+Alarms: REPLAY 1, JOIN_BURST 0, TX_TIME 0
+Highest transmit time in one hour
+  865.0-868.0 MHz      0.000 s of  36 s
+  868.0-868.6 MHz     30.912 s of  36 s
+  869.4-869.65 MHz   213.688 s of 360 s
+```
 
 ### Le fichier CSV
 
@@ -271,4 +312,4 @@ serveur du banc d'essai, 341 ms, avec le même délai dans chaque sens :
   capteur l'a reçue.
 
 La définition exacte de chaque sortie est dans `docs/spec/SPEC.md` (sections 8 à
-11, et 13). Le banc d'essai a sa propre notice : `bench/README.md`.
+13). Le banc d'essai a sa propre notice : `bench/README.md`.

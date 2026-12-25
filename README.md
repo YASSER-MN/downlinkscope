@@ -59,6 +59,7 @@ sudo build/downlinkscope -i gw0 -v          # capture on an interface, stop with
 sudo build/downlinkscope -i gw0 -w FILE -v  # the same, and store the packets in FILE
 build/downlinkscope -r FILE -s -o FILE.csv  # indicators, and one CSV line for each uplink
 build/downlinkscope -r FILE -d              # round trip of the link, time of the server
+build/downlinkscope -r FILE -a              # repeated frames, bursts of joins, transmit time
 ```
 
 Without `sudo`, give the right to capture one time:
@@ -167,12 +168,26 @@ The round trip is 762 ms, and the limit for RX1 is 618 ms: each answer goes to R
 gateways receive the frames, two more lines say how many lost answers would be in time through
 another gateway. Section 13 of `docs/spec/SPEC.md` defines the calculation and its limits.
 
+### Alarms
+
+The Semtech UDP protocol does not authenticate the gateway. `-a` writes one line for each of these signs:
+
+| Alarm | Sign |
+|---|---|
+| `REPLAY` | an older frame of a device comes again. A device that gets no answer repeats only its newest frame, and this gives no alarm |
+| `JOIN_BURST` | 10 join requests through one gateway in less than 10 s |
+| `TX_TIME` | in one hour, the gateway transmitted longer than the law permits in this band (36 s or 360 s) |
+
+An alarm is not always an attack: after a power cut, many devices join at the same time. With `-s`, the last
+lines give the number of alarms and the highest transmit time of each band. Section 12 of
+`docs/spec/SPEC.md` defines the rules and their limits.
+
 Limits:
 
 - An uplink that two gateways receive gives two lines, one for each gateway. One of them has the
   class `COPY`, and the indicators count the frame one time.
 - The program keeps all the uplinks and orders in memory until the end, only
-  with `-o`, `-s` or `-d`.
+  with `-o`, `-s`, `-d` or `-a`.
 - With a wrong `-R`, each order searches all the uplinks of the last 35.8
   minutes: 300 000 uplinks need 34 s, and 7 s with the correct value.
 - The filter `udp port 1700` reads the captured bytes. If another program

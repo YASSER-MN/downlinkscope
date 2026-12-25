@@ -464,6 +464,35 @@ static void test_copy_not_confirmed(void)
     expect_part("  NO_ORDER                     0      - %\n\nAnswers");
 }
 
+/* The example of section 12. The highest values are rounded to milliseconds. */
+static void test_report_alarms(void)
+{
+    struct dls_alarms alarms = {.replays = 1};
+    struct dls_txtime txtime = {.highest_us = {0, 30911500, 213688499}};
+    char *block = NULL;
+    size_t size = 0;
+    FILE *out = open_memstream(&block, &size);
+    TEST_ASSERT_NOT_NULL(out);
+    dls_report_alarms(&alarms, &txtime, out);
+    alarms = (struct dls_alarms){.bursts = 23};
+    txtime = (struct dls_txtime){.n_alarms = 4, .highest_us = {3600000000, 1, 0}};
+    dls_report_alarms(&alarms, &txtime, out);
+    int closed = fclose(out);
+    TEST_ASSERT_EQUAL_INT(0, closed);
+    TEST_ASSERT_EQUAL_STRING("\nAlarms: REPLAY 1, JOIN_BURST 0, TX_TIME 0\n"
+                             "Highest transmit time in one hour\n"
+                             "  865.0-868.0 MHz      0.000 s of  36 s\n"
+                             "  868.0-868.6 MHz     30.912 s of  36 s\n"
+                             "  869.4-869.65 MHz   213.688 s of 360 s\n"
+                             "\nAlarms: REPLAY 0, JOIN_BURST 23, TX_TIME 4\n"
+                             "Highest transmit time in one hour\n"
+                             "  865.0-868.0 MHz   3600.000 s of  36 s\n"
+                             "  868.0-868.6 MHz      0.000 s of  36 s\n"
+                             "  869.4-869.65 MHz     0.000 s of 360 s\n",
+                             block);
+    free(block);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -488,5 +517,6 @@ int main(void)
     RUN_TEST(test_copy_csv);
     RUN_TEST(test_copy_summary);
     RUN_TEST(test_copy_not_confirmed);
+    RUN_TEST(test_report_alarms);
     return UNITY_END();
 }

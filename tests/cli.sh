@@ -476,6 +476,73 @@ mv "${work}/out" "${work}/zero.txt"
 run 0 -s -d -r "${work}/zero"
 cmp "${work}/zero.txt" "${work}/out" || die "-d writes a text without an uplink"
 
+# -a: two frames, then the first one again (an alarm), then the second one (normal). Its order needs
+# 184 bits at 5 bits each second: 36.8 s on air, above the limit of 36 s.
+python3 -B - "${golden}" >"${work}/alarms" <<'END'
+import struct
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import make_samples as samples
+
+
+def uplink(counter):
+    packet = samples.changed(samples.UPLINK, **samples.payload(f"80 0050d100 00 {counter:02x}00 01 a1b2c3d4"))
+    return samples.ipv4(samples.semtech(samples.PUSH_DATA, {"rxpk": [packet]}))
+
+
+order = samples.ipv4(samples.semtech(samples.PULL_RESP, {"txpk": samples.changed(samples.ORDER, modu="FSK", datr=5)}), to_server=False)
+frames = [(0, uplink(4)), (1, uplink(5)), (2, uplink(4)), (3, uplink(5)), (3.1, order), (3.2, samples.ipv4(samples.semtech(samples.TX_ACK)))]
+data = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 262144, samples.RAW)
+for time, frame in frames:
+    data += struct.pack("<IIII", samples.START + int(time), round(time % 1 * 1e6), len(frame), len(frame)) + frame
+sys.stdout.buffer.write(data)
+END
+cat >"${work}/replay_line" <<'END'
+   2.000000 ALARM REPLAY gw=d15c000000000001 addr=00d15000 fcnt=4 first=0.000000 newest=5
+END
+cat >"${work}/time_line" <<'END'
+  40.800000 ALARM TX_TIME gw=d15c000000000001 band=868.0-868.6 used=36.800s limit=36s
+END
+cat >"${work}/alarm_end" <<'END'
+
+Alarms: REPLAY 1, JOIN_BURST 0, TX_TIME 1
+Highest transmit time in one hour
+  865.0-868.0 MHz      0.000 s of  36 s
+  868.0-868.6 MHz     36.800 s of  36 s
+  869.4-869.65 MHz     0.000 s of 360 s
+END
+run 0 -a -r "${work}/alarms"
+cat "${work}/replay_line" "${work}/time_line" | cmp - "${work}/out" || die "-a: $(cat "${work}/out")"
+last_line_is "6 datagrams, 0 malformed; 5 packets, 0 malformed"
+for option in v s d; do
+    run 0 "-${option}" -r "${work}/alarms" -o "${work}/without.csv"
+    mv "${work}/out" "${work}/text_${option}"
+done
+# With -v, the line of the alarm is directly after the one of its packet, and TX_TIME is at the end.
+run 0 --alarms -v -r "${work}/alarms"
+{
+    head -n 3 "${work}/text_v"
+    cat "${work}/replay_line"
+    tail -n +4 "${work}/text_v"
+    cat "${work}/time_line"
+} | cmp - "${work}/out" || die "-a -v: $(cat "${work}/out")"
+# With -s, the last lines are those of the alarms. The text of -d comes after them.
+run 0 -a -s -r "${work}/alarms"
+cat "${work}/replay_line" "${work}/time_line" "${work}/text_s" "${work}/alarm_end" | cmp - "${work}/out" || die "-a -s: $(cat "${work}/out")"
+run 0 -a -s -d -o "${work}/with.csv" -r "${work}/alarms"
+{
+    cat "${work}/replay_line" "${work}/time_line" "${work}/text_s" "${work}/alarm_end"
+    echo
+    cat "${work}/text_d"
+} | cmp - "${work}/out" || die "-a -s -d: $(cat "${work}/out")"
+cmp "${work}/without.csv" "${work}/with.csv" || die "-a changes the CSV file"
+state=0
+"${program}" -a -r "${work}/alarms" >/dev/full 2>"${work}/err" || state=$?
+[[ ${state} -eq 1 ]] || die "-a >/dev/full: exit code ${state}"
+run 0 -a -r "${golden}/smoke-d380.pcap"
+[[ ! -s ${work}/out ]] || die "-a writes a line without a sign: $(cat "${work}/out")"
+
 # The limits of -R and -m. Without -o or -s, they have no effect. With R = 15 s, no
 # order has an uplink, and the capture ends less than 16 s after the first uplink.
 run 0 -r "${good}" -R 15 -m 1000

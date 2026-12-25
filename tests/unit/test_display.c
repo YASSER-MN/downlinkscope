@@ -3,6 +3,7 @@
  * of tests/golden/ do not contain.
  */
 #include "dls/display.h"
+#include "dls/lorawan.h"
 #include "unity.h"
 
 #include <stdlib.h>
@@ -13,6 +14,7 @@ static struct dls_semtech_msg msg;
 static struct dls_datagram datagram;
 static char *text;
 static size_t text_len;
+static struct dls_alarms alarms;
 static size_t seen; /* length of the text that a test already compared */
 
 void setUp(void)
@@ -36,6 +38,7 @@ void tearDown(void)
 {
     fclose(display.out);
     free(text);
+    dls_alarms_free(&alarms);
 }
 
 /* Compare the text since the last call. */
@@ -175,6 +178,120 @@ static void test_display_count_only(void)
            "(BAD_BASE64 1, LORAWAN_SHORT 1)\n");
 }
 
+/* --- Alarms ------------------------------------------------------------- */
+
+static void use_alarms(void)
+{
+    TEST_ASSERT_TRUE(dls_alarms_init(&alarms));
+    display.alarms = &alarms;
+    display.alarm_out = display.out;
+    msg.type = DLS_PUSH_DATA;
+    memcpy(msg.eui, "\xD1\x5C\0\0\0\0\0\2", 8);
+}
+
+static void add_frame(enum dls_lorawan_type type, uint8_t f_cnt)
+{
+    msg.packets[msg.n_packets++] =
+        (struct dls_packet){.freq_hz = 868100000,
+                            .sf = 7,
+                            .bw_khz = 125,
+                            .size = 12,
+                            .payload_len = 12,
+                            .payload = {(uint8_t)(type << 5), 1, 0x50, 0xD1, 0, 0, f_cnt}};
+}
+
+#define PACKET(TIME, F_CNT)                                                                        \
+    TIME " PUSH_DATA 10.0.0.1:1 > 10.0.0.2:1700 token=ab0d gw=d15c000000000002 tmst=none "         \
+         "freq=868.100000 datr=SF7BW125 codr=? crc=none size=12 lorawan=CONFIRMED_UP "             \
+         "addr=00d15001 fcnt=" F_CNT " ack=0 port=none\n"
+#define REPLAY(TIME, FIRST)                                                                        \
+    TIME " ALARM REPLAY gw=d15c000000000002 addr=00d15001 fcnt=4 first=" FIRST " newest=9\n"
+
+/* The alarm comes directly after its packet, and before the next packet of the same message. */
+static void test_display_replay(void)
+{
+    use_alarms();
+    add_frame(DLS_LORAWAN_CONF_UP, 4);
+    show(5000000);
+    expect(PACKET("   0.000000", "4"));
+    msg.n_packets = 0;
+    add_frame(DLS_LORAWAN_CONF_UP, 9);
+    add_frame(DLS_LORAWAN_CONF_UP, 4);
+    add_frame(DLS_LORAWAN_CONF_UP, 9);
+    show(111750000);
+    expect(PACKET(" 106.750000", "9") PACKET(" 106.750000", "4") REPLAY(" 106.750000", "0.000000")
+               PACKET(" 106.750000", "9"));
+}
+
+/* Without -v, only the alarms. "first" can be negative. */
+static void test_display_only_alarms(void)
+{
+    use_alarms();
+    display.out = NULL;
+    dls_display_bad_frame(&display, 7000000, DLS_DATAGRAM_NOT_UDP, 60);
+    add_frame(DLS_LORAWAN_CONF_UP, 4);
+    show(5500000);
+    msg.packets[0].payload[6] = 9;
+    show(6000000);
+    msg.packets[0].payload[6] = 4;
+    show(8000000);
+    display.out = display.alarm_out;
+    expect(REPLAY("   1.000000", "-1.500000"));
+}
+
+/* An order, a packet with a bad CRC and a malformed packet give no alarm. */
+static void test_display_not_checked(void)
+{
+    use_alarms();
+    add_frame(DLS_LORAWAN_CONF_UP, 4);
+    add_frame(DLS_LORAWAN_CONF_UP, 9);
+    show(0);
+    msg.n_packets = 1;
+    msg.packets[0].crc = -1;
+    show(1);
+    msg.packets[0].crc = 1;
+    msg.packets[0].payload_status = DLS_PAYLOAD_BAD_SIZE;
+    show(2);
+    msg.packets[0].payload_status = DLS_PAYLOAD_OK;
+    msg.type = DLS_PULL_RESP;
+    show(3);
+    TEST_ASSERT_EQUAL_UINT64(0, alarms.replays);
+    msg.type = DLS_PUSH_DATA;
+    show(4);
+    TEST_ASSERT_EQUAL_UINT64(1, alarms.replays);
+}
+
+static void test_display_join_burst(void)
+{
+    use_alarms();
+    display.out = NULL;
+    for (int i = 0; i < 12; i++) {
+        add_frame(DLS_LORAWAN_JOIN_REQUEST, 0);
+    }
+    show(0);
+    display.out = display.alarm_out;
+    expect("   0.000000 ALARM JOIN_BURST gw=d15c000000000002 joins=10 window=10s\n");
+}
+
+/* Milliseconds: a half is rounded up. */
+static void test_display_tx_time(void)
+{
+    struct dls_tx_alarm lines[] = {
+        {3600107000, {0xD1, 0x5C, 0, 0, 0, 0, 0, 2}, DLS_BAND_869, 360381500},
+        {3600107001, {0xD1, 0x5C, 0, 0, 0, 0, 0, 3}, DLS_BAND_868, 36000499},
+        {3600107002, {0}, DLS_BAND_865, 36999500},
+    };
+    use_alarms();
+    display.started = true;
+    dls_display_tx_time(&display, &(struct dls_txtime){.alarms = lines, .n_alarms = 3});
+    expect("3600.107000 ALARM TX_TIME gw=d15c000000000002 band=869.4-869.65 used=360.382s "
+           "limit=360s\n"
+           "3600.107001 ALARM TX_TIME gw=d15c000000000003 band=868.0-868.6 used=36.000s "
+           "limit=36s\n"
+           "3600.107002 ALARM TX_TIME gw=0000000000000000 band=865.0-868.0 used=37.000s "
+           "limit=36s\n");
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -186,5 +303,10 @@ int main(void)
     RUN_TEST(test_display_ncrc);
     RUN_TEST(test_display_last_line);
     RUN_TEST(test_display_count_only);
+    RUN_TEST(test_display_replay);
+    RUN_TEST(test_display_only_alarms);
+    RUN_TEST(test_display_not_checked);
+    RUN_TEST(test_display_join_burst);
+    RUN_TEST(test_display_tx_time);
     return UNITY_END();
 }

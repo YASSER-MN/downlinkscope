@@ -41,3 +41,14 @@ reports 4 02ab0103 {"txpk":{"imme":false,"tmst":1000100,"freq":868.1,"modu":"LOR
 reports 2 02ab0105d15c000000000001
 reports 9 02000400d15c000000000001 {"stat":{"time":"2026-12-25 12:00:00 GMT","rxnb":1,"rxok":1,"rxfw":1,"ackr":100.0,"dwnb":1,"txnb":1}}
 reports 0 02000500d15c000000000002 {"stat":{"time":"2026-12-25 12:00:00 GMT","rxnb":1,"rxok":1,"rxfw":1,"ackr":100.0,"dwnb":1,"txnb":4294967295}}
+
+# Two frames, then the first one again: a replay. Then an order of 36.8 s.
+alarms 0 02000100d15c000000000001 {"rxpk":[{"tmst":100,"freq":868.1,"stat":1,"modu":"LORA","datr":"SF7BW125","codr":"4/5","size":12,"data":"gABQ0QAAAAABAgME"}]}
+alarms 7 02000100d15c000000000001 {"rxpk":[{"tmst":100,"freq":868.1,"stat":1,"modu":"LORA","datr":"SF7BW125","codr":"4/5","size":12,"data":"gABQ0QAAAQABAgME"}]}
+alarms 7 02000100d15c000000000001 {"rxpk":[{"tmst":100,"freq":868.1,"stat":1,"modu":"LORA","datr":"SF7BW125","codr":"4/5","size":12,"data":"gABQ0QAAAAABAgME"}]}
+alarms 7 02000100d15c000000000001 {"rxpk":[{"tmst":100,"freq":868.1,"stat":1,"modu":"LORA","datr":"SF7BW125","codr":"4/5","size":12,"data":"gABQ0QAAAQABAgME"}]}
+alarms 4 02ab0103 {"txpk":{"tmst":1000100,"freq":868.1,"modu":"FSK","datr":5,"size":12,"data":"YABQ0QAAAAABAgME"}}
+alarms 1 02ab0105d15c000000000001
+
+# Ten join requests in one message: a burst.
+joins 0 02000100d15c000000000001 {"rxpk":[{"tmst":100,"freq":868.1,"stat":1,"modu":"LORA","datr":"SF7BW125","codr":"4/5","size":5,"data":"AAECAwQ="},{"tmst":100,"freq":868.1,"stat":1,"modu":"LORA","datr":"SF7BW125","codr":"4/5","size":5,"data":"AAECAwQ="},{"tmst":100,"freq":868.1,"stat":1,"modu":"LORA","datr":"SF7BW125","codr":"4/5","size":5,"data":"AAECAwQ="},{"tmst":100,"freq":868.1,"stat":1,"modu":"LORA","datr":"SF7BW125","codr":"4/5","size":5,"data":"AAECAwQ="},{"tmst":100,"freq":868.1,"stat":1,"modu":"LORA","datr":"SF7BW125","codr":"4/5","size":5,"data":"AAECAwQ="},{"tmst":100,"freq":868.1,"stat":1,"modu":"LORA","datr":"SF7BW125","codr":"4/5","size":5,"data":"AAECAwQ="},{"tmst":100,"freq":868.1,"stat":1,"modu":"LORA","datr":"SF7BW125","codr":"4/5","size":5,"data":"AAECAwQ="},{"tmst":100,"freq":868.1,"stat":1,"modu":"LORA","datr":"SF7BW125","codr":"4/5","size":5,"data":"AAECAwQ="},{"tmst":100,"freq":868.1,"stat":1,"modu":"LORA","datr":"SF7BW125","codr":"4/5","size":5,"data":"AAECAwQ="},{"tmst":100,"freq":868.1,"stat":1,"modu":"LORA","datr":"SF7BW125","codr":"4/5","size":5,"data":"AAECAwQ="}]}

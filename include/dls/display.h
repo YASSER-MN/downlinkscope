@@ -1,14 +1,16 @@
 /*
- * display.h - the text of the option -v, and the counters of the last line.
+ * display.h - the text of the options -v and -a, and the counters of the last line.
  *
- * The text is defined in docs/spec/SPEC.md, section 8. The functions write to
+ * The text is defined in docs/spec/SPEC.md, sections 8 and 12. The functions write to
  * the FILE of the caller. The caller must check it for write errors.
  */
 #ifndef DLS_DISPLAY_H
 #define DLS_DISPLAY_H
 
+#include "dls/alarm.h"
 #include "dls/datagram.h"
 #include "dls/semtech.h"
+#include "dls/txtime.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -25,9 +27,14 @@ enum dls_packet_error {
 };
 #define DLS_PACKET_ERROR_COUNT DLS_PACKET_NO_ERROR
 
-/* Start value: {.out = FILE, or NULL to count without a text}. */
+/*
+ * Start value: {.out = FILE, or NULL to count without a text}. For the alarms too:
+ * .alarms after dls_alarms_init(), and .alarm_out.
+ */
 struct dls_display {
     FILE *out;
+    struct dls_alarms *alarms; /* NULL: no alarm */
+    FILE *alarm_out;
     bool started;
     int64_t first_us; /* time of the first datagram */
     uint64_t datagrams;
@@ -45,6 +52,9 @@ void dls_display_bad_frame(struct dls_display *display, int64_t time_us,
 void dls_display_message(struct dls_display *display, int64_t time_us,
                          const struct dls_datagram *datagram, enum dls_semtech_status status,
                          const struct dls_semtech_msg *msg);
+
+/* The alarms TX_TIME: they come after the last packet. */
+void dls_display_tx_time(const struct dls_display *display, const struct dls_txtime *txtime);
 
 /* The last line. dropped: packets that the kernel dropped, or NULL for a file. */
 void dls_display_last_line(const struct dls_display *display, const uint64_t *dropped, FILE *out);

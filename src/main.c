@@ -2,6 +2,7 @@
  * main.c - DownlinkScope command-line entry point: options, signals, main loop,
  * exit code.
  */
+#include "dls/alarm.h"
 #include "dls/capture.h"
 #include "dls/datagram.h"
 #include "dls/display.h"
@@ -9,6 +10,7 @@
 #include "dls/report.h"
 #include "dls/semtech.h"
 #include "dls/tmst.h"
+#include "dls/txtime.h"
 #include "dls/version.h"
 
 #include <errno.h>
@@ -37,6 +39,7 @@ struct options {
     int64_t lead_time_us;
     bool summary;
     bool delays;
+    bool alarms;
     bool verbose;
     bool help;
     bool version;
@@ -46,8 +49,8 @@ struct options {
 
 static void print_usage(void)
 {
-    printf("Usage: downlinkscope -r FILE [-v] [-s] [-d] [-o FILE] [-R SECONDS] [-m MS]\n"
-           "       downlinkscope -i NAME [-w FILE] [-v] [-s] [-d] [-o FILE] [-R SECONDS]\n"
+    printf("Usage: downlinkscope -r FILE [-v] [-s] [-d] [-a] [-o FILE] [-R SECONDS] [-m MS]\n"
+           "       downlinkscope -i NAME [-w FILE] [-v] [-s] [-d] [-a] [-o FILE] [-R SECONDS]\n"
            "                     [-m MS]\n"
            "Passive measurement of LoRaWAN downlink losses on the\n"
            "Semtech UDP link between a gateway and a network server.\n"
@@ -59,6 +62,9 @@ static void print_usage(void)
            "  -s, --summary         write the indicators at the end\n"
            "  -d, --delays          write the round trip of the link and the time of the\n"
            "                        server at the end, for each gateway\n"
+           "  -a, --alarms          write one line for each repeated frame, for each burst of\n"
+           "                        join requests, and for each transmit time of a gateway\n"
+           "                        above the legal limit\n"
            "  -R, --rx1-delay SECONDS\n"
            "                        delay of the window RX1, 1 to 15 (default 1)\n"
            "  -m, --lead-time MS    time that the gateway needs before a transmission,\n"
@@ -175,6 +181,9 @@ static bool set_option(struct options *options, int option)
     case 'd':
         options->delays = true;
         return true;
+    case 'a':
+        options->alarms = true;
+        return true;
     case 'v':
         options->verbose = true;
         return true;
@@ -191,15 +200,21 @@ static bool set_option(struct options *options, int option)
 
 static bool parse_options(int argc, char **argv, struct options *options)
 {
-    static const struct option names[] = {
-        {"read", required_argument, NULL, 'r'},      {"interface", required_argument, NULL, 'i'},
-        {"write", required_argument, NULL, 'w'},     {"output", required_argument, NULL, 'o'},
-        {"rx1-delay", required_argument, NULL, 'R'}, {"lead-time", required_argument, NULL, 'm'},
-        {"summary", no_argument, NULL, 's'},         {"delays", no_argument, NULL, 'd'},
-        {"verbose", no_argument, NULL, 'v'},         {"help", no_argument, NULL, 'h'},
-        {"version", no_argument, NULL, 'V'},         {NULL, 0, NULL, 0}};
+    static const struct option names[] = {{"read", required_argument, NULL, 'r'},
+                                          {"interface", required_argument, NULL, 'i'},
+                                          {"write", required_argument, NULL, 'w'},
+                                          {"output", required_argument, NULL, 'o'},
+                                          {"rx1-delay", required_argument, NULL, 'R'},
+                                          {"lead-time", required_argument, NULL, 'm'},
+                                          {"summary", no_argument, NULL, 's'},
+                                          {"delays", no_argument, NULL, 'd'},
+                                          {"alarms", no_argument, NULL, 'a'},
+                                          {"verbose", no_argument, NULL, 'v'},
+                                          {"help", no_argument, NULL, 'h'},
+                                          {"version", no_argument, NULL, 'V'},
+                                          {NULL, 0, NULL, 0}};
     int option = 0;
-    while ((option = getopt_long(argc, argv, "r:i:w:o:R:m:sdvhV", names, NULL)) != -1) {
+    while ((option = getopt_long(argc, argv, "r:i:w:o:R:m:sdavhV", names, NULL)) != -1) {
         if (!set_option(options, option)) {
             return false;
         }
@@ -361,22 +376,38 @@ static bool close_csv(FILE *file, const char *path)
     return false;
 }
 
-/* Write the CSV file (csv can be NULL), the indicators and the delays. */
-static bool write_reports(struct dls_linker *linker, const struct options *options, FILE *csv)
+/* The last alarms, the indicators and the delays. false: no memory. */
+static bool write_texts(const struct dls_linker *linker, const struct options *options,
+                        const struct dls_display *display)
 {
-    if (!dls_linker_finish(linker)) {
-        fputs(NO_MEMORY, stderr);
-        return false;
+    struct dls_txtime txtime = {0};
+    if (options->alarms) {
+        if (!dls_txtime_calculate(linker, &txtime)) {
+            return false;
+        }
+        dls_display_tx_time(display, &txtime);
     }
-    if (csv != NULL) {
+    bool success = !options->summary || dls_report_summary(linker, stdout);
+    if (success && options->summary && options->alarms) {
+        dls_report_alarms(display->alarms, &txtime, stdout);
+    }
+    dls_txtime_free(&txtime);
+    return success && (!options->delays || dls_report_delays(linker, options->summary, stdout));
+}
+
+/* Write the CSV file (csv can be NULL), then the texts. */
+static bool write_reports(struct dls_linker *linker, const struct options *options,
+                          const struct dls_display *display, FILE *csv)
+{
+    bool success = dls_linker_finish(linker);
+    if (success && csv != NULL) {
         dls_report_csv(linker, csv);
     }
-    if ((options->summary && !dls_report_summary(linker, stdout)) ||
-        (options->delays && !dls_report_delays(linker, options->summary, stdout))) {
+    success = success && write_texts(linker, options, display);
+    if (!success) {
         fputs(NO_MEMORY, stderr);
-        return false;
     }
-    return true;
+    return success;
 }
 
 /*
@@ -413,7 +444,8 @@ static struct dls_capture *open_all(const struct options *options, FILE **csv)
     return capture;
 }
 
-static int run(const struct options *options)
+/* alarms: ready if there is the option -a. */
+static int run(const struct options *options, struct dls_alarms *alarms)
 {
     FILE *csv = NULL;
     struct dls_capture *capture = open_all(options, &csv);
@@ -425,9 +457,11 @@ static int run(const struct options *options)
 
     struct dls_linker linker = {.lead_time_us = options->lead_time_us,
                                 .rx1_delay_us = options->rx1_delay_us};
-    struct outputs outputs = {.display = {.out = options->verbose ? stdout : NULL},
-                              .linker = csv != NULL || options->summary || options->delays ? &linker
-                                                                                           : NULL};
+    bool needs_linker = csv != NULL || options->summary || options->delays || options->alarms;
+    struct outputs outputs = {.display = {.out = options->verbose ? stdout : NULL,
+                                          .alarms = options->alarms ? alarms : NULL,
+                                          .alarm_out = stdout},
+                              .linker = needs_linker ? &linker : NULL};
     bool success = read_packets(capture, &outputs);
     uint64_t dropped = 0;
     bool has_dropped = dls_capture_dropped(capture, &dropped);
@@ -438,7 +472,7 @@ static int run(const struct options *options)
         success = false;
     }
     if (outputs.linker != NULL) {
-        success = write_reports(&linker, options, csv) && success;
+        success = write_reports(&linker, options, &outputs.display, csv) && success;
         dls_linker_free(&linker);
     }
     if (csv != NULL) {
@@ -485,5 +519,12 @@ int main(int argc, char **argv)
         printf(PROGRAM " %s (%s)\n", DLS_VERSION, pcap_lib_version());
         return flush_output() ? EXIT_SUCCESS : EXIT_FAILURE;
     }
-    return run(&options);
+    struct dls_alarms alarms = {0};
+    if (options.alarms && !dls_alarms_init(&alarms)) {
+        fputs(NO_MEMORY, stderr);
+        return EXIT_FAILURE;
+    }
+    int code = run(&options, &alarms);
+    dls_alarms_free(&alarms);
+    return code;
 }

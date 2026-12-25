@@ -1,6 +1,6 @@
 /*
- * report.c - the CSV file (option -o), the indicators (option -s) and the delays
- * (option -d).
+ * report.c - the CSV file (option -o), the indicators (option -s, with -a too) and the
+ * delays (option -d).
  *
  * The numbers are calculated without "double": the texts are exact.
  */
@@ -372,6 +372,24 @@ bool dls_report_summary(const struct dls_linker *linker, FILE *out)
     free(margins);
     free(transmitted);
     return true;
+}
+
+/* --- Indicators: alarms -------------------------------------------------- */
+
+void dls_report_alarms(const struct dls_alarms *alarms, const struct dls_txtime *txtime, FILE *out)
+{
+    fprintf(out, "\nAlarms: REPLAY %" PRIu64 ", JOIN_BURST %" PRIu64 ", TX_TIME %zu\n",
+            alarms->replays, alarms->bursts, txtime->n_alarms);
+    fputs("Highest transmit time in one hour\n", out);
+    for (size_t i = 0; i < DLS_BAND_COUNT; i++) {
+        enum dls_band band = (enum dls_band)i;
+        char name[NUMBER_TEXT];
+        char used[NUMBER_TEXT];
+        snprintf(name, sizeof name, "%s MHz", dls_band_name(band));
+        int64_t used_ms = (txtime->highest_us[i] + 500) / 1000;
+        fprintf(out, "  %-16s%10s s of %3" PRId64 " s\n", name, decimal(used, used_ms, 1000, 3),
+                dls_band_limit_us(band) / DLS_US_PER_S);
+    }
 }
 
 /* --- Delays ------------------------------------------------------------- */

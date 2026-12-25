@@ -1,14 +1,16 @@
 /*
- * fuzz_sequence.c - fuzz target for the linker and the report (libFuzzer).
+ * fuzz_sequence.c - fuzz target for the linker, the report and the alarms (libFuzzer).
  *
  * The input is a sequence of datagrams. Before each one, 2 bytes: the 4 high
  * bits select the time after the datagram before it, and the 12 low bits give
  * the length. The direction comes from the type of the message.
  */
 #include "dls/delays.h"
+#include "dls/display.h"
 #include "dls/link.h"
 #include "dls/report.h"
 #include "dls/txnb.h"
+#include "dls/txtime.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -61,7 +63,7 @@ static void check_new_order(const struct dls_linker *linker, size_t n_uplinks_be
     }
 }
 
-static void link_message(struct dls_linker *linker, int64_t time_us,
+static void link_message(struct dls_linker *linker, struct dls_display *display, int64_t time_us,
                          const struct dls_semtech_msg *msg)
 {
     const size_t n_uplinks_before = linker->n_uplinks;
@@ -72,6 +74,7 @@ static void link_message(struct dls_linker *linker, int64_t time_us,
                                     .src_port = 1700,
                                     .dst_port = 1700};
     require(dls_linker_message(linker, time_us, &datagram, msg), "memory");
+    dls_display_message(display, time_us, &datagram, DLS_SEMTECH_OK, msg);
     if (msg->type == DLS_PULL_RESP) {
         check_new_order(linker, n_uplinks_before);
     }
@@ -95,7 +98,8 @@ static void count_message(struct totals *totals, const struct dls_semtech_msg *m
     }
 }
 
-static struct totals link_sequence(struct dls_linker *linker, const uint8_t *data, size_t size)
+static struct totals link_sequence(struct dls_linker *linker, struct dls_display *display,
+                                   const uint8_t *data, size_t size)
 {
     static struct dls_semtech_msg msg;
     struct totals totals = {0};
@@ -107,7 +111,7 @@ static struct totals link_sequence(struct dls_linker *linker, const uint8_t *dat
         size -= 2;
         len = len < size ? len : size;
         if (dls_semtech_decode(data, len, &msg) == DLS_SEMTECH_OK) {
-            link_message(linker, time_us, &msg);
+            link_message(linker, display, time_us, &msg);
             count_message(&totals, &msg);
         } else {
             dls_linker_datagram(linker, time_us);
@@ -250,6 +254,32 @@ static void check_transmitted(const struct dls_linker *linker, const struct tota
     free(lines);
 }
 
+static void check_tx_time(const struct dls_linker *linker, const struct dls_txtime *txtime)
+{
+    size_t transmitted = 0;
+    for (size_t i = 0; i < linker->n_orders; i++) {
+        const struct dls_order *order = &linker->orders[i];
+        transmitted += dls_order_accepted(order) && !order->radio_busy ? 1 : 0;
+    }
+    require(txtime->n_alarms <= transmitted, "each alarm has its own transmission");
+    for (size_t i = 0; i < txtime->n_alarms; i++) {
+        const struct dls_tx_alarm *alarm = &txtime->alarms[i];
+        require(alarm->band < DLS_BAND_COUNT, "band in range");
+        require(alarm->used_us > dls_band_limit_us(alarm->band), "an alarm is above the limit");
+        require(alarm->used_us <= txtime->highest_us[alarm->band], "the highest value");
+        require(i == 0 || txtime->alarms[i - 1].time_us <= alarm->time_us, "the times go up");
+    }
+}
+
+/* The frames of the alarms are uplinks, or join requests, which are "not used". */
+static void check_alarms(const struct dls_linker *linker, const struct dls_alarms *alarms)
+{
+    require(alarms->replays == 0 || alarms->replays + 2 <= linker->n_uplinks,
+            "two different frames come before the first replay");
+    require(alarms->bursts == 0 || alarms->bursts + DLS_BURST_JOINS - 1 <= linker->not_uplink,
+            "nine join requests come before the first burst");
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     static FILE *out;
@@ -258,15 +288,26 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         require(out != NULL, "/dev/null");
     }
     struct dls_linker linker = {.lead_time_us = 42500, .rx1_delay_us = 1000000};
-    struct totals totals = link_sequence(&linker, data, size);
+    struct dls_alarms alarms;
+    struct dls_txtime txtime;
+    require(dls_alarms_init(&alarms), "memory");
+    struct dls_display display = {.alarms = &alarms, .alarm_out = out};
+    struct totals totals = link_sequence(&linker, &display, data, size);
     require(dls_linker_finish(&linker), "memory");
     check_uplinks(&linker, &totals);
     check_orders(&linker, &totals);
     check_delays(&linker);
     check_transmitted(&linker, &totals);
+    require(dls_txtime_calculate(&linker, &txtime), "memory");
+    check_tx_time(&linker, &txtime);
+    check_alarms(&linker, &alarms);
+    dls_display_tx_time(&display, &txtime);
     dls_report_csv(&linker, out);
     require(dls_report_summary(&linker, out), "memory");
+    dls_report_alarms(&alarms, &txtime, out);
     require(dls_report_delays(&linker, true, out), "memory");
+    dls_txtime_free(&txtime);
+    dls_alarms_free(&alarms);
     dls_linker_free(&linker);
     return 0;
 }

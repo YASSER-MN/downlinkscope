@@ -23,6 +23,8 @@ the experiments.
   longest round trip that is possible for each window.
 - A frame that several gateways receive counts one time. The other lines have the class `COPY`.
 - `-s` compares the orders that a gateway accepted with the packets that it transmitted (`txnb`).
+- `-a` writes an alarm for a repeated frame, for a burst of join requests, and for a gateway that transmits
+  longer than the law permits. With `-s`, also the highest transmit time of each band.
 
 ### Test bench
 
