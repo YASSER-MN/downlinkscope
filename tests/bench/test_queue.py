@@ -115,6 +115,14 @@ class Queue(unittest.TestCase):
         self.assertIsNone(queue.take(START + 1))
         self.assertIsNone(queue.take(START - 1_000))
 
+    def test_look_that_drops_an_order(self):
+        """Fact F15: a look that drops an order does not see the first one that stays. The next look takes it."""
+        queue = SemtechQueue()
+        for start in (1_100_000, 1_200_000):
+            self.assertEqual(queue.order(1_000_000, start, SF7, ACK), "NONE")
+        self.assertIsNone(queue.take(1_165_000))
+        self.assertEqual(queue.take(1_175_000), 1_200_000)
+
     def test_across_the_wrap(self):
         """The counter returns to 0 between the two orders, or between the look and the start."""
         for gap, expected in ((83_500, "COLLISION_PACKET"), (83_501, "NONE")):
