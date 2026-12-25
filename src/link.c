@@ -230,6 +230,7 @@ static bool add_order(struct dls_linker *linker, int64_t time_us,
         .newest_us = n > 0 ? larger(orders[n - 1].newest_us, time_us) : time_us,
         .uplink = DLS_NO_INDEX,
         .path = path_of(datagram, false),
+        .freq_hz = msg->packets[0].freq_hz,
         .airtime_us = dls_airtime_us(&msg->packets[0]),
     };
     memcpy(order->token, msg->token, sizeof order->token);
@@ -471,18 +472,11 @@ static void mark_copies(struct dls_linker *linker)
 
 /* --- Busy radio --------------------------------------------------------- */
 
-/* An accepted order that counts. */
-struct transmission {
-    uint8_t gateway[8];
-    int64_t start_us;
-    uint32_t order; /* index */
-};
-
 /* By gateway, then by start, then in the order of the capture. */
 static int compare_transmissions(const void *left, const void *right)
 {
-    const struct transmission *a = left;
-    const struct transmission *b = right;
+    const struct dls_transmission *a = left;
+    const struct dls_transmission *b = right;
     int result = memcmp(a->gateway, b->gateway, sizeof a->gateway);
     if (result == 0) {
         result = (a->start_us > b->start_us) - (a->start_us < b->start_us);
@@ -491,7 +485,7 @@ static int compare_transmissions(const void *left, const void *right)
 }
 
 /* The array has place for DLS_WINDOW_COUNT orders of each uplink. */
-static size_t list_transmissions(const struct dls_linker *linker, struct transmission *list)
+static size_t list_transmissions(const struct dls_linker *linker, struct dls_transmission *list)
 {
     size_t count = 0;
     for (size_t i = 0; i < linker->n_uplinks * DLS_WINDOW_COUNT; i++) {
@@ -499,7 +493,7 @@ static size_t list_transmissions(const struct dls_linker *linker, struct transmi
         enum dls_window window = i % DLS_WINDOW_COUNT == 0 ? DLS_WINDOW_RX1 : DLS_WINDOW_RX2;
         uint32_t order = uplink->order[window];
         if (order != DLS_NO_INDEX && dls_order_accepted(&linker->orders[order])) {
-            list[count] = (struct transmission){
+            list[count] = (struct dls_transmission){
                 .start_us = uplink->time_us + dls_window_lead(linker, window), .order = order};
             memcpy(list[count].gateway, uplink->gateway, sizeof list[count].gateway);
             count++;
@@ -509,7 +503,8 @@ static size_t list_transmissions(const struct dls_linker *linker, struct transmi
 }
 
 /* A dropped order does not use the radio, so it does not move the end. */
-static void replay_radio(struct dls_linker *linker, const struct transmission *list, size_t count)
+static void replay_radio(struct dls_linker *linker, const struct dls_transmission *list,
+                         size_t count)
 {
     int64_t end_us = 0; /* end of the last transmitted order of this gateway */
     for (size_t i = 0; i < count; i++) {
@@ -522,18 +517,30 @@ static void replay_radio(struct dls_linker *linker, const struct transmission *l
     }
 }
 
-static bool mark_busy_radio(struct dls_linker *linker)
+bool dls_linker_transmissions(const struct dls_linker *linker, struct dls_transmission **list,
+                              size_t *count)
 {
+    *list = NULL;
+    *count = 0;
     if (linker->n_uplinks == 0) {
         return true;
     }
-    struct transmission *list =
-        reallocarray(NULL, linker->n_uplinks, DLS_WINDOW_COUNT * sizeof *list);
-    if (list == NULL) {
+    *list = reallocarray(NULL, linker->n_uplinks, DLS_WINDOW_COUNT * sizeof **list);
+    if (*list == NULL) {
         return false;
     }
-    size_t count = list_transmissions(linker, list);
-    qsort(list, count, sizeof *list, compare_transmissions);
+    *count = list_transmissions(linker, *list);
+    qsort(*list, *count, sizeof **list, compare_transmissions);
+    return true;
+}
+
+static bool mark_busy_radio(struct dls_linker *linker)
+{
+    struct dls_transmission *list = NULL;
+    size_t count = 0;
+    if (!dls_linker_transmissions(linker, &list, &count)) {
+        return false;
+    }
     replay_radio(linker, list, count);
     free(list);
     return true;

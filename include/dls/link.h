@@ -88,11 +88,12 @@ struct dls_uplink {
 struct dls_order {
     int64_t time_us;
     int64_t newest_us; /* the largest time of this order and of those before it */
-    uint32_t uplink;   /* index of the uplink, or DLS_NO_INDEX */
+    int64_t airtime_us;
+    uint32_t uplink; /* index of the uplink, or DLS_NO_INDEX */
     enum dls_window window;
+    uint32_t freq_hz;
     struct dls_path path;
     uint8_t token[2];
-    int64_t airtime_us;
     bool radio_busy; /* result of dls_linker_finish(): accepted, but not transmitted */
     bool answered;
     /* The next fields are valid if the order is answered, see struct dls_semtech_msg. */
@@ -101,6 +102,13 @@ struct dls_order {
     char text[DLS_SEMTECH_ERROR_TEXT];
     int64_t answer_us;         /* time of the TX_ACK */
     uint8_t answer_gateway[8]; /* identifier in the TX_ACK */
+};
+
+/* An accepted order that counts, at the radio of the gateway of its uplink. */
+struct dls_transmission {
+    uint8_t gateway[8];
+    int64_t start_us;
+    uint32_t order; /* index */
 };
 
 /* Start value: {.lead_time_us = m, .rx1_delay_us = R}. */
@@ -144,6 +152,14 @@ bool dls_linker_message(struct dls_linker *linker, int64_t time_us,
  * replay the radio of each gateway. Call it one time. false: no memory.
  */
 bool dls_linker_finish(struct dls_linker *linker);
+
+/*
+ * After dls_linker_finish(): the accepted orders that count, by gateway, then by start, then in
+ * the order of the capture. Those with a busy radio are in the list too. The caller frees
+ * *list, which can be NULL if *count is 0. false: no memory, and there is nothing to free.
+ */
+bool dls_linker_transmissions(const struct dls_linker *linker, struct dls_transmission **list,
+                              size_t *count);
 
 /* The gateway put the order in its queue. This does not mean "transmitted". */
 bool dls_order_accepted(const struct dls_order *order);

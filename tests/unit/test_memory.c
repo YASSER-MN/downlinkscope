@@ -1,14 +1,16 @@
 /*
- * test_memory.c - the linker and the reports when there is no memory.
+ * test_memory.c - the linker, the reports and the alarms when there is no memory.
  *
  * reallocarray() of this file takes the place of the one of the C library. It fails one
  * time, at the first call, then at the second one in a new run, and so on. After each
  * failure: the function returns false, a report writes nothing, and dls_linker_free() is
  * enough. "make asan" also finds a block that nobody frees, or that is freed two times.
  */
+#include "dls/alarm.h"
 #include "dls/delays.h"
 #include "dls/lorawan.h"
 #include "dls/report.h"
+#include "dls/txtime.h"
 #include "unity.h"
 
 #include <stdlib.h>
@@ -129,10 +131,33 @@ static void test_memory_delays(void)
     }
 }
 
+static void test_memory_alarms(void)
+{
+    struct dls_alarms alarms;
+    failing_call = 1;
+    TEST_ASSERT_FALSE(dls_alarms_init(&alarms));
+    TEST_ASSERT_NULL(alarms.tables);
+}
+
+static void test_memory_txtime(void)
+{
+    TEST_ASSERT_TRUE(read_capture());
+    for (size_t call = 1; call <= 2; call++) {
+        struct dls_txtime txtime;
+        calls = 0;
+        failing_call = call;
+        TEST_ASSERT_FALSE(dls_txtime_calculate(&linker, &txtime));
+        TEST_ASSERT_NULL(txtime.alarms);
+        TEST_ASSERT_EQUAL_size_t(0, txtime.n_alarms);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_memory_each_call);
     RUN_TEST(test_memory_delays);
+    RUN_TEST(test_memory_alarms);
+    RUN_TEST(test_memory_txtime);
     return UNITY_END();
 }
