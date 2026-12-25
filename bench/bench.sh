@@ -10,10 +10,10 @@
 #   versions  print the exact image digests in use
 #   apikey    create a ChirpStack API key and store it in bench/.api_key
 #   logs      follow the logs of ChirpStack and of the gateway bridge
-#   events FILE SECONDS
+#   events FILE SECONDS [TOPIC]
 #             write the orders of ChirpStack and the answers that it gets from
 #             the gateway bridge (MQTT): "time topic content" on each line, with
-#             the content (protobuf) in hexadecimal
+#             the content (protobuf) in hexadecimal. Or the events of TOPIC only
 #   log FILE SINCE
 #             save the log of ChirpStack since a time, for example
 #             2026-12-24T21:30:00Z. The log disappears with the container
@@ -139,14 +139,15 @@ cmd_logs() {
 }
 
 cmd_events() {
-    [[ $# -eq 2 && $2 =~ ^[1-9][0-9]*$ ]] || die "usage: events FILE SECONDS"
+    [[ $# -ge 2 && $# -le 3 && $2 =~ ^[1-9][0-9]*$ ]] || die "usage: events FILE SECONDS [TOPIC]"
     require_env
-    local rc=0
+    local rc=0 topics=(-t 'eu868/gateway/+/command/down' -t 'eu868/gateway/+/event/ack')
+    [[ $# -eq 2 ]] || topics=(-t "$3")
     # The broker sends its version at once to a new client. This topic is the last one, so
     # the first line of the file shows that the client gets all the events from now on.
     # shellcheck disable=SC2016  # $SYS is a topic, not a variable
     compose exec -T mosquitto mosquitto_sub -W "$2" -F '%U %t %x' \
-        -t 'eu868/gateway/+/command/down' -t 'eu868/gateway/+/event/ack' -t '$SYS/broker/version' >"$1" || rc=$?
+        "${topics[@]}" -t '$SYS/broker/version' >"$1" || rc=$?
     # 27: the time is over, which is the normal end.
     [[ ${rc} -eq 27 ]] || die "mosquitto_sub failed (exit ${rc})"
 }

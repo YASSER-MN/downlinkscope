@@ -9,6 +9,8 @@
 #             tool with the log of the gateway and with the events of ChirpStack
 #   live      100 uplinks at 306 ms. The tool itself captures, and its output is
 #             compared with the output for the file that it writes (T8, T14)
+#   refused   5 uplinks at 500 ms and 5 at 412 ms: the gateway refuses the two orders. PASS if
+#             ChirpStack gives the application one error event for each uplink (F6)
 #
 #        bench/run.sh campaign NAME [MAX_RUNS]
 #             measure the runs of bench/campaigns/NAME.csv that are not finished,
@@ -236,6 +238,29 @@ scenario_live() {
     compare_live "$1/d306-l0"
 }
 
+# scenario_refused DIR: at 412 ms, the two refusals of an uplink have different texts in most cases (data/e1/causes.csv).
+scenario_refused() {
+    require_build
+    trap leave_network EXIT
+    local log="$1/application-log.txt" client events answers
+    setsid bench/bench.sh events "${log}" 130 'application/+/device/+/event/log' &
+    client=$!
+    EVENTS_PID="${client}"
+    wait_for_events "${log}"
+    validate_run "$1" 500 0 5 2.2
+    validate_run "$1" 412 0 5 2.2
+    wait "${client}"
+    events="$(sed -n 's/^[^ ]* application[^ ]* //p' "${log}" | tr a-f A-F | basenc --base16 -d |
+        jq -r '"\(.level) \(.code) \(.description)"')"
+    echo "answers of the gateway for RX1 and RX2:"
+    tail -q -n +2 "$1/d500-l0.tool.csv" "$1/d412-l0.tool.csv" | cut -d, -f14,17
+    echo "events of the application:"
+    echo "${events}"
+    answers="$(tail -q -n +2 "$1/d500-l0.tool.csv" "$1/d412-l0.tool.csv" | cut -d, -f17 | sed 's/^/ERROR DOWNLINK_GATEWAY /')"
+    [[ ${events} == "${answers}" ]] || die "refused: the events are not the answers for RX2"
+    echo "refused: one error event for each uplink, with the answer for RX2: PASS"
+}
+
 # Why does the time p of the server change? The settings go forward and then back,
 # so a slow change with the time, the gap and the delay have different effects.
 # scenario_server_time DIR
@@ -339,7 +364,7 @@ main() {
 
 scenario() {
     [[ $# -eq 1 || ($# -eq 2 && $1 =~ ^(validate|compare|store)$) ]] || {
-        sed -n '3,36p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '3,38p' "$0" | sed 's/^# \{0,1\}//'
         exit 2
     }
     if [[ $1 == compare || $1 == store ]]; then
@@ -369,6 +394,10 @@ scenario() {
         mkdir -p "${dir}"
         scenario_live "${dir}"
         compare "${dir}"
+        ;;
+    refused)
+        mkdir -p "${dir}"
+        scenario_refused "${dir}"
         ;;
     server-time)
         mkdir -p "${dir}"

@@ -77,6 +77,10 @@ CAMPAIGNS = {
         {"delay_ms": [100], "devices": [10], "duration_s": [60]},
         {"delay_ms": [380], "devices": [50], "duration_s": [60]},
     ]},
+    # Two short runs with two settings, after a change of the campaign program. It is not a result.
+    "check": NORMAL | {"uplinks": [10], "repetitions": 1, "delay_ms": [500], "groups": [
+        {"rx1_delay_s": [5], "region_delay_s": [5]}, {"rx_window": [2]},
+    ]},
 }  # fmt: skip
 
 

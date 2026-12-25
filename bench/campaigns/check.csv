@@ -1,0 +1,3 @@
+run,delay_ms,loss_pct,rx1_delay_s,devices,uplinks,gap_s,repetition,region_delay_s,dedup_ms,rx2_sf,rx_window,lead_time_ms,duration_s
+d500-l0-R5-n8-r5-01,500,0,5,8,10,2.2,1,5,200,12,0,42.5,
+d500-l0-R1-n8-w2-01,500,0,1,8,10,2.2,1,1,200,12,2,42.5,

@@ -141,6 +141,7 @@ bench/run.sh validate               # 7 runs of 200 uplinks, about 20 minutes
 bench/run.sh compare results/<time>-validate    # only the comparison, again
 bench/run.sh live                   # the tool captures itself, 100 uplinks, 2 minutes
 bench/run.sh compare data/validation            # the stored runs, without a bench
+bench/run.sh refused                # both orders refused: the error events of the application, 3 minutes
 ```
 
 At the end, `validate.py` compares the tool with two sources that do not use its
@@ -222,6 +223,7 @@ In `runs.csv`, the columns `seen_capture` and `seen_mqtt` keep the first two. Wi
 
 ```sh
 bench/run.sh campaign trial         # one short run for each setting, 10 minutes. It is not a result
+bench/run.sh campaign check         # two short runs, after a change of the campaign program
 bench/run.sh wrong-setting          # the server only uses RX2, the run needs both windows: refused
 ```
 
