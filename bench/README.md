@@ -55,6 +55,7 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 | `load.py` | simulation of several devices with this queue |
 | `predict.sh` | makes all the files `data/prediction-*.csv` again |
 | `analyse.py` | compares the runs of an experiment with its published prediction |
+| `figures.py` | figures of the report, from `data/` (`make reproduce`) |
 | `plan.py` | list of the runs of a campaign, in `campaigns/` |
 | `campaign.sh`, `campaign.py` | measure and check all the runs of a campaign, and continue after a stop |
 | `settings.py` | gives the server the settings that a run needs, and checks them in the run |
@@ -146,6 +147,7 @@ together with the rules and the program of the analysis (`docs/spec/SPEC.md`,
 section 7). They use only the measured times of the server in `data/e0`.
 
 ```sh
+make reproduce          # predictions, analysis of each folder of data/, figures in figures/
 make predictions        # makes data/prediction-*.csv again. Expected: 'git diff data' shows nothing
 python3 bench/steps.py --compare data/e0        # p of the tool and the log of the server, for each uplink
 python3 bench/analyse.py e1     # after the campaign: data/e1/points.csv and data/e1/limits.csv

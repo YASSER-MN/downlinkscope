@@ -1,6 +1,6 @@
 # DownlinkScope build file.
 # Targets: all, test, asan, fuzz, lint, format, compdb, verify-fast, verify, bench-lib,
-# predictions, bench-up, bench-down, clean, help.
+# predictions, reproduce, bench-up, bench-down, clean, help.
 
 CC      ?= cc
 BUILD   := build
@@ -60,7 +60,7 @@ GATEWAY_FLAGS := -O2 -fPIC -Ibench/gateway -isystem $(SEMTECH_DIR)
 LINT_SRC := $(wildcard src/*.c include/dls/*.h tests/unit/*.c tests/fuzz/*.c)
 GATEWAY_LINT := $(wildcard bench/gateway/*.[ch])
 
-.PHONY: all test asan fuzz lint format compdb verify-fast verify bench-lib predictions \
+.PHONY: all test asan fuzz lint format compdb verify-fast verify bench-lib predictions reproduce \
         bench-up bench-down clean help
 
 all: $(TARGET)
@@ -97,6 +97,14 @@ bench-lib: $(GATEWAY_LIB)
 # 'git diff data' must then show nothing.
 predictions: $(GATEWAY_LIB)
 	bench/predict.sh
+
+# The predictions, the analysis of each stored experiment, then the figures of the report in
+# figures/. 'git diff data' must then show nothing. e0 has no prediction: it is their source.
+# Without the data of a figure: only a message. Needs matplotlib in bench/.venv.
+reproduce: predictions
+	@set -e; for f in data/*/runs.csv; do n=$$(basename $$(dirname $$f)); \
+	  [ $$n = e0 ] || { echo "== $$n"; python3 bench/analyse.py $$n; }; done
+	bench/.venv/bin/python bench/figures.py
 
 # Unit tests, then the Python tools of the bench, then the program of the same
 # build from outside.
@@ -199,6 +207,7 @@ help:
 	@echo "make compdb  write compile_commands.json for the IDE"
 	@echo "make bench-lib   build the original queue of the gateway for the bench"
 	@echo "make predictions  calculate the published predictions again (data/prediction-*.csv)"
+	@echo "make reproduce    the predictions, the analysis of data/, and the figures"
 	@echo "make bench-up    start the test bench (see bench/README.md)"
 	@echo "make bench-down  stop the test bench"
 

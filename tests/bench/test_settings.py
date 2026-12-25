@@ -5,6 +5,7 @@ Only the standard library is necessary.
 Usage: test_settings.py (from the root of the repository)
 """
 
+import csv
 import json
 import os
 import pathlib
@@ -384,6 +385,82 @@ class CompareSteps(unittest.TestCase):
             (self.folder / name).unlink()
             command = [sys.executable, "-B", ROOT / "bench/steps.py", "--compare", self.folder]
             self.assertEqual(subprocess.run(command, capture_output=True, check=False).returncode, 2)
+
+
+def synthetic_runs(name):
+    """Runs with the rates of the published prediction: the figures need no measurement."""
+    published_rows = {row["delay_ms"]: row for row in validate.read_csv(ROOT / f"data/prediction-{name}.csv")} \
+        if name in ("e1", "e4", "e7", "e9", "e10") else {}  # fmt: skip
+    load = validate.read_csv(ROOT / "data/prediction-load.csv")
+    for run in plan.plan(plan.CAMPAIGNS[name]):
+        uplinks = run["uplinks"]
+        if published_rows:
+            row = published_rows[str(run["delay_ms"])]
+            rx1, rx2 = float(row["rx1_pct"]) / 100, float(row["rx2_pct"]) / 100
+            sent = rx1 + rx2
+        elif name == "e2":
+            arrive = 1 - run["loss_pct"] / 100
+            rx1, rx2 = (arrive**2, 0) if run["delay_ms"] == 100 else (0, arrive**4)
+            sent = rx1 + rx2
+        else:
+            columns = ("rx_window", "rx2_sf", "devices", "delay_ms")
+            row = next(row for row in load if all(int(row[column]) == run[column] for column in columns))
+            rx1, rx2, sent = float(row["accepted_pct"]) / 100, 0, float(row["transmitted_pct"]) / 100
+        counts = {"RX1": round(uplinks * rx1), "RX2": round(uplinks * rx2), "NO_ORDER": 0}
+        counts["LOST"] = uplinks - sum(counts.values())
+        busy = counts["RX1"] + counts["RX2"] - round(uplinks * sent)
+        yield dict.fromkeys(campaign.FIELDS, "") | run | counts | {"radio_busy": busy, "p_50_ms": "341.556"}
+
+
+@unittest.skipUnless(VENV.exists(), "no Python environment of the bench")
+class Figures(unittest.TestCase):
+    """From runs that have the predicted rates, with the real program of the analysis."""
+
+    NEEDS = {"delay": ("e1", "e7"), "limits": ("e1", "e7", "e4"), "loss": ("e2",), "load": ("e3", "e8"),
+             "settings": ("e1", "e9", "e10", "e7", "e4")}  # fmt: skip
+
+    def setUp(self):
+        if subprocess.run([VENV, "-c", "import matplotlib"], capture_output=True, check=False).returncode != 0:
+            self.skipTest("no matplotlib")
+        self.folder = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for path in (ROOT / "data").glob("prediction-*.csv"):
+            (self.folder / path.name).write_bytes(path.read_bytes())
+
+    def add(self, *names):
+        for name in names:
+            (self.folder / name).mkdir()
+            with (self.folder / name / "runs.csv").open("w", newline="", encoding="ascii") as handle:
+                writer = csv.DictWriter(handle, campaign.FIELDS, lineterminator="\n")
+                writer.writeheader()
+                writer.writerows(synthetic_runs(name))
+            command = [sys.executable, "-B", ROOT / "bench/analyse.py", name, "--data", self.folder]
+            subprocess.run(command, check=True, capture_output=True)
+
+    def draw(self, output, *names):
+        command = [VENV, "-B", ROOT / "bench/figures.py", *names, "--data", self.folder, "--output", self.folder / output]
+        return subprocess.run(command, check=False, capture_output=True, text=True)
+
+    def test_each_figure(self):
+        """Two times: equal data give equal files, so that 'git diff' shows a real change."""
+        self.add(*sorted({name for names in self.NEEDS.values() for name in names}))
+        for output in ("one", "two"):
+            result = self.draw(output)
+            self.assertEqual((result.returncode, result.stderr), (0, ""))
+        for figure in self.NEEDS:
+            for form, start in (("pdf", b"%PDF"), ("png", b"\x89PNG")):
+                content = (self.folder / f"one/{figure}.{form}").read_bytes()
+                self.assertEqual(content[:4], start)
+                self.assertEqual(content, (self.folder / f"two/{figure}.{form}").read_bytes(), (figure, form))
+
+    def test_missing_campaigns(self):
+        """Without a name, a figure without its data is only a message. With its name, it is an error."""
+        self.add("e2")
+        result = self.draw("all")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sorted(path.name for path in (self.folder / "all").iterdir()), ["loss.pdf", "loss.png"])
+        self.assertEqual(len(result.stderr.splitlines()), 4)
+        self.assertEqual(self.draw("one", "load").returncode, 1)
+        self.assertEqual(self.draw("one", "other").returncode, 2)
 
 
 if __name__ == "__main__":
