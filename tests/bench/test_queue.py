@@ -110,6 +110,25 @@ class Queue(unittest.TestCase):
         self.assertIsNone(queue.take(START + 1))
         self.assertIsNone(queue.take(START - 1_000))
 
+    def test_across_the_wrap(self):
+        """The counter returns to 0 between the two orders, or between the look and the start."""
+        for gap, expected in ((83_500, "COLLISION_PACKET"), (83_501, "NONE")):
+            queue = SemtechQueue()
+            self.assertEqual(queue.order(2**32 - 200_000, 2**32 - 50_000, SF7, ACK), "NONE")
+            self.assertEqual(queue.order(2**32 - 200_000, 2**32 - 50_000 + gap, SF7, ACK), expected)
+        queue = SemtechQueue()
+        queue.order(2**32 - 100_000, 10_000, SF7, ACK)
+        self.assertIsNone(queue.take(2**32 - 30_000))
+        self.assertEqual(queue.take(2**32 - 29_999), 10_000)
+
+    def test_without_crc(self):
+        """13 bytes at SF7: 46.336 ms with a CRC and 41.216 ms without, 46 and 41 in the queue."""
+        for crc, limit in ((True, 88_500), (False, 83_500)):
+            for gap, expected in ((limit, "COLLISION_PACKET"), (limit + 1, "NONE")):
+                queue = SemtechQueue()
+                self.assertEqual(queue.order(0, START, SF7, 13, crc), "NONE")
+                self.assertEqual(queue.order(0, START + gap, SF7, 13, crc), expected, (crc, gap))
+
     def test_take_in_the_order_of_the_starts(self):
         queue = SemtechQueue()
         for start in (START + 200_000, START):
