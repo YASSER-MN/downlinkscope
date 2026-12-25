@@ -12,7 +12,8 @@ Two waiting times of TCP would change the measurement:
   - TCP_QUICKACK: the broker does not have TCP_NODELAY, so it can wait for the acknowledgement of its first
     message before it sends the second one. The relay acknowledges at once, and not after 40 ms.
 
-The first line on the standard output shows that the relay is ready. SIGTERM stops it.
+The first line on the standard output shows that the relay is ready. With the port 0, the system chooses a free
+port, and this line has it. SIGTERM stops the relay.
 Only the standard library is necessary.
 """
 
@@ -78,7 +79,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         with socket.create_server(args.listen) as server:
-            print("relay: {}:{} to {}:{}".format(*args.listen, *args.connect), flush=True)
+            print("relay: {}:{} to {}:{}".format(*server.getsockname(), *args.connect), flush=True)
             serve(server, args.connect)
     except OSError as exc:
         print(f"relay.py: error: {exc}", file=sys.stderr)

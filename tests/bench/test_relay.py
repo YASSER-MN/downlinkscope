@@ -31,11 +31,12 @@ class Relay(unittest.TestCase):
         self.broker = self.enterContext(socket.create_server((LOCAL, 0)))
         self.broker.settimeout(5)
         self.server = self.enterContext(socket.create_server((LOCAL, 0)))
-        threading.Thread(target=self.serve, daemon=True).start()
+        # The address now, and not in the thread: test_no_broker closes the broker at once.
+        threading.Thread(target=self.serve, args=(self.broker.getsockname(),), daemon=True).start()
 
-    def serve(self):
+    def serve(self, broker):
         with contextlib.suppress(OSError):  # the end of the test closes the socket
-            relay.serve(self.server, self.broker.getsockname())
+            relay.serve(self.server, broker)
 
     def connect(self):
         """A client, and the connection that the broker gets for it."""
@@ -112,13 +113,13 @@ class Relay(unittest.TestCase):
 
     def test_program(self):
         """run.sh waits for the first line, and stops the program with SIGTERM."""
-        with socket.create_server((LOCAL, 0)) as unused:
-            port = unused.getsockname()[1]
         broker = ":".join(map(str, self.broker.getsockname()))
-        command = [sys.executable, "-B", ROOT / "bench/relay.py", "--listen", f"{LOCAL}:{port}", "--connect", broker]
+        command = [sys.executable, "-B", ROOT / "bench/relay.py", "--listen", f"{LOCAL}:0", "--connect", broker]
         with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as process:
             try:
-                self.assertEqual(process.stdout.readline(), f"relay: {LOCAL}:{port} to {broker}\n")
+                first = process.stdout.readline()
+                self.assertRegex(first, rf"^relay: {re.escape(LOCAL)}:[1-9]\d* to {re.escape(broker)}\n$")
+                port = int(first.split()[1].rpartition(":")[2])
                 with socket.create_connection((LOCAL, port), timeout=5) as client:
                     client.sendall(b"hello")
                     with self.broker.accept()[0] as other:
