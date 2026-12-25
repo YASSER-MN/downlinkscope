@@ -50,6 +50,8 @@ the test prints `SKIPPED`.
 
 ## Use
 
+The user manual is in French: [`docs/NOTICE.md`](docs/NOTICE.md).
+
 ```sh
 build/downlinkscope -r FILE -v              # read a capture file (no root rights)
 sudo build/downlinkscope -i gw0 -v          # capture on an interface, stop with Ctrl-C
