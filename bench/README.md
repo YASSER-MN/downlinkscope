@@ -67,6 +67,7 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 | `wrong_setting.py` | test on the bench: a run with a wrong setting must be refused |
 | `steps.py` | time of each step of ChirpStack, from its log (`run.sh server-log`, then `run.sh steps`) |
 | `diagnose.py` | says which part of the link to a server is broken: name, path, service or delay (`docs/NOTICE.md`, section 8) |
+| `data_sums.py` | checksums of `data/` (`make data-sums`, `make check-data`) |
 | `provision.py` | creates the application, device profile, gateway and devices |
 | `chirpstack/` | Docker Compose file and configuration, see `chirpstack/UPSTREAM.md` |
 
@@ -188,7 +189,8 @@ the list `campaigns/NAME.csv`, and `campaign.py` measures it:
 ```sh
 bash bench/campaign.sh e0 3         # the first 3 runs that are not finished
 bash bench/campaign.sh e0           # all the others, about 2 hours
-bench/run.sh store results/e0       # copy runs.csv to data/e0/, the files to data/e0/runs/
+bench/run.sh store results/e0       # copy runs.csv to data/e0/, the files to data/e0/runs/, write the checksums
+make data-sums                      # after the analysis: its tables are new files
 ```
 
 Each run is checked: no difference in `validate.py`, no open uplink, a correct

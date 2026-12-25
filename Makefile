@@ -1,6 +1,6 @@
 # DownlinkScope build file.
 # Targets: all, test, asan, coverage, fuzz, lint, format, compdb, verify-fast, verify, bench-lib,
-# predictions, reproduce, bench-up, bench-down, clean, help.
+# predictions, reproduce, data-sums, check-data, bench-up, bench-down, clean, help.
 
 CC      ?= cc
 BUILD   := build
@@ -61,7 +61,7 @@ LINT_SRC := $(wildcard src/*.c include/dls/*.h tests/unit/*.c tests/fuzz/*.c)
 GATEWAY_LINT := $(wildcard bench/gateway/*.[ch])
 
 .PHONY: all test asan coverage fuzz lint format compdb verify-fast verify bench-lib predictions reproduce \
-        bench-up bench-down clean help
+        data-sums check-data bench-up bench-down clean help
 
 all: $(TARGET)
 
@@ -108,6 +108,14 @@ reproduce: predictions
 	  if [ $$n = e18 ]; then python3 bench/elora/experiment.py --table data/e18; \
 	  else python3 bench/analyse.py $$n; python3 bench/causes.py data/$$n; fi; done
 	bench/.venv/bin/python bench/figures.py
+
+# The checksums of all the files of data/. A changed raw result is an error in both targets. 'make lint' does
+# the check too, so each verification and the CI have it.
+data-sums:
+	python3 bench/data_sums.py
+
+check-data:
+	python3 bench/data_sums.py --check
 
 # Unit tests, then the Python tools of the bench, then the program of the same
 # build from outside.
@@ -158,7 +166,7 @@ fuzz: $(FUZZ_DIR)/fuzz_semtech $(FUZZ_DIR)/fuzz_sequence
 # symbol pcap_next_ex must be there: an empty list would hide an error of nm.
 SEND_FUNCTIONS := pcap_inject|pcap_sendpacket|send|sendto|sendmsg|sendmmsg
 
-lint: $(TARGET)
+lint: $(TARGET) check-data
 	clang-format --dry-run --Werror $(LINT_SRC) $(GATEWAY_LINT)
 	cppcheck --quiet --error-exitcode=1 --enable=warning,style,performance,portability \
 	  --std=c11 --inline-suppr -Iinclude src include tests/unit tests/fuzz
@@ -212,7 +220,7 @@ help:
 	@echo "make asan    the same tests with sanitizers"
 	@echo "make coverage    the same tests, then the lines and branches that they reach"
 	@echo "make fuzz    fuzz the decoders, then the linker, with clang (FUZZ_TIME=60 seconds each)"
-	@echo "make lint    clang-format check, cppcheck, clang-tidy, shellcheck, passive program"
+	@echo "make lint    clang-format check, cppcheck, clang-tidy, shellcheck, passive program, checksums"
 	@echo "make format  format the sources in place"
 	@echo "make verify-fast  format check, build and unit tests (each commit)"
 	@echo "make verify       verify-fast, lint and sanitizers (each finished step)"
@@ -220,6 +228,8 @@ help:
 	@echo "make bench-lib   build the original queue of the gateway for the bench"
 	@echo "make predictions  calculate the published predictions again (data/prediction-*.csv)"
 	@echo "make reproduce    the predictions, the analysis of data/, and the figures"
+	@echo "make data-sums    write the checksums of data/ after a new result"
+	@echo "make check-data   compare data/ with its checksums"
 	@echo "make bench-up    start the test bench (see bench/README.md)"
 	@echo "make bench-down  stop the test bench"
 

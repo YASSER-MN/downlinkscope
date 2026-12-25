@@ -31,6 +31,7 @@ the experiments.
 - Campaigns with checks after each run, predictions that are published before the measurement, and
   `make reproduce`, which makes the analysis and the figures again from the stored data.
 - A diagnosis of the link to the server (`bench/diagnose.py`).
+- Checksums of all the stored results (`make check-data`), and a description of each file in `data/README.md`.
 - The Things Stack 3.37.0 as a second server. It is not used on the bench yet.
 - The same server with one line changed (`bench/tts.sh up-full-rtt`), for a comparison. It is not used yet.
 - The emulator ELoRa as a second gateway, behind a slow link (`bench/elora.sh`). It is not used yet.

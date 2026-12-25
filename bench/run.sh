@@ -422,6 +422,7 @@ store() {
         ;;
     *) die "not a folder of validate, of live, of server-time or of a campaign: $1" ;;
     esac
+    python3 bench/data_sums.py
 }
 
 # compare DIR: exit code 1 if the tool and another source are different

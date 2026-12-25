@@ -1,0 +1,86 @@
+# Measured data
+
+All the results come from this folder. `make reproduce` makes the predictions, the tables and the figures again
+from it, and `make check-data` compares each file with `SHA256SUMS`. A raw result never changes after its
+measurement. `bench/README.md` explains the bench, and `docs/spec/SPEC.md` the experiments and the rules.
+
+## Folders
+
+| Folder | Content | Measured (UTC) |
+|---|---|---|
+| `e0/` | time `p` of the server: 60 runs of 50 uplinks at 0, 100 and 200 ms. The source of the predictions | 24 December 2026 |
+| `e1/` | experiment E1, the delay from 0 to 1000 ms: 230 runs of 50 uplinks | 25 December 2026 |
+| `validation/` | the tool against the log of the gateway and the events of ChirpStack: 7 runs of 200 uplinks, with the captures | 25 December 2026 |
+| `live/` | the tool captures itself, 100 uplinks at 306 ms | 25 December 2026 |
+| `server-time/` | six runs with other gaps between the uplinks: does `p` change? | 24 December 2026 |
+| `token/` | one case of two orders with the same token (fact F16 of the specification) | 25 December 2026 |
+
+The other experiments get their folder after their measurement, with the same files as `e1/`.
+
+## Files
+
+| File | Content | Made by |
+|---|---|---|
+| `prediction-*.csv` | the predictions. Each one is published before the first run of its experiment | `bench/predict.sh` |
+| `NAME/runs.csv` | one line for each run, see below | `bench/campaign.py` |
+| `NAME/runs/RUN.tool.csv` | output of `downlinkscope` for the capture, one line for each uplink (specification, section 10) | the tool |
+| `NAME/runs/RUN.gateway.csv` | log of the simulated gateway, one line for each uplink | `bench/refsim.py` |
+| `NAME/runs/RUN.json` | the settings and the environment of the run: commit, date, kernel, versions, digests of the images | `bench/run.sh` |
+| `NAME/points.csv` | the runs of a setting together, next to the prediction | `bench/analyse.py` |
+| `NAME/limits.csv` | the measured limits of the delay, next to the prediction | `bench/analyse.py` |
+| `NAME/causes.csv` | the answers of the gateway for each setting | `bench/causes.py` |
+| `NAME/secondary.csv` | the time that the gateway really needs, from the captures | `bench/secondary.py` |
+
+The captures of the campaigns are not in the repository, because they are large. The other folders have
+their own `README.md`.
+
+## The columns of `runs.csv`
+
+An empty cell means "not used" or "no value". The older files do not have the later columns: a missing column has the
+default value of the bench. Times end with their unit. In `p_*_ms` the star is `min`, `5`, `50`, `95` and `max`:
+the smallest value, the values for 5, 50 and 95 %, and the largest one.
+
+| Column | Content |
+|---|---|
+| `run` | name of the run, and of its files in `runs/` |
+| `delay_ms`, `loss_pct` | delay and loss of the network, in each direction |
+| `rx1_delay_s` | `R`, the RX1 delay of the devices |
+| `devices`, `uplinks`, `gap_s` | number of devices, number of uplinks of the run, time between two uplinks |
+| `repetition` | number of the repetition. With random times, also the seed |
+| `region_delay_s`, `dedup_ms` | server: RX1 delay of the region, `deduplication_delay` |
+| `rx2_sf`, `rx_window` | spreading factor of RX2. Orders of the server: 0 for RX1 then RX2, 1 for RX1, 2 for RX2 |
+| `lead_time_ms` | `m`, the time that the gateway needs before a transmission |
+| `duration_s` | random times of the uplinks during this time. Empty: one uplink each `gap_s` |
+| `second_delay_ms` | delay of the link of a second gateway |
+| `signal`, `priority` | signal-to-noise ratio at the two gateways in dB, and their weights |
+| `delay_down_ms`, `jitter_ms` | delay from the server to the gateway if it is different, standard deviation of random delays |
+| `bridge` | `gateway`: the Gateway Bridge runs on the gateway |
+| `half_duplex`, `stat` | 1: the gateway hears nothing while it transmits. 1: it sends its report each 30 s |
+| `repeat`, `repeat_after_s` | each frame is sent again: how many times, and after how many seconds |
+| `fcnt_check` | 1: the server refuses a frame counter that it already saw |
+| `server` | empty: ChirpStack. `tts`: The Things Stack. `tts-full-rtt`: the same with one line changed |
+| `date` | start of the run, UTC |
+| `RX1`, `RX2`, `LOST`, `NO_ORDER`, `COPY` | number of uplinks with each class, from the tool |
+| `radio_busy` | accepted orders that met a busy radio, from the tool |
+| `sent`, `overwritten`, `missed` | gateway: orders that the radio transmitted, that a later one replaced, that the program took too late |
+| `boundary` | orders where the busy radio depends on less than the precision of the capture |
+| `not_received` | uplinks that a half-duplex gateway did not hear |
+| `p_*_ms` | time of the server: arrival of the order minus the round trip |
+| `p2_*_ms` | time of the bridge between a refusal and the order for RX2 |
+| `rx1_margin_*_ms`, `rx2_margin_*_ms` | margin of the orders for RX1, and of those for RX2 |
+| `round_trip_min_ms`, `round_trip_avg_ms`, `round_trip_max_ms` | round trip of the network, measured with `ping` before the run |
+| `lead_min_us`, `lead_50_us` | lead time in the log of the gateway minus the one from the capture: smallest value and median |
+| `load_average` | load of the computer at the start: 1, 5 and 15 minutes |
+| `commit`, `modified` | version of the code. `modified` must be `False` |
+| `tries` | number of the attempt that was good, 3 at the most |
+| `p_window` | the orders that give `p`: 1 for RX1, 2 for RX2, 0 for the only order of an uplink |
+| `seen_capture`, `seen_mqtt` | the orders with each delay and spreading factor, in the capture and in the messages of the server |
+| `second_round_trip_avg_ms` | round trip of the link of the second gateway |
+
+## Computer and versions
+
+The runs of the table above are from one laptop: Windows 11, WSL 2 with Debian 13, kernel 6.18.58.1, 8 processors.
+
+- ChirpStack 4.20.1, Gateway Bridge 4.1.2, Mosquitto 2, PostgreSQL 14, Redis 7. Each `RUN.json` has the digests of the images.
+- `downlinkscope` 0.1.0 with libpcap 1.10.5.
+- Queue of the gateway: `sx1302_hal` 2.1.0, without a change (`third_party/semtech`).
