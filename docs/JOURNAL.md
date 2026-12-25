@@ -292,3 +292,31 @@ bench/run.sh steps results/e0/chirpstack.log --csv data/e0/steps.csv
 bench/run.sh steps results/e0/chirpstack.log --from 2026-12-24T21:31:33Z --to 2026-12-24T22:14:42Z
 bench/run.sh steps results/e0/chirpstack.log --from 2026-12-24T23:01:44Z
 ```
+
+## 2026-12-25: the predictions are published before the measurements
+
+This commit publishes the prediction of each experiment, the rules of the
+comparison and the program of the analysis (`docs/spec/SPEC.md`, section 7). They
+use only the times of the server in `data/e0`. `make predictions` makes the files
+again.
+
+Four results were not in the proposal:
+
+- **RX2 does not add 500 ms.** The bridge sends the order for RX2 only after the
+  refusal of the first order, so the delay counts four times. The limit goes from
+  307 ms to only 403 ms. With `R` = 5 s, RX2 adds nothing: the limit is 2307 ms with
+  and without it.
+- **A longer RX1 delay needs two settings.** If only the device has `R` = 5 s, ChirpStack
+  waits 4 s more before it answers (`uplink/data.rs`), and the link gets no time: the
+  limit stays at 307 ms. This was found in the source code, before any
+  measurement with `R` = 5 s. E4 now sets the delay in the region and in the devices, and
+  E9 was added to measure the other case. A shorter deduplication (`uplink/mod.rs`)
+  gives time to the link: E10 was added to measure this (382 ms for RX1).
+- **One setting of the server nearly doubles the limit.** With `rx_window = 2`,
+  ChirpStack sends only the order for RX2, and directly. The delay counts two
+  times, and the limit is 807 ms. Experiment E7 was added to measure this.
+- **With many devices, RX2 at SF12 makes the result worse.** In the simulation with
+  the original queue of the gateway, 50 devices with a delay of 100 ms get 59 % of
+  their acknowledgements. Without RX2 they get 82 %, and with RX2 at SF9 93 %. An
+  acknowledgement that collides in RX1 goes to RX2 and blocks the radio for
+  1.155 s. Experiment E8 was added to measure this.

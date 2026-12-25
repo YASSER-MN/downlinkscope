@@ -30,6 +30,42 @@ first receive window (RX1) to the second (RX2), and which are lost?
 compares unsigned 32-bit counters, so an order in the past looks like an order
 far in the future.
 
+**Small terms.** The bench shows three more times, each one shorter than 2 ms.
+The predictions of section 7 contain them.
+
+| Symbol | Meaning |
+|---|---|
+| `e` | round trip that `ping` measures, minus `2d` |
+| `k` | time from the arrival of an order at the interface to the decision of the gateway |
+| `p2` | time of the bridge between the refusal and the order for RX2 |
+
+- RX1: `2d + e + p + k + m < R`
+- RX2 after a refused RX1: `4d + 2e + p + p2 + k + m < R + 1 s`
+
+**When RX2 does not help.** RX2 gives a longer limit for `d` than RX1 only if
+`R < 1 s + p + m + k - p2`, about 1.4 s. `R` is a whole number of seconds. So for
+`R` of 2 s or more, RX2 never saves an order that is too late for RX1: the refusal
+and the second order need one more round trip, and it is longer than the second
+between the two windows.
+
+**Setting of the server.** The setting `rx_window` of ChirpStack (F12) changes the
+condition:
+
+| `rx_window` | Orders | Limit for `d` |
+|---|---|---|
+| 0, default | RX1, then RX2 after a refusal | `(R + 1 s - 2e - p - p2 - k - m) / 4`, or the limit of RX1 if it is longer |
+| 1 | only RX1 | `(R - e - p - k - m) / 2` |
+| 2 | only RX2, sent directly | `(R + 1 s - e - p - k - m) / 2` |
+
+**Waiting times of the server.** Most of `p` is not calculation. It is waiting, and
+the configuration decides it (F1, F14):
+
+| Setting | Effect |
+|---|---|
+| `deduplication_delay`, 200 ms by default | a part of `p`. 150 ms less gives 75 ms more for `d` in RX1. The server needs this time only if several gateways receive the same uplink |
+| `rx1_delay` of the region and the RX1 delay of the device, both 5 s | `R` = 5 s, and `p` does not change: the limit grows by 2 s |
+| only the RX1 delay of the device, 5 s | `R` = 5 s, but the server waits 4 s more: `p` grows by the same time, and the limit for `d` does not change |
+
 ## 3. Facts from the source code
 
 Versions: ChirpStack 4.20.1, Gateway Bridge 4.1.2, `sx1302_hal` 2.1.0.
@@ -47,10 +83,15 @@ Versions: ChirpStack 4.20.1, Gateway Bridge 4.1.2, `sx1302_hal` 2.1.0.
 | F9 | The gateway sends `TX_ACK` without error when the order enters the queue. It takes the order from the queue 30 to 40 ms before the start. If the radio still transmits another frame at that moment, the gateway drops the order and informs only its local log | `lora_pkt_fwd.c`, `thread_jit`, `TX_EMITTING`; `jitqueue.c`, `TX_JIT_DELAY` |
 | F10 | `COLLISION_PACKET` also means that the queue of the gateway is full | `lora_pkt_fwd.c`, `send_tx_ack`, `JIT_ERROR_FULL` |
 | F11 | The gateway does not answer an order with a format error, for example a wrong data rate. It informs only its local log | `lora_pkt_fwd.c`, `thread_down`, "TX aborted" |
+| F12 | The setting `rx_window` of a region selects the orders of an answer: 0 for RX1 and RX2, 1 for RX1, 2 for RX2. ChirpStack does not measure the round trip to the gateway. Its configuration file only says that the round trip must be less than the first window | `downlink/data.rs`, `set_tx_info`; `cmd/configfile.rs`, `deduplication_delay` |
+| F13 | The European rules limit the transmit time of a gateway that does not listen first: in one hour, 1 % (36 s) in 865 to 868 MHz and in 868.0 to 868.6 MHz (RX1), and 10 % (360 s) in 869.4 to 869.65 MHz (RX2). The Semtech program does not apply this limit. ChirpStack only stores the values that its own gateway program sends | ERC Recommendation 70-03, annex 1 (h1.4, h1.5, h1.7) and appendix 5; no such code in `packet_forwarder/src`; `uplink/stats.rs`, `gw.proto` ("Concentratord only") |
+| F14 | Before the answer, the server waits `get_downlink_data_delay`, and also the difference if the RX1 delay of the device is longer than `rx1_delay` of the region. The purpose is more time for the application, not for the link | `uplink/data.rs`, `start_downlink_data_flow`, `rx1_delay_increase` |
 
 F6 and F7 decide the second ground truth (requirement V2). F8 is the reason
 for `mac_commands_disabled` in the bench configuration. F9 means that the
-server can count an ACK as sent although the gateway never transmitted it.
+server can count an ACK as sent although the gateway never transmitted it. F13
+means that E3 and E8 show what the programs do, not an operation that the law
+permits: 873 answers in one hour at SF7 in RX1, 311 at SF12 and 2493 at SF9 in RX2.
 
 ## 4. Requirements
 
@@ -99,12 +140,16 @@ and the Wilson interval at 95 %.
 | V1 | The classes of the tool are equal to the log of the simulated gateway: 4 delays, 200 uplinks or more, 100 % | 4.8, phase 1 | comparison table |
 | V2 | The classes of the tool are equal to the gateway events of the bridge (F7), same runs | | comparison table |
 | V3 | `p` is measured at `d = 0`, and the two limits are written in the journal before the campaign | table 2, 3.4 | journal entry with an earlier date |
-| E1 | Delay `d`: 0 to 1000 ms, steps of 50 ms, and steps of 10 ms from 280 to 440 ms. `R` = 1 s | table 5 | figure, data |
+| E1 | Delay `d`: 0 to 1000 ms, steps of 50 ms, and steps of 2 ms from 290 to 320 ms and from 392 to 412 ms, where the prediction puts the two limits. `R` = 1 s | table 5 | figure, data |
 | E2 | Loss `q`: 0, 1, 5 and 10 %, at `d` = 100 and 380 ms | table 5 | figure, data |
 | E3 | Devices `N`: 1, 10 and 50, at `d` = 100 and 380 ms. Collisions of orders, and orders accepted but not transmitted | table 5 | figure, data |
-| E4 | RX1 delay `R` = 5 s: `d` from 0 to 1000 ms, steps of 50 ms, and steps of 25 ms from 2250 to 2400 ms | table 5, 3.4 | figure, data |
-| E5 | Maximum delay: the value of `d` where the rate of RX1 goes below 50 %, with its uncertainty, compared with `(R - p - m) / 2` | table 6 | table |
+| E4 | RX1 delay `R` = 5 s, in the region and in the devices (F14): `d` from 0 to 1000 ms, steps of 50 ms, then 2200 ms, 2250 ms, steps of 5 ms from 2285 to 2330 ms, and 2400 ms | table 5, 3.4 | figure, data |
+| E5 | Maximum delay: the value of `d` where the rate of RX1 goes below 50 %, with its uncertainty, compared with `(R - p - m) / 2`. From E1, and for the older gateway (`m` = 32.5 ms) from a sweep in steps of 2 ms from 295 to 325 ms and from 394 to 416 ms | table 6 | table |
 | E6 | `make reproduce` builds each figure again from the raw data in a new clone, on a second machine | 8, method | log of the second machine |
+| E7 | Only RX2 (`rx_window = 2`), `R` = 1 s: `d` from 0 to 1000 ms, steps of 100 ms, and steps of 2 ms from 790 to 820 ms | | figure, data |
+| E8 | Load and window: 10 and 50 devices with only RX1 at 100 ms, and with RX2 at SF9 (`rx2_dr = 3`) at 100 and 380 ms, compared with E3 | | figure, data |
+| E9 | RX1 delay `R` = 5 s only in the devices (F14): `d` = 250, 350 and 500 ms, and steps of 5 ms from 290 to 320 ms and from 392 to 412 ms | | table |
+| E10 | A shorter time of the server: `deduplication_delay` = 50 ms, steps of 2 ms from 366 to 396 ms and from 430 to 450 ms. With E1, E4 and E5, each quantity of the equation changes alone one time | | table |
 
 ## 5. Out of scope
 
@@ -113,8 +158,8 @@ and C, several gateways, a real gateway (phase 2 of the proposal: no gateway
 is available), comparison with another network server.
 
 Optional, only after all the requirements above: detection of a repeated
-frame and of a burst of join requests (part 9 of the proposal), and a second
-simulated gateway in C.
+frame and of a burst of join requests (part 9 of the proposal), and of a
+transmit time above the legal limit (F13).
 
 ## 6. Decisions
 
@@ -131,21 +176,120 @@ simulated gateway in C.
 | D9 | An answer closes the older orders without an answer | the gateway answers in the order of arrival. In a simulation that knows the truth, 80 of 10 000 uplinks got a wrong class without this rule, and 0 of 75 000 with it |
 | D10 | An uplink whose window is not over at the end of the capture does not count in the rates | its class can still change. A rate with such uplinks depends on the moment of the stop |
 
-## 7. Predictions, written before the measurements
+## 7. Predictions, published before the measurements
 
-These values come from the model of section 2 and from the facts of section
-3, with `p` = 314 ms (feasibility test of 22 December 2026, not a bench
-measurement) and `m` = 42.5 ms. The value of `p` that the bench measures at
-`d = 0` replaces 314 ms before the campaign (V3). The other values follow.
+This section is on GitHub before the first run of E1, and it does not change
+after that. The run of the CI for this commit has the date of GitHub, and each
+experiment has its dates in `runs.csv`. An older version of 22 December used
+`p` = 314 ms, from a test without the bench.
 
-| Experiment | Prediction | Formula |
+### Measured values
+
+| Value | Result | Source |
 |---|---|---|
-| E1 | RX1 stops at `d` = 322 ms, RX2 stops at `d` = 411 ms | `(R - p - m) / 2`, `(R + 1 s - p - m) / 4` |
-| E2, `d` = 100 ms | rate of RX1 for `q` = 1, 5, 10 %: 98.0, 90.3, 81.0 % | `(1 - q)^2`: the uplink and the order cross the link |
-| E2, `d` = 380 ms | rate of RX2 for `q` = 1, 5, 10 %: 96.1, 81.5, 65.6 % | `(1 - q)^4`: uplink, first order, refusal and second order cross the link |
-| E3, `d` = 380 ms | transmitted ACKs for 1, 10 and 50 devices with one uplink each 20 s: 95, 67 and 29 % | `1 / (1 + N T / 20 s)`, one radio, `T` = 0.991 s (SF12, 12 bytes), uplinks at random times |
-| E3, `d` = 100 ms | 100, 98 and 91 %, before the collision test of the queue | the same, `T` = 0.041 s (SF7) |
-| E4 | no refused order for `d` below 1 s; RX1 stops at `d` = 2322 ms | `(R - p - m) / 2` with `R` = 5 s |
+| `p` | median 341.6 ms, 5 %: 319.2 ms, 95 %: 358.4 ms. Median of one run: 327.7 to 355.3 ms | campaign `e0`: 60 runs, 3000 uplinks, `d` = 0, 100 and 200 ms (`data/e0`) |
+| `p` in the time | mean of the medians: 343.8 ms for the first 20 runs, 336.7 ms for the last 20 | `e0`. The delay has no visible effect (`docs/JOURNAL.md`) |
+| `e` | 0.80 ms | `e0` |
+| `k` | 0.70 ms | `e0`: time in the log of the gateway, compared with the capture |
+| `p2` | 1.60 ms | `data/validation`, `data/server-time`. In `e0`, no order goes to RX2 |
+| `m` | 42.5 ms | F5 |
+
+### Limits
+
+The limit is the first delay where fewer than half of the uplinks get their
+order in time. The interval is the same calculation with the values of `p` of each
+run alone: the lowest and the highest limit.
+
+| Experiment | Window | Limit for `d` | Interval |
+|---|---|---|---|
+| E1: `R` = 1 s | RX1 | 307.2 ms | 300.4 to 314.2 ms |
+| | RX1 or RX2 | 403.0 ms | 399.6 to 406.5 ms |
+| E5: `m` = 32.5 ms, the older gateway | RX1 | 312.2 ms | 305.4 to 319.2 ms |
+| | RX1 or RX2 | 405.5 ms | 402.1 to 409.0 ms |
+| E4: `R` = 5 s in the region and in the devices | RX1, and RX2 never helps | 2307.2 ms | 2300.4 to 2314.2 ms |
+| E7: only RX2, `R` = 1 s | RX2 | 807.2 ms | 800.4 to 814.2 ms |
+| E9: `R` = 5 s only in the devices, `p` + 4 s (F14) | RX1 | 307.2 ms | 300.4 to 314.2 ms |
+| | RX1 or RX2 | 403.0 ms | 399.6 to 406.5 ms |
+| E10: `p` - 150 ms (`deduplication_delay` = 50 ms) | RX1 | 382.2 ms | 375.4 to 389.2 ms |
+| | RX1 or RX2 | 440.5 ms | 437.1 to 444.0 ms |
+
+`data/prediction-e1.csv`, `-e4.csv`, `-e5.csv`, `-e7.csv`, `-e9.csv` and `-e10.csv` have
+the rate of each class for each delay, with its interval (`bench/model.py`).
+
+### Loss (E2)
+
+`q` is the loss in each direction. A capture at the gateway sees each uplink, so
+the class depends on the packets that come back.
+
+| `q` | `d` = 100 ms: RX1 | NO_ORDER | `d` = 380 ms: RX2 | LOST | NO_ORDER |
+|---|---|---|---|---|---|
+| 0 % | 100.0 % | 0.0 % | 100.0 % | 0.0 % | 0.0 % |
+| 1 % | 98.0 % | 2.0 % | 96.1 % | 2.0 % | 2.0 % |
+| 5 % | 90.2 % | 9.8 % | 81.5 % | 8.8 % | 9.8 % |
+| 10 % | 81.0 % | 19.0 % | 65.6 % | 15.4 % | 19.0 % |
+
+- RX1 at 100 ms: `(1 - q)^2`. The uplink and the order cross the link.
+- RX2 at 380 ms: `(1 - q)^4`. The uplink, the first order, its refusal and the
+  second order cross the link.
+
+### Load (E3 and E8)
+
+Each device sends one confirmed uplink in each period of 20 s, at a random time.
+The values come from a simulation (`bench/load.py`) with the original queue of the
+gateway (F5) and the measured values of `p`: 40 runs of 300 s for each line.
+"Accepted" is the part of the uplinks with an accepted order, "transmitted" the
+part whose order leaves the antenna (F9). The range contains the mean of five runs
+in 95 % of the cases. The table is also in `data/prediction-load.csv`.
+
+| Setting | Devices | `d` | Accepted | Transmitted | Range | Radio transmits |
+|---|---|---|---|---|---|---|
+| E3: RX1, then RX2 at SF12 | 1 | 100 ms | 100.0 % | 100.0 % | 100.0 % | 0 % |
+| E3: RX1, then RX2 at SF12 | 10 | 100 ms | 99.3 % | 97.9 % | 96.6 to 99.2 % | 4 % |
+| E3: RX1, then RX2 at SF12 | 50 | 100 ms | 81.4 % | 59.0 % | 56.6 to 61.4 % | 45 % |
+| E3: RX1, then RX2 at SF12 | 1 | 380 ms | 99.8 % | 99.8 % | 98.9 to 100.0 % | 6 % |
+| E3: RX1, then RX2 at SF12 | 10 | 380 ms | 95.1 % | 63.1 % | 61.0 to 65.2 % | 36 % |
+| E3: RX1, then RX2 at SF12 | 50 | 380 ms | 79.1 % | 24.6 % | 24.2 to 25.0 % | 71 % |
+| E8: only RX1 | 10 | 100 ms | 95.9 % | 95.9 % | 94.5 to 97.3 % | 2 % |
+| E8: only RX1 | 50 | 100 ms | 82.1 % | 82.1 % | 81.1 to 83.1 % | 8 % |
+| E8: RX1, then RX2 at SF9 | 10 | 100 ms | 99.9 % | 99.9 % | 99.6 to 100.0 % | 2 % |
+| E8: RX1, then RX2 at SF9 | 50 | 100 ms | 93.0 % | 93.0 % | 92.1 to 93.9 % | 16 % |
+| E8: RX1, then RX2 at SF9 | 10 | 380 ms | 95.1 % | 91.0 % | 88.8 to 93.1 % | 7 % |
+| E8: RX1, then RX2 at SF9 | 50 | 380 ms | 79.1 % | 66.7 % | 65.8 to 67.6 % | 24 % |
+
+- An ACK needs 1.155 s of radio at SF12, 0.144 s at SF9 and 0.041 s at SF7. At
+  380 ms, each ACK goes to RX2. The part that is transmitted is then near
+  `1 / (1 + N T / 20 s)`, with `T` the time on air.
+- With 50 devices, RX2 at SF12 makes the result worse and not better: an order that
+  is refused because of a collision in RX1 goes to RX2, where it blocks the radio
+  for 1.155 s.
+- The bench does not apply the legal limit of the transmit time (F13). The last
+  column shows where a gateway that respects the law must transmit less: the limit is
+  1 % for RX1 and 10 % for RX2.
+
+### Rules of the comparison
+
+The program `bench/analyse.py` applies these rules. It is published with them.
+
+1. Limits (E1, E4, E5, E7, E9, E10). The rate of a delay is the rate of its five runs
+   together. A rate can only decrease with the delay, so neighbours in the wrong
+   order get their mean. Then the limit is the delay where the rate crosses 50 %, by
+   linear interpolation. The prediction is correct if this limit is in the interval.
+   The limit gets its own interval at 95 % from 2000 random draws of the runs.
+2. The equation. `p` moves by some milliseconds from one hour to the next, so the
+   interval of the prediction is wide, and a limit inside it does not prove much. A
+   second comparison is stricter: the equation of section 2 is calculated again with
+   the median `p` of the campaign itself. The equation is confirmed if the measured
+   limit differs by 2.5 ms or less (RX1, or only RX2), or by 1.5 ms or less (RX1 or
+   RX2). In 300 simulated campaigns with the runs of `e0`, a correct equation passed in
+   97 % of the cases or more.
+3. Each run of these experiments is compared with the interval of its delay. The
+   interval goes from the lowest to the highest of the 60 runs of `e0`, so a new run
+   is in it with a probability of 59/61 = 97 % if nothing else changes.
+4. E2: the predicted rate is compared with the Wilson interval at 95 % of all the
+   uplinks of a point. One point of 20 can be outside by chance.
+5. E3 and E8: the mean of the five runs is compared with the range.
+6. If the median `p` of a campaign, without the change of E9 and E10, is not in the
+   range of the runs of `e0`, the report says it.
 
 A difference between a prediction and a measurement is a result. The report
 gives its cause, or says that the cause is not known.
