@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""figures.py - the figures of the report, from data/*/points.csv, data/*/limits.csv and data/prediction-*.csv.
+"""figures.py - the figures of the report, from data/*/points.csv, limits.csv, runs.csv, causes.csv and data/prediction-*.csv.
 
 Usage: figures.py [NAME...] [--data data] [--output figures]
-NAME: delay, limits, loss, load, settings. Without a name: each figure that has its data.
+NAME: delay, limits, causes, loss, load, settings, gateways. Without a name: each figure that has its data.
 The text of the figures is French, like the report. Lines and bands are the published
-predictions, points are measurements.
+predictions, points are measurements. A bar goes from the lowest to the highest of the five runs.
 
 Requirements: matplotlib (bench/requirements.lock)
 """
@@ -23,8 +23,9 @@ import matplotlib.pyplot as plt  # noqa: E402
 BLUE, ORANGE, GREEN = "#257de0", "#f47230", "#00b894"  # RX1, RX2 (SF12), RX2 at SF9
 TEXT, SECOND, GRID, WHITE = "#191919", "#666666", "#e4e4e4", "#ffffff"
 WIDTH = 16 / 2.54  # width of the text of the report, in inches
-# One hop over a geostationary satellite, one direction (RFC 2488, section 2).
-SATELLITE_MS = (239.6, 279.0)
+# Average latency from a LoRaWAN gateway to ChirpStack over a geostationary satellite: Stiri et al., 2026, section 3.1.
+SATELLITE_MS = 343.7
+M_MS = 42.5  # lead time that the gateway needs
 STYLE = {
     "font.family": "sans-serif", "font.sans-serif": ["Arial", "Liberation Sans", "DejaVu Sans"], "font.size": 8.5,
     "text.color": TEXT, "axes.labelcolor": TEXT, "axes.edgecolor": "#bbbbbb", "axes.linewidth": 0.7,
@@ -50,12 +51,28 @@ def points(data: pathlib.Path, name: str, quantity: str) -> list[dict[str, float
     return [{key: float(value) for key, value in row.items() if key != "quantity" and value} for row in rows]
 
 
-def measured(ax, x, rows, color, size=4.6, errors=True):
-    """Points with a white ring, and the Wilson interval at 95 %."""
+CLASSES = {"in_time": ("RX1", "RX2"), "accepted": ("RX1", "RX2"), "transmitted": ("RX1", "RX2")}
+
+
+def extremes(data: pathlib.Path, name: str, quantity: str, row: dict[str, float]) -> tuple[float, float]:
+    """The lowest and the highest rate of the runs of a point, from runs.csv."""
+    keys = [key for key in ("delay_ms", "loss_pct", "devices", "rx_window", "rx2_sf") if key in row]
+    rates = []
+    for run in read(data / name / "runs.csv"):
+        if all(float(run.get(key) or {"rx2_sf": 12}.get(key, 0)) == row[key] for key in keys):
+            count = sum(int(run[column]) for column in CLASSES.get(quantity, (quantity,)))
+            count -= int(run["radio_busy"]) if quantity == "transmitted" else 0
+            rates.append(100 * count / int(run["uplinks"]))
+    return min(rates), max(rates)
+
+
+def measured(ax, x, rows, color, size=4.6, bars=None):
+    """Points with a white ring. bars: (data, name, quantity), for a bar from the lowest to the highest run."""
     y = [row["mean_pct"] for row in rows]
-    if errors:
-        low = [max(0, a - row["wilson_low_pct"]) for a, row in zip(y, rows, strict=True)]
-        high = [max(0, row["wilson_high_pct"] - a) for a, row in zip(y, rows, strict=True)]
+    if bars:
+        ends = [extremes(*bars, row) for row in rows]
+        low = [max(0, a - end[0]) for a, end in zip(y, ends, strict=True)]
+        high = [max(0, end[1] - a) for a, end in zip(y, ends, strict=True)]
         ax.errorbar(x, y, yerr=[low, high], fmt="none", ecolor=color, elinewidth=0.9, zorder=4)
     ax.plot(x, y, "o", ms=size, mfc=color, mec=WHITE, mew=0.9, zorder=5, clip_on=False)
 
@@ -92,13 +109,13 @@ def delay(data: pathlib.Path):
         total = [100 - value for value in lost]
         ax.fill_between(x, 0, rx1, color=BLUE, alpha=0.16, lw=0)
         ax.fill_between(x, rx1, total, color=ORANGE, alpha=0.16, lw=0)
-        ax.axvspan(*SATELLITE_MS, color=SECOND, alpha=0.13, lw=0)
+        ax.axvline(SATELLITE_MS, color=SECOND, lw=0.9, ls=(0, (3, 3)), zorder=2)
         coarse = 50 if name == "e1" else 100
         for quantity, line, color in (("in_time", total, ORANGE), ("RX1", rx1, BLUE)):
             if max(line) > 0:
                 ax.plot(x, line, color=color, zorder=3)
                 rows = [row for row in points(data, name, quantity) if row["delay_ms"] % coarse == 0]
-                measured(ax, [row["delay_ms"] for row in rows], rows, color, errors=False)
+                measured(ax, [row["delay_ms"] for row in rows], rows, color)
         limits = {row["window"]: float(row["limit_ms"]) for row in read(data / name / "limits.csv")}
         for window, value in limits.items():
             ax.annotate(f"{french(value)}\u00a0ms", (value, 50), xytext=(5, 0), textcoords="offset points", va="center",
@@ -106,14 +123,14 @@ def delay(data: pathlib.Path):
         first = limits.get("RX1", 0)
         last = limits["in_time"]
         if first:
-            ax.text(first * 0.39, 50, "livrés en RX1", ha="center", va="center")
-        ax.text((first + last) / 2 if first else last * 0.65, 80 if first else 50, "livrés\nen RX2" if first else "livrés en RX2",
+            ax.text(first * 0.39, 50, "acceptés en RX1", ha="center", va="center")
+        ax.text((first + last) / 2 + 14 if first else last * 0.7, 80 if first else 50, "RX2" if first else "acceptés en RX2",
                 ha="center", va="center")  # fmt: skip
         ax.text((last + 1000) / 2, 25, "perdus", ha="center", va="center")
         ax.set_title(title)
         percent_axis(ax, "part des messages")
         ax.set_xlim(0, 1000)
-        ax.text(sum(SATELLITE_MS) / 2, 50, "satellite géostationnaire", rotation=90, ha="center", va="center", fontsize=7.5)
+    axes[1].text(SATELLITE_MS - 8, 50, "liaison par satellite\n(Stiri et al., 2026)", rotation=90, ha="right", va="center", fontsize=7.5, linespacing=1.1)
     add_key(axes[0], loc="lower right", bbox_to_anchor=(1, 1.0))
     axes[1].set_xticks(range(0, 1001, 100), [french(value) for value in range(0, 1001, 100)])
     axes[1].set_xlabel("délai de la liaison dans un sens, en ms")
@@ -140,7 +157,7 @@ def limits(data: pathlib.Path):
             x, low, high, middle = ([values[index] for index in keep] for values in (x, low, high, middle))
         ax.fill_between(x, low, high, color=color, alpha=0.16, lw=0)
         ax.plot(x, middle, color=color, zorder=3)
-        measured(ax, [row["delay_ms"] for row in near], near, color)
+        measured(ax, [row["delay_ms"] for row in near], near, color, bars=(data, name, window))
         ax.axhline(50, color=SECOND, lw=1.1, ls=(0, (6, 4)), zorder=2)
         numbers = [[french(float(limit[key]), 1) for key in keys] for keys in (
             ("predicted_ms", "predicted_low_ms", "predicted_high_ms"), ("limit_ms", "limit_low_ms", "limit_high_ms"))]  # fmt: skip
@@ -165,7 +182,7 @@ def loss(data: pathlib.Path):
     for delay_ms, window, power, color in ((100, "RX1", 2, BLUE), (380, "RX2", 4, ORANGE)):
         ax.plot(steps, [100 * (1 - value / 100) ** power for value in steps], color=color, zorder=3)
         rows = [row for row in points(data, "e2", window) if row["delay_ms"] == delay_ms]
-        measured(ax, [row["loss_pct"] for row in rows], rows, color)
+        measured(ax, [row["loss_pct"] for row in rows], rows, color, bars=(data, "e2", window))
         ax.annotate(f"d = {delay_ms} ms : réponse en {window},\nla liaison est traversée {power} fois", (10, 100 * 0.9**power),
                     xytext=(9, 0), textcoords="offset points", va="center", annotation_clip=False)  # fmt: skip
     ax.set_xlim(0, 10)
@@ -185,7 +202,7 @@ def load(data: pathlib.Path):
     for row in read(data / "prediction-load-curves.csv"):
         key = (int(row["delay_ms"]), int(row["rx_window"]), int(row["rx2_sf"]))
         lines[key].append((int(row["devices"]), float(row["transmitted_pct"])))
-    rows = [row for name in ("e3", "e8") for row in points(data, name, "transmitted")]
+    rows = [row | {"name": name} for name in ("e3", "e8") for row in points(data, name, "transmitted")]
     figure, axes = plt.subplots(1, 2, figsize=(WIDTH, 3.0), sharey=True, layout="constrained")
     for ax, delay_ms, title in zip(axes, (100, 380), ("a) d = 100 ms", "b) d = 380 ms"), strict=True):
         for (window, factor), (label, color) in settings.items():
@@ -195,7 +212,10 @@ def load(data: pathlib.Path):
             x, y = zip(*line, strict=True)
             ax.plot(x, y, color=color, zorder=3)
             found = [row for row in rows if (row["delay_ms"], row["rx_window"], row["rx2_sf"]) == (delay_ms, window, factor)]
-            measured(ax, [row["devices"] for row in found], found, color)
+            for name in ("e3", "e8"):
+                part = [{key: value for key, value in row.items() if key != "name"} for row in found if row["name"] == name]
+                if part:
+                    measured(ax, [row["devices"] for row in part], part, color, bars=(data, name, "transmitted"))
             ax.annotate(label, (x[-1], y[-1]), xytext=(7, 0), textcoords="offset points", va="center", annotation_clip=False)
         ax.set_title(title)
         ax.set_xlim(0, 50)
@@ -207,15 +227,16 @@ def load(data: pathlib.Path):
 
 
 def settings(data: pathlib.Path):
-    """E1, E9, E10, E7 and E4: the measured limit for each setting of the server."""
+    """E1, E9, E10, E13, E7 and E4: the measured limit for each setting."""
     rows = [
         ("e1", "Réglage par défaut"), ("e9", "Délai RX1 de 5 s,\ndans le capteur seulement"), ("e10", "Déduplication de 50 ms"),
-        ("e7", "RX2 seulement"), ("e4", "Délai RX1 de 5 s, dans\nla région et le capteur"),
+        ("e13", "Pont sur la passerelle"), ("e7", "RX2 seulement"), ("e4", "Délai RX1 de 5 s, dans\nla région et le capteur"),
     ]  # fmt: skip
-    figure, ax = plt.subplots(figsize=(WIDTH, 2.5), layout="constrained")
+    rows = [row for row in rows if row[0] != "e13" or (data / "e13" / "limits.csv").exists()]  # E13 comes last
+    figure, ax = plt.subplots(figsize=(WIDTH, 0.42 * len(rows) + 0.45), layout="constrained")
     behind = {"facecolor": WHITE, "edgecolor": "none", "pad": 0.8}  # the grid does not cross a text
     for place, (name, _) in enumerate(rows):
-        found = {row["window"]: float(row["limit_ms"]) for row in read(data / name / "limits.csv")}
+        found = {row["window"]: float(row["limit_ms"] or row["predicted_ms"]) for row in read(data / name / "limits.csv")}
         rx1, total = found.get("RX1", 0), found["in_time"]
         text = f"{french(total)}\u00a0ms"
         ax.barh(place, rx1, height=0.42, color=BLUE, zorder=3)
@@ -224,8 +245,8 @@ def settings(data: pathlib.Path):
             ax.barh(place, total - left, left=left, height=0.42, color=ORANGE, zorder=3)
             text += f" (RX1 : {french(rx1)}\u00a0ms)" if rx1 else ""
         ax.text(total + 22, place, text, va="center", color=TEXT, fontsize=8, bbox=behind)
-    ax.axvspan(*SATELLITE_MS, color=SECOND, alpha=0.22, lw=0, zorder=4)
-    ax.text(SATELLITE_MS[1] + 16, -0.62, "liaison par satellite géostationnaire", color=SECOND, fontsize=7.5, va="center", bbox=behind)
+    ax.axvline(SATELLITE_MS, color=TEXT, lw=0.9, ls=(0, (3, 3)), zorder=4)
+    ax.text(SATELLITE_MS + 16, -0.62, "liaison par satellite (Stiri et al., 2026)", color=SECOND, fontsize=7.5, va="center", bbox=behind)
     ax.set_yticks(range(len(rows)), [text for _, text in rows])
     ax.tick_params(axis="y", labelcolor=TEXT, length=0)
     ax.set_ylim(len(rows) - 0.5, -0.9)
@@ -240,7 +261,97 @@ def settings(data: pathlib.Path):
     return figure
 
 
-FIGURES = {"delay": delay, "limits": limits, "loss": loss, "load": load, "settings": settings}
+def causes(data: pathlib.Path):
+    """E1: the lead time of each order when it arrives, and the answer of the gateway. One late order has two codes."""
+    rows = read(data / "e1" / "causes.csv")
+    limit = {row["window"]: row for row in read(data / "prediction-limits.csv") if row["experiment"] == "e1"}
+    # The published limits contain m, k, e, p and p2: the line of the prediction goes through each limit with the slope of its window.
+    lines = {"rx1": (float(limit["RX1"]["predicted_ms"]), 2, 0), "rx2": (float(limit["in_time"]["predicted_ms"]), 4, 280)}
+    figure, ax = plt.subplots(figsize=(WIDTH, 3.5), layout="constrained")
+    ax.axhspan(0, M_MS, color=TEXT, alpha=0.20, lw=0)
+    ax.axhspan(-400, 0, color=TEXT, alpha=0.07, lw=0)
+    names = {"rx1": ("ordres pour RX1", BLUE), "rx2": ("ordres pour RX2", ORANGE)}
+    for window, (centre, slope, start) in lines.items():
+        x = [start, 500]
+        ax.plot(x, [M_MS + slope * (centre - value) for value in x], color=names[window][1], zorder=3)
+        for row in rows:
+            place = float(row["delay_ms"])
+            answers = {key[4:]: int(value) for key, value in row.items() if key.startswith(window + "_") and "margin" not in key}
+            if place > 500 or sum(answers.values()) < 25 or (place % 50 and round(place) % 10):
+                continue
+            low, middle, high = (float(row[f"{window}_margin_{part}_ms"]) + M_MS for part in (5, 50, 95))
+            accepted = answers["NONE"] > sum(answers.values()) / 2
+            ax.plot([place, place], [low, high], color=names[window][1], lw=0.9, zorder=4)
+            ax.plot(place, middle, "o", ms=4.8, mfc=names[window][1] if accepted else WHITE, mec=names[window][1], mew=1.2, zorder=5)
+    ax.text(105, M_MS + 2 * (lines["rx1"][0] - 105) + 45, "ordres pour RX1", color=TEXT, ha="left", va="bottom")
+    ax.text(352, M_MS + 4 * (lines["rx2"][0] - 352) + 25, "ordres pour RX2,\naprès un refus", color=TEXT, ha="left", va="bottom")
+    ax.text(6, M_MS / 2, "TOO_LATE", va="center", fontweight="bold", fontsize=7.5)
+    ax.text(6, -30, "TOO_EARLY : l'heure d'émission est déjà passée", va="top", fontweight="bold", fontsize=7.5)
+    ax.plot([], [], "o", ms=4.8, mfc=SECOND, mec=SECOND, label="acceptés")
+    ax.plot([], [], "o", ms=4.8, mfc=WHITE, mec=SECOND, mew=1.2, label="refusés")
+    ax.plot([], [], color=SECOND, label="prédiction publiée")
+    ax.legend(frameon=False, loc="upper right", fontsize=7.5, handlelength=1.5)
+    ax.set_xlim(0, 500)
+    ax.set_ylim(-400, 700)
+    ax.set_xticks(range(0, 501, 50))
+    ax.set_yticks(range(-400, 601, 200), ["\u2212400", "\u2212200", "0", "200", "400", "600"])
+    ax.grid(axis="y")
+    ax.set_xlabel("délai de la liaison dans un sens, en ms")
+    ax.set_ylabel("avance de l'ordre à son arrivée, en ms")
+    return figure
+
+
+def gateways(data: pathlib.Path):
+    """E11: the plane of the two delays. The slow gateway has the better signal. Zones: published model. Points: measurement."""
+    first, second = (float(row["predicted_ms"]) for row in read(data / "prediction-limits.csv") if row["experiment"] == "e1")
+    one, three = 2 * first, 4 * second  # RX1: d1 + d2 < one. RX2: d1 + 3 d2 < three
+    figure, ax = plt.subplots(figsize=(WIDTH, 4.3), layout="constrained")
+    x = [value / 2 for value in range(0, 901)]
+    diagonal, late = x, [value + 200 for value in x]
+    clip = lambda values, top: [min(max(value, low), high) for value, low, high in zip(values, diagonal, top, strict=True)]  # noqa: E731
+    rx1, rx2 = clip([one - value for value in x], late), clip([(three - value) / 3 for value in x], late)
+    rx2 = [max(a, b) for a, b in zip(rx1, rx2, strict=True)]
+    ax.fill_between(x, diagonal, rx1, color=BLUE, alpha=0.22, lw=0)
+    ax.fill_between(x, rx1, rx2, color=ORANGE, alpha=0.25, lw=0)
+    ax.fill_between(x, rx2, late, color=TEXT, alpha=0.38, lw=0)
+    # Above the diagonal + 200 ms, the server does not see the slow copy: only the fast gateway counts.
+    for low, high, color, alpha in ((0, first, BLUE, 0.22), (first, second, ORANGE, 0.25), (second, 450, TEXT, 0.38)):
+        part = [value for value in x if low <= value <= high]
+        ax.fill_between(part, [value + 200 for value in part], 650, color=color, alpha=alpha, lw=0)
+    ax.plot(x, late, color=TEXT, lw=1.1, ls=(0, (6, 4)))
+    ax.plot(x, diagonal, color=SECOND, lw=0.8)
+    colors = {"RX1": BLUE, "RX2": ORANGE, "LOST": "#3a3a3a"}
+    found = collections.defaultdict(dict)
+    for row in read(data / "e11" / "points.csv"):
+        if row["choice"] == "slow":
+            found[float(row["delay_ms"]), float(row["second_delay_ms"])][row["quantity"]] = float(row["mean_pct"])
+    words = {"RX1": "en RX1", "RX2": "en RX2", "LOST": "perdues"}
+    for fast in sorted({key[0] for key in found}):
+        before = 0
+        for slow in sorted(key[1] for key in found if key[0] == fast):
+            shares = found[fast, slow]
+            best = max(shares, key=shares.get)
+            place = max(slow, before + 24)  # two texts do not touch
+            before = place
+            side = -1 if fast == 250 else 1
+            ax.plot([fast, fast + side * 13], [slow, place], color=TEXT, lw=0.6, zorder=4)
+            ax.plot(fast, slow, "o", ms=7.5, mfc=colors[best], mec=WHITE, mew=1.2, zorder=5, clip_on=False)
+            ax.text(fast + side * 15, place, f"{french(shares[best])}\u00a0% {words[best]}", ha="left" if side > 0 else "right", va="center", fontsize=7.5, zorder=6)
+    ax.text(118, 345, "écart de 200 ms", fontsize=7.5, ha="right", va="center")
+    ax.text(140, 560, "copie lente ignorée :\nla passerelle rapide répond", ha="center", va="center")
+    ax.text(172, 262, "la passerelle lente répond", ha="center", va="center", rotation=35, rotation_mode="anchor")
+    ax.text(380, 200, "(la première passerelle\nest la plus rapide)", ha="center", va="center", color=SECOND, fontsize=7.5)
+    ax.set_xlim(0, 450)
+    ax.set_ylim(0, 650)
+    ax.set_xlabel("délai de la passerelle rapide, en ms")
+    ax.set_ylabel("délai de la passerelle lente, en ms")
+    for color, alpha, label in ((BLUE, 0.22, "réponse en RX1"), (ORANGE, 0.25, "réponse en RX2"), (TEXT, 0.38, "toutes les réponses perdues")):
+        ax.fill_between([], [], [], color=color, alpha=alpha, lw=0, label=label)
+    ax.legend(frameon=False, loc="lower right", fontsize=7.5, handlelength=1.2, handleheight=0.9)
+    return figure
+
+
+FIGURES = {"delay": delay, "limits": limits, "causes": causes, "loss": loss, "load": load, "settings": settings, "gateways": gateways}
 
 
 def main() -> int:
