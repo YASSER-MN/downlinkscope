@@ -29,6 +29,7 @@ from chirpstack_api import api, common
 BENCH_DIR = pathlib.Path(__file__).resolve().parent
 APPLICATION_NAME = "downlinkscope"
 PROFILE_NAME = "dls-abp-class-a"
+FIRST_GATEWAY = "d15c000000000001"
 CSV_FIELDS = ["dev_eui", "dev_addr", "nwk_s_key", "app_s_key"]
 
 # Identifier ranges of the bench.
@@ -83,19 +84,21 @@ def build_profile_update(profile_id: str, tenant_id: str, rx1_delay: int, rx2_dr
     return api.UpdateDeviceProfileRequest(device_profile=profile)
 
 
-def build_gateway(tenant_id: str, gateway_eui: str) -> api.CreateGatewayRequest:
+def build_gateway(tenant_id: str, gateway_eui: str, priority: int | None = None) -> api.CreateGatewayRequest:
+    """priority: weight of the gateway if several ones can answer. ChirpStack reads 0 as 1."""
     return api.CreateGatewayRequest(
         gateway=api.Gateway(
             gateway_id=gateway_eui,
-            name="dls-gateway",
+            name="dls-gateway" if gateway_eui == FIRST_GATEWAY else f"dls-gateway-{gateway_eui[-4:]}",
             description="DownlinkScope simulated gateway",
             tenant_id=tenant_id,
             stats_interval=30,
+            downlink_priority=priority or 0,
         )
     )
 
 
-def build_device(row: dict, application_id: str, profile_id: str) -> api.CreateDeviceRequest:
+def build_device(row: dict, application_id: str, profile_id: str, fcnt_check: bool = False) -> api.CreateDeviceRequest:
     return api.CreateDeviceRequest(
         device=api.Device(
             dev_eui=row["dev_eui"],
@@ -105,8 +108,10 @@ def build_device(row: dict, application_id: str, profile_id: str) -> api.CreateD
             device_profile_id=profile_id,
             # The simulator starts its frame counter at 0 in each run. Without
             # this option, the server refuses a counter that goes back.
-            # Acceptable on a closed test bench only.
-            skip_fcnt_check=True,
+            # Acceptable on a closed test bench only. With the option, the server also
+            # gives a second answer to a repeated frame, and a real network does not
+            # (F21 of the specification): --fcnt-check is for this experiment.
+            skip_fcnt_check=not fcnt_check,
             is_disabled=False,
         )
     )
@@ -214,19 +219,29 @@ def provision(args: argparse.Namespace, devices: list[dict]) -> None:
         else:
             print(f"device profile    {profile_id} (exists, not changed)")
 
-        if exists(gateways.Get, api.GetGatewayRequest(gateway_id=args.gateway_eui), metadata):
+        request = api.GetGatewayRequest(gateway_id=args.gateway_eui)
+        if not exists(gateways.Get, request, metadata):
+            gateways.Create(build_gateway(tenant_id, args.gateway_eui, args.priority), metadata=metadata)
+            print(f"gateway           {args.gateway_eui} (created)")
+        elif args.priority is None:
             print(f"gateway           {args.gateway_eui} (exists)")
         else:
-            gateways.Create(build_gateway(tenant_id, args.gateway_eui), metadata=metadata)
-            print(f"gateway           {args.gateway_eui} (created)")
+            gateway = gateways.Get(request, metadata=metadata).gateway  # all the other values stay
+            if gateway.downlink_priority != args.priority:
+                gateway.downlink_priority = args.priority
+                gateways.Update(api.UpdateGatewayRequest(gateway=gateway), metadata=metadata)
+            print(f"gateway           {args.gateway_eui} (exists, priority {args.priority})")
 
         created = 0
         for row in devices:
             if not exists(device_service.Get, api.GetDeviceRequest(dev_eui=row["dev_eui"]), metadata):
-                device_service.Create(build_device(row, application_id, profile_id), metadata=metadata)
+                device_service.Create(build_device(row, application_id, profile_id, args.fcnt_check), metadata=metadata)
                 created += 1
+            elif args.update:
+                device = build_device(row, application_id, profile_id, args.fcnt_check).device
+                device_service.Update(api.UpdateDeviceRequest(device=device), metadata=metadata)
             # Activate in each run: this resets the frame counters to 0. ChirpStack also copies the
-            # values of the profile into the session here, and only here.
+            # values of the profile, and the check of the counter, into the session here, and only here.
             device_service.Activate(build_activation(row), metadata=metadata)
         print(f"devices           {len(devices)} activated in ABP mode ({created} created)")
 
@@ -240,10 +255,13 @@ def dry_run(args: argparse.Namespace, devices: list[dict]) -> None:
     requests = [
         build_application(tenant),
         profile,
-        build_gateway(tenant, args.gateway_eui),
-        build_device(devices[0], "<application-id>", "<profile-id>"),
-        build_activation({**devices[0], "nwk_s_key": "<hidden>", "app_s_key": "<hidden>"}),
+        build_gateway(tenant, args.gateway_eui, args.priority),
     ]
+    if devices:
+        requests += [
+            build_device(devices[0], "<application-id>", "<profile-id>", args.fcnt_check),
+            build_activation({**devices[0], "nwk_s_key": "<hidden>", "app_s_key": "<hidden>"}),
+        ]
     for request in requests:
         print(f"--- {type(request).__name__}\n{request}", end="")
     print(f"--- dry run: {len(devices)} devices in the table, no request sent")
@@ -264,21 +282,25 @@ def main() -> int:
     parser.add_argument("--server", default="10.10.3.10:8080", help="ChirpStack gRPC address (default: 10.10.3.10:8080)")
     parser.add_argument("--api-key-file", default=str(BENCH_DIR / ".api_key"), help="file with the API key")
     parser.add_argument("--tenant", default="ChirpStack", help="tenant name (default: ChirpStack)")
-    parser.add_argument("--gateway-eui", type=hex_string(16), default="d15c000000000001", help="gateway EUI")
-    parser.add_argument("--devices", type=int, default=1, help="number of devices (default: 1)")
+    parser.add_argument("--gateway-eui", type=hex_string(16), default=FIRST_GATEWAY, help="gateway EUI")
+    parser.add_argument("--priority", type=int, choices=range(1, 256), metavar="N", help="1 to 255: weight of this gateway "
+                        "if several ones can send the answer")  # fmt: skip
+    parser.add_argument("--devices", type=int, default=1, help="number of devices (default: 1). 0: only the gateway")
     parser.add_argument("--rx1-delay", type=int, default=1, help="RX1 delay in seconds, 1 to 15 (default: 1)")
     parser.add_argument("--rx2-dr", type=int, choices=range(6), default=0, help="data rate of RX2: 0 is SF12 (default), 3 is SF9")
-    parser.add_argument("--update", action="store_true", help="give the two values to a profile that exists")
+    parser.add_argument("--update", action="store_true", help="give the two values to a profile that exists, and "
+                        "the value of --fcnt-check to the devices")  # fmt: skip
+    parser.add_argument("--fcnt-check", action="store_true", help="the server refuses a frame counter that it already saw")
     parser.add_argument("--devices-file", default=str(BENCH_DIR / "devices.csv"), help="device table (CSV)")
     parser.add_argument("--dry-run", action="store_true", help="build and print the requests, send nothing")
     args = parser.parse_args()
 
-    if not 1 <= args.devices <= MAX_DEVICES:
-        parser.error(f"--devices must be from 1 to {MAX_DEVICES}")
+    if not 0 <= args.devices <= MAX_DEVICES:
+        parser.error(f"--devices must be from 0 to {MAX_DEVICES}")
     if not 1 <= args.rx1_delay <= 15:
         parser.error("--rx1-delay must be from 1 to 15")
 
-    devices = load_or_create_devices(pathlib.Path(args.devices_file), args.devices)
+    devices = load_or_create_devices(pathlib.Path(args.devices_file), args.devices) if args.devices else []
     if args.dry_run:
         dry_run(args, devices)
         return 0

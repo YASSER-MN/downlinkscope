@@ -33,7 +33,8 @@ import validate  # noqa: E402
 PROGRAM = ROOT / os.environ.get("DLS_PROGRAM", "build/downlinkscope")
 VENV = ROOT / "bench/.venv/bin/python"
 DEFAULTS = settings.DEFAULTS
-RUN = {"rx1_delay_s": "1", "region_delay_s": "1", "dedup_ms": "200", "rx2_sf": "12", "rx_window": "0"}
+RUN = {"rx1_delay_s": "1", "region_delay_s": "1", "dedup_ms": "200", "rx2_sf": "12", "rx_window": "0",
+       "fcnt_check": "", "priority": ""}  # fmt: skip
 
 
 class Commands(unittest.TestCase):
@@ -63,6 +64,27 @@ class Commands(unittest.TestCase):
             self.assertEqual(variables, {})
             self.assertEqual(command[1:], ["bench/provision.py", "--update", "--devices", "50", "--rx1-delay", delay,
                                            "--rx2-dr", rate])  # fmt: skip
+
+    def test_check_of_the_counter(self):
+        """An update of the devices in both directions, always with an activation: it sets the counters to 0."""
+        normal = ["bench/provision.py", "--update", "--devices", "50", "--rx1-delay", "1", "--rx2-dr", "0"]
+        checked = DEFAULTS | {"fcnt_check": "1"}
+        for needed, last, expected in ((checked, DEFAULTS, [*normal, "--fcnt-check"]), (DEFAULTS, checked, normal)):
+            ((variables, command),) = settings.commands(needed, last)
+            self.assertEqual((variables, command[1:]), ({}, expected))
+
+    def test_priority(self):
+        """One command for each gateway, without a change of the devices. No value: the run has one gateway, and the
+        priority has no effect, so nothing changes, also if the last settings are not known."""
+        needed = DEFAULTS | {"priority": "100,1"}
+        steps = settings.commands(needed, DEFAULTS)
+        self.assertEqual([command[1:] for _, command in steps], [
+            ["bench/provision.py", "--devices", "0", "--gateway-eui", "d15c000000000001", "--priority", "100"],
+            ["bench/provision.py", "--devices", "0", "--gateway-eui", "d15c000000000002", "--priority", "1"],
+        ])  # fmt: skip
+        self.assertEqual(settings.commands(DEFAULTS, needed), [])
+        self.assertEqual(settings.commands(needed, needed), [])
+        self.assertEqual(settings.commands(needed, None)[2:], steps)
 
     def test_not_known(self):
         """Everything, and the server first: provision.py needs it."""
@@ -120,6 +142,29 @@ class Server(unittest.TestCase):
         self.server = self.new()
         self.server.prepare(RUN | {"rx_window": "2", "rx1_delay_s": "5"})
         self.assertEqual(self.take(), everything)
+
+    def test_counters(self):
+        """With the check, each attempt needs counters that the server did not see. An activation starts again at 0."""
+        checked = RUN | {"fcnt_check": "1", "uplinks": "20", "devices": "8"}
+        steps = []
+        self.server = settings.Server(self.path, lambda step: steps.append(step[1]))
+        self.assertEqual([self.server.prepare(checked) for _ in range(3)], [100, 200, 300])
+        warm_ups = [command for command in steps if command[0] == self.WARM]
+        self.assertEqual(warm_ups, [["bench/run.sh", "warm-up", "1", "0"]])
+        self.assertEqual(self.server.prepare(checked | {"dedup_ms": "50"}), 500)  # no activation: the warm-up is the 4th one
+        self.assertEqual(steps[-1], ["bench/run.sh", "warm-up", "1", "400"])
+        self.assertEqual(self.server.prepare(checked | {"rx2_sf": "9"}), 100)
+        self.server.restore()
+        self.assertNotIn("--fcnt-check", steps[-1])
+        self.assertIn("--update", steps[-1])
+        self.assertEqual(self.server.last(), DEFAULTS)
+
+    def test_counters_without_the_check(self):
+        self.assertEqual([self.server.prepare(RUN) for _ in range(3)], [0, 0, 0])
+
+    def test_too_many_uplinks_for_the_counters(self):
+        with self.assertRaisesRegex(ValueError, "counters"):
+            self.server.prepare(RUN | {"fcnt_check": "1", "uplinks": "801", "devices": "8"})
 
     def test_defaults_at_the_end(self):
         self.server.prepare(RUN | {"rx_window": "2"})
@@ -279,7 +324,7 @@ class Lists(unittest.TestCase):
     def test_complete(self):
         old = {"run": "a", "rx1_delay_s": "1"}
         extra = {"region_delay_s": "1", "dedup_ms": "200", "rx2_sf": "12", "rx_window": "0", "lead_time_ms": "42.5",
-                 "duration_s": ""}  # fmt: skip
+                 "duration_s": "", "fcnt_check": "", "priority": ""}  # fmt: skip
         self.assertEqual(plan.complete(old), old | extra)
         self.assertEqual(plan.complete(old | {"rx_window": "2"}), old | extra | {"rx_window": "2"})
 
@@ -335,6 +380,90 @@ class Provision(unittest.TestCase):
             self.assertIn(expected, part)
         self.assertNotIn("CreateDeviceProfileRequest", text)
 
+    # A channel that has no server: it writes each request, and knows some objects.
+    CHANNEL = """
+import json, sys
+sys.path.insert(0, "bench")
+import grpc, provision
+from chirpstack_api import api
+from google.protobuf.json_format import MessageToDict
+
+known = json.loads(sys.argv.pop(1))
+
+class NotFound(grpc.RpcError):
+    def code(self):
+        return grpc.StatusCode.NOT_FOUND
+
+class Channel:
+    def __enter__(self):
+        return self
+    def __exit__(self, *_):
+        return None
+    def unary_unary(self, path, request_serializer, response_deserializer, **_):
+        name = path.removeprefix("/api.")
+        def call(request, metadata):
+            fields = MessageToDict(request, preserving_proto_field_name=True)
+            print("request", json.dumps([name, fields]))
+            if name == "GatewayService/Get":
+                if request.gateway_id not in known:
+                    raise NotFound
+                return api.GetGatewayResponse(gateway=api.Gateway(gateway_id=request.gateway_id, name="old name",
+                                                                  stats_interval=30, downlink_priority=known[request.gateway_id]))
+            response = response_deserializer(b"")
+            if name.endswith("/List"):
+                names = {"ApplicationService": "downlinkscope", "DeviceProfileService": "dls-abp-class-a"}
+                response.result.add(id="1", name=names.get(name.split("/")[0], "ChirpStack"))
+            return response
+        return call
+
+provision.grpc.insecure_channel = lambda server: Channel()
+sys.exit(provision.main())
+"""
+
+    def requests(self, known, *options):
+        """The requests that change something: (method, content)."""
+        with tempfile.TemporaryDirectory() as name:
+            folder = pathlib.Path(name)
+            (folder / "key").write_text("x", encoding="ascii")
+            command = [VENV, "-B", "-c", self.CHANNEL, json.dumps(known), *options, "--api-key-file", folder / "key",
+                       "--devices-file", folder / "devices.csv"]  # fmt: skip
+            text = subprocess.run(command, check=True, capture_output=True, text=True, cwd=ROOT).stdout
+            self.has_table = (folder / "devices.csv").exists()
+        lines = [json.loads(line.removeprefix("request ")) for line in text.splitlines() if line.startswith("request ")]
+        return [(name, content) for name, content in lines if name.split("/")[1] not in ("Get", "List")]
+
+    FIRST, SECOND = "d15c000000000001", "d15c000000000002"
+
+    def test_check_of_the_counter(self):
+        """The update of each device comes before its activation, which copies the value into the session."""
+        for options, skip in ((("--fcnt-check",), None), ((), True)):
+            found = self.requests({self.FIRST: 0}, "--update", "--devices", "2", *options)
+            self.assertEqual([name for name, _ in found],
+                             ["DeviceProfileService/Update", *["DeviceService/Update", "DeviceService/Activate"] * 2])  # fmt: skip
+            for _, content in found[1::2]:
+                self.assertEqual(content["device"].get("skip_fcnt_check"), skip)
+            self.assertEqual(found[1][1]["device"]["dev_eui"], found[2][1]["device_activation"]["dev_eui"])
+
+    def test_without_update(self):
+        """As before: the devices that exist get only their activation."""
+        found = self.requests({self.FIRST: 0}, "--devices", "2")
+        self.assertEqual([name for name, _ in found], ["DeviceService/Activate"] * 2)
+
+    def test_priority(self):
+        """A gateway that exists keeps its other values. Without devices, the table and the counters do not change."""
+        found = self.requests({self.FIRST: 0}, "--devices", "0", "--priority", "100")
+        ((name, content),) = found
+        self.assertEqual(name, "GatewayService/Update")
+        self.assertEqual(content["gateway"], {"gateway_id": self.FIRST, "name": "old name", "stats_interval": 30, "downlink_priority": 100})
+        self.assertFalse(self.has_table)
+        self.assertEqual(self.requests({self.FIRST: 100}, "--devices", "0", "--priority", "100"), [])
+
+    def test_second_gateway(self):
+        ((name, content),) = self.requests({self.FIRST: 0}, "--devices", "0", "--gateway-eui", self.SECOND, "--priority", "1")
+        self.assertEqual((name, content["gateway"]["gateway_id"]), ("GatewayService/Create", self.SECOND))
+        self.assertEqual((content["gateway"]["downlink_priority"], content["gateway"]["stats_interval"]), (1, 30))
+        self.assertNotEqual(content["gateway"]["name"], "dls-gateway")
+
 
 class Environment(unittest.TestCase):
     def test_settings_of_a_run(self):
@@ -342,6 +471,17 @@ class Environment(unittest.TestCase):
         run = plan.complete(dict.fromkeys(plan.FIELDS[:8], "1")) | {"rx_window": "2"}
         content = json.loads(campaign.settings_text(run))
         self.assertEqual((content["rx_window"], content["devices"], content["duration_s"]), (2, 1, None))
+        # The same text as before the columns of several gateways, also in the order of its names.
+        self.assertEqual(list(content), ["devices", "rx1_delay_s", "region_delay_s", "dedup_ms", "rx2_sf", "rx_window",
+                                         "lead_time_ms", "duration_s", "seed"])  # fmt: skip
+
+    def test_optional_settings(self):
+        run = plan.complete(dict.fromkeys(plan.FIELDS[:8], "1")) | {"fcnt_check": "1", "priority": "100,1", "first_f_cnt": 300}
+        content = json.loads(campaign.settings_text(run))
+        self.assertEqual((content["fcnt_check"], content["priority"], content["first_f_cnt"]), (1, "100,1", 300))
+
+    def test_names(self):
+        self.assertEqual([plan.name_part(value) for value in (32.5, 5, "-1,8", "100,1")], ["32", "5", "m1x8", "100x1"])
 
 
 class CompareSteps(unittest.TestCase):

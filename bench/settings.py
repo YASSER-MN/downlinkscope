@@ -1,7 +1,8 @@
 """settings.py - the settings of the server that a run needs: change them, and check them in the run.
 
-Two of them are values of the device profile (provision.py --update), the others are in the
-configuration files of ChirpStack (environment variables of docker-compose.yml, bench.sh up).
+Two of them are values of the device profile (provision.py --update), and one of the devices, the check of the
+frame counter. The priority belongs to the gateways. The others are in the configuration files of ChirpStack
+(environment variables of docker-compose.yml, bench.sh up).
 The file results/server.json has the last settings that were applied. It is only a note, and it can be
 wrong if somebody starts the server again: a campaign applies all the settings at its start, and after a
 run that shows a wrong one. Each run shows the real settings in its capture, in the orders that ChirpStack
@@ -17,7 +18,10 @@ import subprocess
 from collections.abc import Callable
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-DEFAULTS = {"rx1_delay_s": "1", "region_delay_s": "1", "dedup_ms": "200", "rx2_sf": "12", "rx_window": "0"}
+DEFAULTS = {"rx1_delay_s": "1", "region_delay_s": "1", "dedup_ms": "200", "rx2_sf": "12", "rx_window": "0",
+            "fcnt_check": "", "priority": ""}  # fmt: skip
+# fcnt_check: "1", or empty. Without the check, a device can start each run at the counter 0, and a repeated
+# frame gets a second answer (F21). priority: "100,1" for the two gateways, or empty for a run with one gateway.
 # In a file of the server: the variable, and the form of the value.
 IN_FILES = {
     "region_delay_s": ("DLS_REGION_RX1_DELAY", "{}"),
@@ -26,6 +30,9 @@ IN_FILES = {
 }
 DEVICES = 50  # the largest number of devices of an experiment: all of them get each new profile
 RX1_SF = 7
+GATEWAYS = ("d15c000000000001", "d15c000000000002")
+# With the check of the counter, each attempt starts this much later: more than one device sends in a run.
+COUNTER_STEP = 100
 # The median of p of a run with the default settings. The runs of e0 and e1: 325.8 to 355.3 ms.
 P_RANGE_MS = (300, 400)
 
@@ -39,11 +46,16 @@ def commands(needed: dict[str, str], last: dict[str, str] | None) -> list[Step]:
     if changed & IN_FILES.keys():  # first: provision.py needs the server
         variables = {variable: form.format(needed[name]) for name, (variable, form) in IN_FILES.items()}
         steps.append((variables, ["bench/bench.sh", "up"]))
-    if changed - IN_FILES.keys():
+    provision = ["bench/.venv/bin/python", "bench/provision.py"]
+    if changed - IN_FILES.keys() - {"priority"}:
         steps.append(({}, [
-            "bench/.venv/bin/python", "bench/provision.py", "--update", "--devices", str(DEVICES),
+            *provision, "--update", "--devices", str(DEVICES),
             "--rx1-delay", needed["rx1_delay_s"], "--rx2-dr", str(12 - int(needed["rx2_sf"])),
+            *(["--fcnt-check"] if needed["fcnt_check"] == "1" else []),
         ]))  # fmt: skip
+    if "priority" in changed and needed["priority"]:  # it has no effect in a run with one gateway
+        for gateway, priority in zip(GATEWAYS, needed["priority"].split(","), strict=True):
+            steps.append(({}, [*provision, "--devices", "0", "--gateway-eui", gateway, "--priority", priority]))
     return steps
 
 
@@ -80,6 +92,7 @@ class Server:
         self.execute = execute or (lambda step: run_step(step, path.with_name("server.log")))
         self.is_used = False
         self.is_warm = False
+        self.attempts = 0  # since the last activation of the devices, which sets their counters to 0
 
     def last(self) -> dict[str, str] | None:
         try:
@@ -114,20 +127,34 @@ class Server:
         self.forget()  # also if a command fails or is stopped
         for step in steps:
             self.execute(step)
+            if "--update" in step[1]:
+                self.attempts = 0
         self.path.write_text(json.dumps(needed) + "\n", encoding="ascii")
 
-    def prepare(self, run: dict) -> None:
+    def first_counter(self) -> int:
+        """The first frame counter of the next attempt, if the server checks the counters."""
+        value = COUNTER_STEP * self.attempts
+        self.attempts += 1
+        return value
+
+    def prepare(self, run: dict) -> int:
         """Before a run. After a change, and at the start of a campaign (the server can be new), 10
-        uplinks that do not count: the first uplinks of a cold server can have another time p."""
+        uplinks that do not count: the first uplinks of a cold server can have another time p.
+        The result: the first frame counter of the run."""
         if not self.is_used:
             self.forget()
         self.is_used = True
         needed = {name: str(run[name]) for name in DEFAULTS}
+        has_check = needed["fcnt_check"] == "1"
+        if has_check and int(run["uplinks"]) > COUNTER_STEP * int(run["devices"]):
+            raise ValueError(f"more than {COUNTER_STEP} uplinks of one device: the counters of two runs would be the same")
         self.apply(needed)
         self.since = self.since or f"{datetime.datetime.now(datetime.UTC):%Y-%m-%dT%H:%M:%SZ}"
         if not self.is_warm:
-            self.execute(({}, ["bench/run.sh", "warm-up", needed["rx1_delay_s"]]))
+            counter = [str(self.first_counter())] if has_check else []
+            self.execute(({}, ["bench/run.sh", "warm-up", needed["rx1_delay_s"], *counter]))
             self.is_warm = True
+        return self.first_counter() if has_check else 0
 
     def restore(self) -> None:
         if self.is_used:

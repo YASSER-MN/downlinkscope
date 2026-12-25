@@ -15,6 +15,11 @@ a campaign that stops early has nearly the same number of runs for each setting.
   devices, uplinks, gap_s      one uplink each gap_s seconds, from each device in turn
   duration_s                   not empty: random times in this duration, one uplink of each
                                device in each period of 20 s. The seed is the repetition.
+
+The columns that came with several gateways are empty if a run does not use them:
+
+  fcnt_check                   1: the server refuses a frame counter that it already saw
+  priority                     "100,1": weights of the two gateways, if both can answer
 """
 
 import csv
@@ -27,6 +32,7 @@ FIRST_FIELDS = ["run", "delay_ms", "loss_pct", "rx1_delay_s", "devices", "uplink
 ADDED = {
     "region_delay_s": ("r", 1), "dedup_ms": ("u", 200), "rx2_sf": ("s", 12), "rx_window": ("w", 0),
     "lead_time_ms": ("m", 42.5), "duration_s": ("t", ""),
+    "fcnt_check": ("f", ""), "priority": ("v", ""),
 }  # fmt: skip
 FIELDS = [*FIRST_FIELDS, *ADDED]
 SEED = 20261224
@@ -103,6 +109,11 @@ def settings(campaign: dict) -> list[dict]:
     return found
 
 
+def name_part(value: object) -> str:
+    """A value in the name of a run, which is also the name of a folder: 32.5 is 32, "-1,8" is m1x8."""
+    return value.replace("-", "m").replace(",", "x") if isinstance(value, str) else str(int(value))
+
+
 def plan(campaign: dict, seed: int = SEED) -> list[dict]:
     every = settings(campaign)
     generator = random.Random(seed)
@@ -110,7 +121,7 @@ def plan(campaign: dict, seed: int = SEED) -> list[dict]:
     for repetition in range(1, campaign["repetitions"] + 1):
         for setting in generator.sample(every, len(every)):
             name = "d{delay_ms}-l{loss_pct}-R{rx1_delay_s}-n{devices}".format(**setting)
-            name += "".join(f"-{letter}{int(setting[column])}" for column, (letter, value) in ADDED.items() if setting[column] != value)
+            name += "".join(f"-{letter}{name_part(setting[column])}" for column, (letter, value) in ADDED.items() if setting[column] != value)
             first = {column: setting[column] for column in FIRST_FIELDS[1:-1]}
             added = {column: setting[column] for column in ADDED}
             runs.append({"run": f"{name}-{repetition:02}", **first, "repetition": repetition, **added})

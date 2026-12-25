@@ -61,12 +61,17 @@ FIELDS = [
 # --- One run --------------------------------------------------------------
 
 
+# Settings that are only in the text if the run uses them, so that the other runs have the same RUN.json as before.
+OPTIONAL = {"fcnt_check": int, "priority": str, "first_f_cnt": int}
+
+
 def settings_text(run: dict) -> str:
     """The settings of a run that its command line does not have, as JSON: for run.sh, and for RUN.json."""
-    content: dict = {name: int(run[name]) for name in ("devices", *settings.DEFAULTS)}
+    content: dict = {name: int(run[name]) for name in ("devices", *settings.DEFAULTS) if name not in OPTIONAL}
     content["lead_time_ms"] = float(run["lead_time_ms"])
     content["duration_s"] = int(run["duration_s"]) if run["duration_s"] else None
     content["seed"] = int(run["repetition"]) if run["duration_s"] else None
+    content |= {name: kind(run[name]) for name, kind in OPTIONAL.items() if run.get(name, "") != ""}
     return json.dumps(content)
 
 
@@ -294,8 +299,8 @@ def main() -> int:
         server = settings.Server(ROOT / "results/server.json", log_folder=f"results/{args.name}")
 
         def prepare_and_measure(run: dict, folder: pathlib.Path) -> None:
-            server.prepare(run)
-            measure(run, folder)
+            first = server.prepare(run)
+            measure(run | ({"first_f_cnt": first} if first else {}), folder)
 
         def check_and_forget(run: dict, folder: pathlib.Path, tries: int) -> tuple[dict, list[str]]:
             try:
