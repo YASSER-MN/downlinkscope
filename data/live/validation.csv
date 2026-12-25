@@ -1,0 +1,2 @@
+run,delay_ms,loss_pct,uplinks,datagrams,events,events_missing,RX1,RX2,LOST,NO_ORDER,radio_busy,sent,overwritten,missed,boundary,differences_packets,differences_uplinks,differences_events,malformed,round_trip_ms,lead_min_us,lead_50_us,lead_max_us,clock_spread_us,p_min_ms,p_5_ms,p_50_ms,p_95_ms,p_max_ms,p2_min_ms,p2_5_ms,p2_50_ms,p2_95_ms,p2_max_ms
+d306-l0,306,0,100,484,100,0,67,33,0,0,43,57,0,0,0,0,0,0,0,612.838,-1583,-642,-139,913,310.875,311.461,338.064,353.807,375.983,-0.399,-0.068,1.502,2.476,3.032

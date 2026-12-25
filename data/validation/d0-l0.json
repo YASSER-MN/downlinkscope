@@ -1,8 +1,8 @@
 {
-  "commit": "9bdbba306cfd5704d06372832001eea9ee1c6447",
-  "date": "2026-12-24T20:43:13Z",
+  "commit": "74bdb194ae8e63c659e03aca20a5ab2db5f3d970",
+  "date": "2026-12-25T02:15:19Z",
   "kernel": "6.18.58.1-microsoft-standard-WSL2",
-  "load_average": "0.66 0.57 0.57",
+  "load_average": "0.85 0.71 0.64",
   "delay_ms": 0,
   "uplinks": 200,
   "gap_s": 1.2,
@@ -10,10 +10,10 @@
   "loss_pct": 0,
   "drain_s": 3,
   "round_trip_ms": {
-    "min": 0.018,
-    "avg": 0.143,
-    "max": 0.372,
-    "mdev": 0.089
+    "min": 0.022,
+    "avg": 0.155,
+    "max": 0.384,
+    "mdev": 0.085
   },
   "lead_time_ms": 42.5,
   "rx1_delay_s": 1,

@@ -1,0 +1,1 @@
+downlinkscope: 484 datagrams, 0 malformed; 233 packets, 0 malformed; 0 dropped by the kernel

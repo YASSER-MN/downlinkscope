@@ -293,6 +293,45 @@ bench/run.sh steps results/e0/chirpstack.log --from 2026-12-24T21:31:33Z --to 20
 bench/run.sh steps results/e0/chirpstack.log --from 2026-12-24T23:01:44Z
 ```
 
+## 2026-12-25: the original queue decides, the live run, a wrong event of the server
+
+The simulated gateway now decides with the original `jitqueue.c` of Semtech. The rule
+in words is calculated too, and a difference stops the run: there was none.
+
+**Validation, 7 runs of 200 uplinks** (`data/validation/`). The result: 0 differences between
+the tool, the log of the gateway and the events of ChirpStack.
+
+| Delay, loss | RX1 | RX2 | LOST | NO_ORDER | Busy radio | `boundary` |
+|---|---|---|---|---|---|---|
+| 0 ms, 0 % | 200 | 0 | 0 | 0 | 0 | 0 |
+| 306 ms, 0 % | 133 | 67 | 0 | 0 | 90 | 0 |
+| 360 ms, 0 % | 0 | 200 | 0 | 0 | 100 | 0 |
+| 402 ms, 0 % | 0 | 119 | 81 | 0 | 44 | 0 |
+| 500 ms, 0 % | 0 | 0 | 200 | 0 | 0 | 0 |
+| 100 ms, 10 % | 156 | 0 | 0 | 44 | 0 | 0 |
+| 360 ms, 10 % | 0 | 136 | 28 | 36 | 55 | 0 |
+
+`boundary`: orders where the gateway and the tool decide differently, and both are
+correct (specification, section 9).
+
+**This was the second attempt.** The first one had 3 differences, all in the run at 402 ms
+and all in the events of ChirpStack. The tool and the log of the gateway were equal for all
+the 1400 uplinks. Cause: two open orders had the same token, and the Gateway Bridge gave the
+answer of the first one to the second one (fact F16, `data/token/`). The comparison was not
+changed. All the 7 runs were measured again.
+
+**Live run** (`data/live/`): the tool captured 484 datagrams at 306 ms, 100 uplinks, and lost
+none. Its CSV file and its indicators are equal, byte for byte, to those of the file that it
+wrote.
+
+**The wait of the gateway program.** A run of a campaign is refused if the program of the gateway
+waited more than 10 ms before it read an order (`bench/README.md`). The limit was fixed from
+runs with a largest wait of 3.5 ms. The validation of today, measured at the same time, has
+a wait of 9.6 ms in the run at 402 ms. The run is good, but the limit is nearer than expected.
+
+**Pilot of E1**: 5 runs of 10 uplinks, all finished at the first attempt. The result agrees with
+the prediction inside its interval. 10 uplinks cannot say more.
+
 ## 2026-12-25: the predictions are published before the measurements
 
 This commit publishes the prediction of each experiment, the rules of the

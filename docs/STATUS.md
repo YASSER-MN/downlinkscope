@@ -1,6 +1,6 @@
 # Project status
 
-Last update: 24 December 2026.
+Last update: 25 December 2026.
 
 ## State
 
@@ -15,28 +15,29 @@ Last update: 24 December 2026.
 | Reference gateway in Python (`bench/refsim.py`), runner (`bench/run.sh`) | done, run on the laptop | `docs/JOURNAL.md`, entry 2026-12-24: 10 answers in RX1 at 0 ms, 10 in RX2 at 380 ms |
 | Private Docker Engine for a WSL 2 bench (`bench/engine.sh`) | done, used on the laptop | the same entry |
 | Reference captures and a second reader (`tests/golden/`) | done | `tests/golden/README.md` |
-| Original Semtech queue in the simulated gateway, `R` and `N` as parameters | not started | |
+| Original Semtech queue in the simulated gateway, `R` and `N` as parameters | done, run on the laptop with `R` = 1 s and 8 devices | `tests/bench/test_queue.py`, `data/validation/*.gateway.log`: the texts of the original program |
 | Decoders: Semtech messages, base64, LoRaWAN header | done | 53 unit tests, `make fuzz` |
-| Capture source and display (`-r`, `-i`, `-w`, `-v`) | done | `make test`: 7 reference captures equal byte for byte, 2000 random datagrams equal to the second reader, live capture with a stop directly after the last packet: 66 of 66 datagrams. The live capture (`-i`) is not yet run on the bench |
+| Capture source and display (`-r`, `-i`, `-w`, `-v`) | done | `make test`: 7 reference captures equal byte for byte, 2000 random datagrams equal to the second reader, live capture with a stop directly after the last packet: 66 of 66 datagrams. On the bench: `data/live/`, 484 datagrams, 0 lost |
 | Linker, margin, classes, busy radio, CSV file, indicators (`-o`, `-s`, `-R`, `-m`) | done | 77 unit tests, `make fuzz` with sequences of datagrams. `make test`: the classes, the answers and the busy radio of the two real captures are equal to the log of the simulated gateway, and a live capture gives the CSV file of its own capture file |
 | Validation of the tool on the bench (`bench/run.sh validate`, `bench/validate.py`) | done, run on the laptop | `data/validation/`, `docs/JOURNAL.md`: 5 delays, 2 runs with loss, 1400 uplinks, 0 differences from the log of the gateway and from the events of ChirpStack |
 | Predictions of all the experiments, with the program of the analysis | done, published before the first run of E1 | `docs/spec/SPEC.md`, section 7, `data/prediction-*.csv`. `make predictions` makes the files again from `data/e0`, which contains no order that is late |
 | Campaigns (`bench/campaign.sh`), campaign e0 | done, run on the laptop | `data/e0/`, `docs/JOURNAL.md`: 60 runs, 3000 uplinks. No visible effect of the delay on `p`. `p` changes with the time: 7.1 ms between the first and the last 20 runs, cause not known |
-| CSV files of the reference captures from a second implementation (D8) | not started | |
+| CSV files of the reference captures from a second implementation (D8) | done | `tests/golden/check.sh` compares the tool with `tests/golden/linker.py`: 10 captures, 3000 uplinks, equal |
+| Lists of the campaigns `pilot` and `e1` | done, `pilot` run on the laptop, `e1` not started | `bench/campaigns/` |
 | Experiments and report | not started | |
 
-## Next milestone: J2
+## Milestone J2: reached on 25 December 2026
 
-Milestone J1 (first captures) is reached. J2: `downlinkscope` measures the
-margin and the class of each uplink. Exit criterion:
+J2: `downlinkscope` measures the margin and the class of each uplink.
 
-1. The output for each reference capture is equal, byte for byte, to the text
-   of the second implementation: reached for `-v`, not started for `-o`.
-2. A live capture and the file that it writes give the same output: reached.
-3. A stop signal loses no packet: reached.
-4. The classes are equal to the log of the simulated gateway for 4 delays, with
-   200 uplinks or more for each one (V1): reached with the reference gateway
-   in Python, 5 delays.
+| Criterion | Proof |
+|---|---|
+| 1. The output for each reference capture is equal, byte for byte, to the text of the second implementation, for `-v` and for `-o` | `make test`, lines `golden:`, `compare:` and `compare_links:` |
+| 2. A live capture and the file that it writes give the same output | `make test`, line `live:`. On the bench: the two pairs of files in `data/live/` |
+| 3. A stop signal loses no packet | `make test`, line `live:`. On the bench: `data/live/d306-l0.live.last.txt` |
+| 4. The classes are equal to the log of the simulated gateway for 4 delays, with 200 uplinks or more for each one (V1) | `data/validation/validation.csv`: 5 delays without loss, 200 uplinks each, 0 differences. The original queue of Semtech decides. `bench/run.sh compare data/validation` repeats it without a bench |
+
+Next: experiment E1 (`bench/campaigns/e1.csv`, 230 runs).
 
 The requirements are in `docs/spec/SPEC.md`.
 
