@@ -1,0 +1,4 @@
+time_s,gateway,dev_addr,f_cnt,confirmed,tmst,freq_mhz,datr,size,class,complete,rx1_arrival_ms,rx1_margin_ms,rx1_answer,rx2_arrival_ms,rx2_margin_ms,rx2_answer,radio_busy,m_ms,rx1_delay_s
+0.000000,d15c000000000001,00d15001,1,1,0,868.100000,SF7BW125,17,RX1,1,340.000,4627.500,NONE,,,,0,32.500,5
+10.000000,d15c000000000001,00d15002,1,1,10000000,868.100000,SF7BW125,17,RX2,1,4968.000,-0.500,TOO_LATE,5967.000,0.500,NONE,0,32.500,5
+20.000000,d15c000000000001,00d15003,1,1,20000000,868.100000,SF7BW125,17,NO_ORDER,1,,,,,,,0,32.500,5

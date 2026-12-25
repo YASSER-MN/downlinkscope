@@ -1,0 +1,29 @@
+Uplinks: 3, confirmed: 3, open at the end: 0
+
+Confirmed uplinks (R = 5 s, m = 32.500 ms)
+  RX1                          1   33.3 %
+  RX2                          1   33.3 %
+  LOST                         0    0.0 %
+  NO_ORDER                     1   33.3 %
+
+Answers to the orders
+  NONE                         3
+  NONE with a warning          0
+  TOO_LATE                     1
+  TOO_EARLY                    0
+  COLLISION_PACKET             0
+  COLLISION_BEACON             0
+  TX_FREQ                      0
+  TX_POWER                     0
+  GPS_UNLOCKED                 0
+  another text                 0
+  no TX_ACK                    0
+
+Margin of the orders in ms
+          orders        min        5 %       50 %       95 %        max
+  RX1          2     -0.500     -0.500     -0.500   4627.500   4627.500
+  RX2          1      0.500      0.500      0.500      0.500      0.500
+
+Sign of the margin equal to the answer: 3 of 3
+Accepted orders with a busy radio: 0
+Not used: 0 packets with a bad CRC, 0 packets that are not uplink data, 1 orders without an uplink, 0 TX_ACK without an order

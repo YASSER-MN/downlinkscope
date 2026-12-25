@@ -39,6 +39,8 @@ def radio_packet(rng: random.Random, is_order: bool) -> dict:
         packet |= {"modu": "FSK", "datr": rng.choice([1, 1200, 50000, 2**32 - 1])}
     if is_order:
         packet["imme"] = rng.random() < 0.2
+        if rng.random() < 0.3:
+            packet["ncrc"] = rng.random() < 0.5
         if rng.random() < 0.2:
             del packet["tmst"]
             packet["tmms"] = 1234567890123

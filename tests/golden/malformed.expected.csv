@@ -1,0 +1,2 @@
+time_s,gateway,dev_addr,f_cnt,confirmed,tmst,freq_mhz,datr,size,class,complete,rx1_arrival_ms,rx1_margin_ms,rx1_answer,rx2_arrival_ms,rx2_margin_ms,rx2_answer,radio_busy,m_ms,rx1_delay_s
+0.022000,d15c000000000001,00d15000,1,0,0,868.100000,FSK50000,15,NO_ORDER,0,,,,,,,0,42.500,1

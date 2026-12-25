@@ -204,6 +204,7 @@ def packet_text(item, is_order: bool, counts: collections.Counter) -> str:
     text += " imme=1" if immediately else ""
     text += f" freq={hertz // 1_000_000}.{hertz % 1_000_000:06} datr={data_rate(item)}"
     text += f" codr={CODING_RATES.get(field(item, 'codr', str), '?') if 'codr' in item else '?'}"
+    text += " ncrc=1" if is_order and "ncrc" in item and field(item, "ncrc", bool) else ""
     if not is_order:
         text += " crc=" + ("none", "ok", "bad")[integer(item, "stat", -1, 1) if "stat" in item else 0]
     return f"{text} {payload_text(item, counts)}"

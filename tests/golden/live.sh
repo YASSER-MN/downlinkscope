@@ -42,15 +42,24 @@ content() { # the output without the times and the addresses
     sed -E 's/^ *-?[0-9]+\.[0-9]+ //; s/[^ ]+ > [^ ]+ //' "$1"
 }
 
+# The program is ready when it catches SIGTERM (bit 14 of SigCgt). The name is
+# necessary too: before the shell becomes the program, it catches SIGTERM itself.
+is_ready() { # process
+    local status
+    for _ in {1..200}; do
+        status="$(cat "/proc/$1/status" 2>/dev/null || true)"
+        if [[ ${status} =~ ^Name:[[:space:]]downlinkscope ]] && [[ ${status} =~ SigCgt:[[:space:]]([0-9a-f]+) ]]; then
+            ((0x${BASH_REMATCH[1]} & 0x4000)) && return
+        fi
+        sleep 0.05
+    done
+    return 1
+}
+
 check() { # stop signal
     "${program}" -i lo -w "${work}/live.pcap" -v >"${work}/live.txt" 2>"${work}/live.last" &
-    local pid=$! state=0 try
-    for try in {1..50}; do # the program is ready when its packet socket exists
-        [[ $(wc -l </proc/net/packet) -gt 1 ]] && break
-        sleep 0.1
-    done
-    [[ ${try} -lt 50 ]] || die "the program opens no capture: $(cat "${work}/live.last")"
-    sleep 0.2
+    local pid=$! state=0
+    is_ready "${pid}" || die "the program opens no capture: $(cat "${work}/live.last")"
     python3 "${here}/replay.py" "${here}/smoke-d380.pcap"
     kill -s "$1" "${pid}"
     wait "${pid}" || state=$?
