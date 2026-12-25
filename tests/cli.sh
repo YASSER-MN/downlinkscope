@@ -6,6 +6,8 @@
 # Usage: tests/cli.sh PROGRAM
 
 set -euo pipefail
+# The CI runs the capture part with sudo: no folder of root in the source tree.
+export PYTHONDONTWRITEBYTECODE=1
 
 program="$(realpath "${1:?usage: cli.sh PROGRAM}")"
 readonly program

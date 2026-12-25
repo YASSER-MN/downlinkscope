@@ -145,7 +145,7 @@ lint: $(TARGET)
 	  --std=c11 --inline-suppr -Iinclude src include tests/unit tests/fuzz
 	clang-tidy --quiet $(filter %.c,$(LINT_SRC)) -- $(CPPFLAGS) -I$(UNITY_DIR) -isystem $(CJSON_DIR) $(CSTD) $(PKG_CFLAGS)
 	shellcheck bench/*.sh tests/*.sh tests/golden/*.sh
-	python3 -m py_compile bench/*.py tests/bench/*.py tests/fuzz/*.py tests/golden/*.py
+	PYTHONPYCACHEPREFIX=$(BUILD)/pycache python3 -m py_compile bench/*.py tests/bench/*.py tests/fuzz/*.py tests/golden/*.py
 	! grep -nE '\<($(SEND_FUNCTIONS))[[:space:]]*\(' src/*.c include/dls/*.h
 	nm -D --undefined-only $(TARGET) >$(BUILD)/symbols.txt
 	grep -q 'pcap_next_ex' $(BUILD)/symbols.txt
