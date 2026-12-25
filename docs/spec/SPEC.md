@@ -88,6 +88,12 @@ Versions: ChirpStack 4.20.1, Gateway Bridge 4.1.2, `sx1302_hal` 2.1.0.
 | F14 | Before the answer, the server waits `get_downlink_data_delay`, and also the difference if the RX1 delay of the device is longer than `rx1_delay` of the region. The purpose is more time for the application, not for the link | `uplink/data.rs`, `start_downlink_data_flow`, `rx1_delay_increase` |
 | F15 | `jit_peek()` reads outside of its array when it drops the only order of the queue. The answer is correct in each case: there is no order to take. A look that drops an order also does not see the first order that stays in the queue. The next look takes it, 10 ms later, and no acceptance changes | `jitqueue.c`, `jit_peek`, index -1, and `i = 0; continue;` before the `i++` of the loop. The adapter of the bench puts one node before the queue (`bench/gateway/queue.c`) |
 | F16 | The Gateway Bridge connects a `TX_ACK` to an order by the 16-bit token only. Two open orders with the same token give a wrong event | `semtechudp/backend.go`, line 178 (`token := uint16(frame.DownlinkId)`), lines 181 to 183, and `handleTXACK`, lines 357, 369 and 381. `DownlinkId` is a random 32-bit number: `downlink/data.rs`, line 65. One case: `data/token/` |
+| F17 | The server keeps the copies of a frame that arrive in `deduplication_delay` (200 ms) after the first one, and ignores a later copy, except if the check of the frame counter is disabled for the device. The gateway for the answer is one of the kept copies: a random one of those whose link margin reaches a limit of the configuration, with the `downlink_priority` of the gateway as its weight, else the one with the best margin. The delay of the link is not used | `uplink/mod.rs`, `_deduplicate_uplink`, lines 157 to 214 (the lock is kept for two times this delay); `uplink/data.rs`, `handle_retransmission_reset`, lines 487 to 543; `downlink/helpers.rs`, `select_downlink_gateway`, lines 111 to 149 |
+| F18 | The Gateway Bridge answers a `PUSH_DATA` with a `PUSH_ACK` at once, before it treats the packets | `semtechudp/backend.go`, `handlePushData`, lines 451 to 463 |
+| F19 | The answers of ChirpStack contain both orders. The bridge keeps the second one, and sends it after a refusal (F3). The documentation recommends to install the bridge on the gateway: then the refusal does not cross the slow link | `semtechudp/backend.go`, `sendDownlinkFrame`, lines 180 to 183, and `handleTXACK`, lines 407 to 411; ChirpStack documentation, `backends/semtech-udp.md`, "Deployment" |
+| F20 | The gateway reports `txnb`, the number of packets that it transmitted since the last report, in each `stat` (each 30 s by default). The program adds one only after the test of the busy radio (F9). While the gateway is connected, the bridge replaces this number by its own count of accepted orders, so ChirpStack does not get it | `lora_pkt_fwd.c`, `thread_jit`, lines 3288 and 3318, and lines 80, 1773 and 1788; `PROTOCOL.md`, line 231; `semtechudp/backend.go`, `handleTXACK`, line 434, and `handleStats`, line 491 |
+| F21 | A confirmed uplink with the last counter that the server already saw is a "retransmission". The server writes a warning and stops: there is no second answer. So if the answer is lost, the repetitions of the device cannot help. The only exception is a device without the check of the frame counter | `uplink/data.rs`, `handle_retransmission_reset`, lines 487 to 543, before `start_downlink_data_flow`; `storage/device.rs`, lines 484 to 487 |
+| F22 | ChirpStack asks for a radio CRC on the answers (`no_crc: false`), and the bridge never sends `ncrc`. LoRaWAN puts no CRC on a downlink. An ACK at SF12 lasts 1155 ms with it, and 991 ms without it | `downlink/helpers.rs`, `set_tx_info_data_rate`, line 175; `packets/pull_resp.go`, `GetPullRespPacket`, lines 83 to 157; times: calculation of section 9 |
 
 F6 and F7 decide the second ground truth (requirement V2). F8 is the reason
 for `mac_commands_disabled` in the bench configuration. F9 means that the
@@ -110,7 +116,7 @@ number in this column cannot be removed.
 | T3 | Link an order to its uplink with `txpk.tmst - rxpk.tmst` equal to `R` or `R + 1 s`, and the device address (section 9) | 4.2, module 4 | unit, random traffic with the truth |
 | T4 | Link a `TX_ACK` to its order with the token and the order of arrival (F3, section 9) | 4.2, module 4 | unit: two orders with one token |
 | T5 | Compute the margin: `cap(PUSH_DATA) + (txpk.tmst - rxpk.tmst) - m - cap(PULL_RESP)` | 4.3 | unit, with a wrap of the 32-bit counter |
-| T6 | Give one class to each confirmed uplink: `RX1`, `RX2`, `LOST`, `NO_ORDER` | 4.4 | golden capture |
+| T6 | Give one class to each uplink: `RX1`, `RX2`, `LOST`, `NO_ORDER` | 4.4 | golden capture |
 | T7 | Export CSV (`-o FILE`, section 10): one line for each uplink, with the raw `TX_ACK` text in its own column | 4.2, module 6 | golden CSV, equal byte for byte |
 | T8 | Live capture on an interface (`-i IF`) with the filter `udp port 1700`. It gives the same CSV as the capture file of the same traffic. A stop signal loses no packet (D6) | 4.1, module 1 | live test; bench: comparison of the two CSV files |
 | T9 | Mark an accepted order as `radio_busy` if the radio still transmits another order when the gateway needs it (F9, section 9) | | unit, golden capture |
@@ -119,6 +125,8 @@ number in this column cannot be removed.
 | T12 | Display the indicators of a run (`-s`, section 11): rates of the four classes, number of orders for each `TX_ACK` code of the protocol, distribution of the margin | table 6, table 3 | golden text |
 | T13 | Stay passive: the program contains no function that sends a packet | 4.1 | check in `make lint` |
 | T14 | Write the packets of a live capture to a file (`-w FILE`, only with `-i`). This file gives the same result with `-r` (D7) | | live test |
+| T15 | Put the copies of a frame together that several gateways received (section 13). One copy has the class of the frame, the others have the class `COPY` | | unit, random traffic with the truth |
+| T16 | Display the round trip of the link and the time of the server for each gateway (`-d`, section 13), and the lost frames that are in time through another gateway | | unit, random traffic with a second implementation |
 
 ### Bench
 
@@ -156,7 +164,7 @@ and the Wilson interval at 95 %.
 ## 5. Out of scope
 
 Radio channel and collisions on air, duty-cycle enforcement, OTAA, Class B
-and C, several gateways, a real gateway (phase 2 of the proposal: no gateway
+and C, a real gateway (phase 2 of the proposal: no gateway
 is available), comparison with another network server.
 
 Optional, only after all the requirements above: detection of a repeated
@@ -401,6 +409,10 @@ several orders for the same window, the first accepted one counts, and without
 an accepted one the last one. "First" and "last" are positions in the capture,
 for the datagrams of all the sections.
 
+The conditions do not name the gateway. If two gateways receive a frame at the same
+value of their 32-bit counters, an order can go to the wrong copy. The two counters
+start at different times, so the probability is 1/2^32 for each frame.
+
 ### Answers
 
 The gateway answers the orders one after the other, and the RX2 order has the
@@ -475,7 +487,7 @@ separator is a comma, a line ends with LF, and no column has quotation marks.
 | `gateway`, `dev_addr`, `f_cnt` | the uplink. `gateway` and `dev_addr` in hexadecimal |
 | `confirmed` | 1 or 0 |
 | `tmst`, `freq_mhz`, `datr`, `size` | same forms as in section 8 |
-| `class` | section 9 |
+| `class` | section 9, or `COPY` (section 13) |
 | `complete` | 0 if the uplink is open, else 1 |
 | `rx1_arrival_ms`, `rx1_margin_ms`, `rx1_answer` | the order for RX1. Three empty columns if there is none |
 | `rx2_arrival_ms`, `rx2_margin_ms`, `rx2_answer` | the same for RX2 |
@@ -493,7 +505,8 @@ in a spreadsheet program.
 ## 11. Indicators (`-s`)
 
 The program writes this text to the standard output, directly after the lines of
-`-v`, if any.
+`-v`, if any. If the capture has copies of a frame (section 13) or reports of a
+gateway (`txnb`, at the end of this section), the text has more lines.
 Example: `smoke-d380.pcap`, a real capture of the bench.
 
     Uplinks: 10, confirmed: 10, open at the end: 0
@@ -545,3 +558,139 @@ Example: `smoke-d380.pcap`, a real capture of the bench.
   accepted and the margin is above 0, or if it was refused and the margin is 0
   or less. A difference shows that `m` is not the value of this gateway.
 - "Accepted orders with a busy radio" counts the orders, not the uplinks.
+
+### Orders that the gateway transmitted (`txnb`)
+
+A gateway sends a status each 30 s: the object `stat` of a `PUSH_DATA`. Its field `txnb` is the
+number of packets that it transmitted since the last status (F20). An accepted order that the
+gateway drops because its radio is busy (F9) is not in this number. So the capture of a real
+gateway shows how many answers the server counts and the antenna never sent, without the
+calculation of T9.
+
+If one gateway or more has a line, this text comes after `Not used`, after one empty line:
+
+    Orders that the gateway transmitted (txnb)
+      gateway             reports     period_s  accepted      txnb  difference
+      d15c000000000001         20   570.012345       120       113           7
+
+- Formats: `"  %-16s%11s%13s%10s%10s%12s\n"` for the names, and the same widths for the values.
+- One line for each gateway (EUI) with two reports or more, in the order of the EUI. A report is a
+  `PUSH_DATA` that is not malformed and has a `stat`, alone or together with packets.
+- `txnb` must be an integer from 0 to 2^32 - 1, as the other integers of a message. If one report of a
+  gateway has no such `txnb`, this gateway has no line, because its sum would be too small. The
+  datagram stays correct.
+- `period_s`: from the first to the last report of this gateway in the capture, in the form of
+  `TIME` (section 8). `txnb`: the sum of all its reports after the first one.
+- `accepted`: the accepted orders of this gateway (the EUI of the `TX_ACK`), if their time is after the
+  first report and not after the last one. The time of an order that belongs to an uplink is
+  `cap(PUSH_DATA) + lead - 35 ms`: the gateway counts a packet when it takes it from its queue. Each
+  accepted order counts, also if it is not the one that counts for its window. The time of an order
+  without an uplink, for example a join accept, is the time of its `TX_ACK`, because its start is not
+  known.
+- `difference`: `accepted - txnb`. It can be negative.
+- Limits: the gateway reads its counter some milliseconds before it sends the report, so one order at
+  each end of the period can be on the wrong side. A beacon counts in `txnb`. If the capture does not
+  have all the reports of the period, the sum is too small.
+
+## 13. Several gateways, and where the time goes
+
+### Copies of a frame (T15)
+
+Several gateways can receive the same frame. Each one sends its own `PUSH_DATA`, with its
+own `tmst`. The server gives the answer to one of them (F17), so the other copies get no
+order. That is normal, and it is not a loss.
+
+The program takes the uplinks (section 9) in the order of the capture, and puts copies
+together. An uplink is compared with the last frame that has the same device address,
+the same frame counter (`FCnt`) and the same MIC (the last 4 bytes). It is one more copy
+of this frame if two conditions are true. Else it is a new frame, for example a repetition.
+
+1. It was captured less than `R + 1 s` after the first copy of the frame: a device sends
+   nothing before the end of its second window.
+2. If the frame already has a copy of the same gateway (EUI), the `tmst` of the uplink and of the
+   first such copy differ by less than 100 ms, in one direction or the other, modulo 2^32. A
+   gateway can receive one transmission two times, for example with two antennas, and its
+   counter then has almost the same value.
+
+The class of a frame is the best class of its copies, in the order `RX1`, `RX2`, `LOST`,
+`NO_ORDER`. The copy that has this class keeps it; if there are several, the first one
+in the capture. All the other copies get the class `COPY`. So each frame has exactly one
+line with one of the four classes. The other columns of a `COPY` have the values that they
+have without this rule: `complete` and `radio_busy` use the class of section 9, and not `COPY`.
+
+The indicators of `-s` count frames: an uplink of the class `COPY` counts in "Uplinks" and
+nowhere in "confirmed", "open at the end", the four classes and the rates. If there is one
+or more confirmed uplink of the class `COPY`, a line with their number comes directly after
+`NO_ORDER`, with the format of an answer:
+
+      COPY                        50
+
+"Answers to the orders", "Margin of the orders" and "Busy radio" count orders. They do
+not change. Without a copy, each output is the same as before.
+
+### Where the time goes (`-d`, T16)
+
+The arrival of an order has two parts: the time of the link, there and back, and the
+time of the server. The capture shows both, because the server program that receives a
+`PUSH_DATA` answers it at once with a `PUSH_ACK` (F18).
+
+- A `PUSH_ACK` answers the last `PUSH_DATA` before it that is not malformed (section 8), has the
+  same token, the same two addresses (IP address and port) in the other direction and no
+  `PUSH_ACK` yet, and was captured 10 s before at the most.
+- Round trip of an uplink: `cap(PUSH_ACK) - cap(PUSH_DATA)` of its datagram.
+- Time of the server for an uplink: the arrival (section 9) of the first order in the capture
+  that belongs to this uplink, for RX1 or for RX2, also if this order does not count, minus the
+  round trip. An uplink without a round trip or without an order has none.
+- If two `PUSH_DATA` with one token wait at the same time, their round trips can be
+  exchanged. A time of the server below 0 shows this.
+
+With `-d`, the program writes this text to the standard output, after the text of `-s`, if any.
+It has one block for each gateway that has an uplink, in the order of the EUI, and an empty line
+after each block. If there is also a text of `-s`, one empty line separates the two. Without an
+uplink, `-d` writes nothing, also not this empty line. All uplinks count, also those that are not
+confirmed and the class `COPY`.
+
+    Gateway d15c000000000001: 50 uplinks, 50 with a round trip, 26 with an order
+                               min        5 %       50 %       95 %        max
+      Round trip in ms     580.402    580.455    580.801    581.300    582.013
+      Server in ms         311.204    319.330    341.556    358.402    363.118
+      RX1 in time up to a round trip of 615.944 ms, RX2 up to 807.972 ms
+
+- The first four spaces of each line above belong to this document.
+- First line: `"Gateway %s: %lu uplinks, %lu with a round trip, %lu with an order\n"`. The last number
+  counts the uplinks with one order or more, also without a round trip. The words stay the same for
+  the number 1.
+- Lines 2 to 4: `"  %-17s%11s%11s%11s%11s%11s\n"`, with an empty first text for the names of the
+  columns. The value for `q` % is the one of section 11. Without a value, the five texts are `-`.
+- Last line: `S` is the value for 50 % of the time of the server. An order for RX1 is in time if
+  `round trip + S + m < R`: the limit is `R - m - S`. After a refusal, the refusal and the
+  order for RX2 need one more round trip: the limit is `(R + 1 s - m - S) / 2`, rounded down to
+  1 us, but not less than the limit of RX1. A limit below 0 is `0.000`. If no uplink has a time of
+  the server, the line is `  No time of the server: no limit`.
+- The two limits are valid for a server that sends the order for RX2 only after a refusal,
+  as ChirpStack does with its default setting.
+
+If one frame or more has copies from two different gateways (EUI), two lines come at the end, after
+the last empty line:
+
+    Frames of several gateways: 50, answer through d15c000000000001: 26, d15c000000000002: 24
+    LOST: 24, in time through another gateway: 24
+
+- The first line counts the frames with copies from two gateways or more. "Answer through" gives, for
+  each gateway that has a block, in the same order, the number of these frames whose copy with the
+  class (not `COPY`) belongs to this gateway and has an order.
+- "LOST" counts the frames of the first line that have the class `LOST`, if the copy with the class is
+  not open (section 9). For each one, the program calculates if the same answer would be in time
+  through another gateway. The first order of the copy with the class leaves the server at
+  `cap(first order) - round trip / 2`, with the round trip of the same copy, and needs half of the
+  other round trip to the other gateway. So its arrival there is
+  `A = cap(first order) - round trip / 2 + other round trip / 2 - cap(other PUSH_DATA)`, each
+  half rounded down to 1 us (towards minus infinity). The answer is in time if `A + m < lead` of this
+  order, or, if it is an order for RX1, if `A + other round trip + m < R + 1 s` (RX2, after a refusal
+  of RX1). The frame counts in the second number if this is true for one copy or more of another
+  gateway (EUI). A copy without a round trip gives no result, and neither does a frame whose copy
+  with the class has no round trip.
+
+Limits. The second line assumes that the two directions of a link have the same delay, and
+that all the gateways are captured with one clock. For gateways in different places,
+`mergecap` makes one file of several captures; their clocks must agree to one millisecond.
