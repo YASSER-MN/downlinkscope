@@ -872,8 +872,8 @@ The refusal of the order for RX1 does not cross the link. RX1 as in E1. RX2 if
 | RX1 | 307.2 ms | 300.4 to 314.2 ms |
 | RX1 or RX2 | 806.4 ms | 799.6 to 813.4 ms |
 
-The runs have the steps of 4 ms only at the second limit. At 300 ms: 91.8 % in RX1. At 400 and 600 ms:
-100.0 % in RX2. At 780 ms: 99.7 % in RX2 (90 to 100). `data/prediction-e13.csv` has each delay. The
+The runs have the steps of 4 ms only at the second limit, so only this one is measured. At 300 ms: 91.8 % in RX1.
+At 400 and 600 ms: 100.0 % in RX2. At 780 ms: 99.7 % in RX2 (90 to 100). `data/prediction-e13.csv` has each delay. The
 prediction assumes that the connection of the bridge to the broker (MQTT, TCP) needs the same time as the
 `PUSH_DATA` and the `PULL_RESP` in E1. If a packet of TCP waits for an acknowledgement, the limit is lower.
 
@@ -922,8 +922,8 @@ experiments it does not, because each run starts at the counter 0.
 
 The program `bench/analyse.py` applies these rules. It is published with them.
 
-- E13: the rules 1 to 3 and 6 of section 7, with 2.5 ms for the two windows, because the delay counts two
-  times in both.
+- E13: the rules 1 to 3 and 6 of section 7. The rules 1 and 2 only for the limit of RX1 or RX2, with 2.5 ms, because
+  the delay counts two times.
 - E11 and E12: each run is compared with the interval of its setting, as in rule 3. The two settings of E11
   with a random choice are different: the result of the five runs together is compared with the range of a
   campaign.

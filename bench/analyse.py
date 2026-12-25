@@ -59,6 +59,9 @@ LIMITS = {
 # The bridge on the gateway. The same values as in LIMITS.
 BRIDGE_LIMITS = {"e13": ("42.5", 1, 0, 0)}
 DELAY_EXPERIMENTS = LIMITS | BRIDGE_LIMITS
+# A limit without delays near it in the list of the runs: e13 has 300 and 400 ms at the limit of RX1 (307 ms). A straight
+# line between them gives 350 ms, which says nothing about the prediction. limits.csv has no line for it.
+NOT_MEASURED = {("e13", "RX1")}
 # The setting of the other experiments: the first columns of points.csv.
 COLUMNS = {
     "e2": ("delay_ms", "loss_pct"), "e11": ("delay_ms", "second_delay_ms", "choice"), "e12": ("delay_up_ms", "delay_down_ms"),
@@ -325,7 +328,7 @@ def limits(name: str, runs: list[dict], data: pathlib.Path) -> list[dict]:
     lines = []
     file = "prediction-limits-3.csv" if name == "e17" else "prediction-limits-2.csv" if name in BRIDGE_LIMITS else "prediction-limits.csv"
     for row in read_csv(data / file):
-        if row["experiment"] != name:
+        if row["experiment"] != name or (name, row["window"]) in NOT_MEASURED:
             continue
         found = limit(groups, (WINDOWS | SECOND_WINDOWS)[row["window"]], row["window"])
         low, high = float(row["low_ms"]), float(row["high_ms"])

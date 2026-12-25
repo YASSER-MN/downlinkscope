@@ -295,17 +295,17 @@ class Campaign(unittest.TestCase):
         return rows
 
     def test_bridge_on_the_gateway(self):
+        """One limit: between 300 and 400 ms there is no run, so the limit of RX1 (307 ms) is not measured."""
         self.points("e13", self.bridge(806.4))
-        rx1, in_time = self.run_analysis("e13")
+        (in_time,) = self.run_analysis("e13")
         self.assertEqual((in_time["window"], in_time["as_predicted"], in_time["equation_confirmed"]), ("in_time", "1", "1"))
         self.assertAlmostEqual(float(in_time["limit_ms"]), 806.4, delta=0.5)
-        self.assertEqual(rx1["predicted_ms"], "307.2")
 
     def test_bridge_that_waits(self):
         """TCP waits 40 ms for an acknowledgement: the limit is 20 ms lower."""
         found = self.failures(self.points("e13", self.bridge(786.4)))
         self.assertTrue({("796", "RX2"), ("800", "RX2")} & {line[:2] for line in found})
-        in_time = self.run_analysis("e13")[1]
+        (in_time,) = self.run_analysis("e13")
         self.assertEqual((in_time["as_predicted"], in_time["equation_confirmed"]), ("0", "0"))
 
     def test_random_delay(self):

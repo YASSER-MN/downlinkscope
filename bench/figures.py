@@ -331,13 +331,15 @@ def gateways(data: pathlib.Path):
         for slow in sorted(key[1] for key in found if key[0] == fast):
             shares = found[fast, slow]
             best = max(shares, key=shares.get)
-            place = max(slow, before + 24)  # two texts do not touch
+            place = max(slow, before + 28)  # two texts do not touch
             before = place
             side = -1 if fast == 250 else 1
-            ax.plot([fast, fast + side * 13], [slow, place], color=TEXT, lw=0.6, zorder=4)
+            ax.plot([fast, fast + side * 17], [slow, place], color=TEXT, lw=0.6, zorder=4)
             ax.plot(fast, slow, "o", ms=7.5, mfc=colors[best], mec=WHITE, mew=1.2, zorder=5, clip_on=False)
-            ax.text(fast + side * 15, place, f"{french(shares[best])}\u00a0% {words[best]}", ha="left" if side > 0 else "right", va="center", fontsize=7.5, zorder=6)
-    ax.text(118, 345, "écart de 200 ms", fontsize=7.5, ha="right", va="center")
+            behind = {"facecolor": WHITE, "edgecolor": "none", "alpha": 0.8, "pad": 1.2}  # the text is on several colors
+            text = f"{french(shares[best])}\u00a0% {words[best]}"
+            ax.text(fast + side * 19, place, text, ha="left" if side > 0 else "right", va="center", fontsize=7.5, bbox=behind, zorder=6)
+    ax.text(112, 350, "écart de 200 ms", fontsize=7.5, ha="right", va="center")
     ax.text(140, 560, "copie lente ignorée :\nla passerelle rapide répond", ha="center", va="center")
     ax.text(172, 262, "la passerelle lente répond", ha="center", va="center", rotation=35, rotation_mode="anchor")
     ax.text(380, 200, "(la première passerelle\nest la plus rapide)", ha="center", va="center", color=SECOND, fontsize=7.5)
