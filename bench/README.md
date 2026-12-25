@@ -51,6 +51,8 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 | `validate.py` | compares the tool with the log of the gateway and with the events of ChirpStack |
 | `model.py` | predicted losses for each delay, from measured values |
 | `measures.py` | times of one run, used by the programs above |
+| `gateway/`, `semtech_queue.py` | the original queue of the Semtech gateway (`third_party/semtech`), for Python. `make bench-lib` builds it |
+| `load.py` | simulation of several devices with this queue |
 | `plan.py` | list of the runs of a campaign, in `campaigns/` |
 | `campaign.sh`, `campaign.py` | measure and check all the runs of a campaign, and continue after a stop |
 | `steps.py` | time of each step of ChirpStack, from its log (`run.sh server-log`, then `run.sh steps`) |

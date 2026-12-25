@@ -1,6 +1,6 @@
 # DownlinkScope build file.
-# Targets: all, test, asan, fuzz, lint, format, compdb, verify-fast, verify, bench-up,
-# bench-down, clean, help.
+# Targets: all, test, asan, fuzz, lint, format, compdb, verify-fast, verify, bench-lib,
+# bench-up, bench-down, clean, help.
 
 CC      ?= cc
 BUILD   := build
@@ -48,9 +48,19 @@ FUZZ_DIR  := $(BUILD)/fuzz
 FUZZ_SAN  := -O1 -g -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer \
              -fno-sanitize-recover=all
 
-LINT_SRC := $(wildcard src/*.c include/dls/*.h tests/unit/*.c tests/fuzz/*.c)
+# The queue of the Semtech gateway, for the simulated gateway of the bench
+# (bench/semtech_queue.py). The files of Semtech are compiled without a change, and
+# their warnings are not errors. The program downlinkscope does not contain them.
+# One folder for all the builds: Python cannot load a library with sanitizers.
+SEMTECH_DIR := third_party/semtech
+GATEWAY_LIB := build/libgateway.so
+GATEWAY_OBJ := $(addprefix build/obj/gateway-,queue.o jitqueue.o loragw_aux.o)
+GATEWAY_FLAGS := -O2 -fPIC -Ibench/gateway -isystem $(SEMTECH_DIR)
 
-.PHONY: all test asan fuzz lint format compdb verify-fast verify bench-up bench-down clean help
+LINT_SRC := $(wildcard src/*.c include/dls/*.h tests/unit/*.c tests/fuzz/*.c)
+GATEWAY_LINT := $(wildcard bench/gateway/*.[ch])
+
+.PHONY: all test asan fuzz lint format compdb verify-fast verify bench-lib bench-up bench-down clean help
 
 all: $(TARGET)
 
@@ -69,11 +79,25 @@ $(CJSON_OBJ): $(CJSON_DIR)/cJSON.c $(CJSON_DIR)/cJSON.h | $(BUILD)/obj
 $(BUILD)/tests/test_%: tests/unit/test_%.c $(LIB_OBJ) $(UNITY_OBJ) $(CJSON_OBJ) | $(BUILD)/tests
 	$(CC) $(CPPFLAGS) -I$(UNITY_DIR) $(ALL_CFLAGS) $(LDFLAGS) -o $@ $^ $(PKG_LIBS)
 
+build/obj/gateway-queue.o: bench/gateway/queue.c $(wildcard bench/gateway/*.h $(SEMTECH_DIR)/*.h)
+	mkdir -p $(@D)
+	$(CC) $(GATEWAY_FLAGS) $(CSTD) $(WARN) -c -o $@ $<
+
+build/obj/gateway-%.o: $(SEMTECH_DIR)/%.c bench/gateway/config.h $(wildcard $(SEMTECH_DIR)/*.h)
+	mkdir -p $(@D)
+	$(CC) $(GATEWAY_FLAGS) -std=gnu11 -Wall -c -o $@ $<
+
+$(GATEWAY_LIB): $(GATEWAY_OBJ)
+	$(CC) -shared -pthread -o $@ $^ -lm
+
+bench-lib: $(GATEWAY_LIB)
+
 # Unit tests, then the Python tools of the bench, then the program of the same
 # build from outside.
-test: $(TEST_BIN) $(TARGET)
+test: $(TEST_BIN) $(TARGET) $(GATEWAY_LIB)
 	@set -e; for t in $(TEST_BIN); do echo "== $$t"; $$t; done
 	DLS_PROGRAM=$(TARGET) python3 tests/bench/test_bench.py
+	python3 tests/bench/test_queue.py
 	bash tests/cli.sh $(TARGET)
 	tests/golden/check.sh $(TARGET)
 	tests/golden/live.sh $(TARGET)
@@ -109,7 +133,7 @@ fuzz: $(FUZZ_DIR)/fuzz_semtech $(FUZZ_DIR)/fuzz_sequence
 SEND_FUNCTIONS := pcap_inject|pcap_sendpacket|send|sendto|sendmsg|sendmmsg
 
 lint: $(TARGET)
-	clang-format --dry-run --Werror $(LINT_SRC)
+	clang-format --dry-run --Werror $(LINT_SRC) $(GATEWAY_LINT)
 	cppcheck --quiet --error-exitcode=1 --enable=warning,style,performance,portability \
 	  --std=c11 --inline-suppr -Iinclude src include tests/unit tests/fuzz
 	clang-tidy --quiet $(filter %.c,$(LINT_SRC)) -- $(CPPFLAGS) -I$(UNITY_DIR) -isystem $(CJSON_DIR) $(CSTD) $(PKG_CFLAGS)
@@ -122,11 +146,11 @@ lint: $(TARGET)
 	@echo "lint: passive program (T13): PASS"
 
 format:
-	clang-format -i $(LINT_SRC)
+	clang-format -i $(LINT_SRC) $(GATEWAY_LINT)
 
 # Quick gate, for each commit: format check, build with -Werror, unit tests.
 verify-fast:
-	clang-format --dry-run --Werror $(LINT_SRC)
+	clang-format --dry-run --Werror $(LINT_SRC) $(GATEWAY_LINT)
 	$(MAKE) all test
 
 # Full gate, for each finished step: the quick gate, the lint and the sanitizers.
@@ -166,6 +190,7 @@ help:
 	@echo "make verify-fast  format check, build and unit tests (each commit)"
 	@echo "make verify       verify-fast, lint and sanitizers (each finished step)"
 	@echo "make compdb  write compile_commands.json for the IDE"
+	@echo "make bench-lib   build the original queue of the gateway for the bench"
 	@echo "make bench-up    start the test bench (see bench/README.md)"
 	@echo "make bench-down  stop the test bench"
 
