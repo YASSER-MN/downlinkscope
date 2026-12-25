@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """steps.py - time of each step of ChirpStack between an uplink and its order.
 
-Usage: steps.py LOG [--from TIME] [--to TIME]     (TIME: 2026-12-24T21:30:00Z)
+Usage: steps.py LOG [--from TIME] [--to TIME] [--csv FILE]     (TIME: 2026-12-24T21:30:00Z)
 
 LOG comes from 'bench.sh log'. ChirpStack 4.20.1 writes five lines for each
 confirmed uplink:
@@ -17,6 +17,7 @@ Only the standard library is necessary.
 """
 
 import argparse
+import csv
 import datetime
 import itertools
 import pathlib
@@ -87,17 +88,30 @@ def table(uplinks: list[list[int]]) -> list[str]:
     return lines
 
 
+def write_csv(path: pathlib.Path, uplinks: list[list[int]]) -> None:
+    with path.open("w", newline="", encoding="ascii") as handle:
+        writer = csv.writer(handle, lineterminator="\n")
+        writer.writerow(["time_utc", "a_b_ms", "b_c_ms", "c_d_ms", "d_e_ms"])
+        for times in uplinks:
+            time = EPOCH + datetime.timedelta(microseconds=times[0])
+            steps = [f"{(right - left) / 1000:.3f}" for left, right in itertools.pairwise(times)]
+            writer.writerow([time.strftime("%Y-%m-%dT%H:%M:%S.%fZ"), *steps])
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Time of each step of ChirpStack, from its log")
     parser.add_argument("log", type=pathlib.Path)
     parser.add_argument("--from", dest="start", metavar="TIME", help="first time that is used")
     parser.add_argument("--to", dest="end", metavar="TIME", help="first time that is not used any more")
+    parser.add_argument("--csv", type=pathlib.Path, metavar="FILE", help="also write one line for each used uplink")
     args = parser.parse_args()
     try:
         start, end = (None if text is None else to_time_us(text) for text in (args.start, args.end))
         uplinks, unused = read_log(args.log.read_text(encoding="utf-8"), start, end)
         if not uplinks:
             raise ValueError(f"no complete uplink, {unused} not used")
+        if args.csv:
+            write_csv(args.csv, uplinks)
     except (OSError, ValueError) as exc:
         print(f"steps.py: error: {exc}", file=sys.stderr)
         return 2

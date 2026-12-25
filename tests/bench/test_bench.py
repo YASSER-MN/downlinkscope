@@ -652,6 +652,18 @@ class Steps(unittest.TestCase):
             ],
         )
 
+    def test_csv_file(self):
+        """One line for each used uplink. The third uplink has a missing line, so it is not in the file."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "steps.csv"
+            self.assertEqual(self.program("--csv", path).returncode, 0)
+            self.assertEqual(
+                path.read_text(encoding="ascii"),
+                "time_utc,a_b_ms,b_c_ms,c_d_ms,d_e_ms\n"
+                "2026-12-24T21:00:00.000000Z,5.000,102.000,4.000,0.500\n"
+                "2026-12-24T21:00:02.200000Z,1.000,2.000,3.000,4.000\n",
+            )
+
     def test_from_and_to(self):
         """--from is inside, --to is outside. The first line of the uplink counts."""
         start = "2026-12-24T21:00:02.200000Z"

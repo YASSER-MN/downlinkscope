@@ -236,3 +236,59 @@ the evening):
 
 The measured values are inside the intervals. The intervals are wide, so this is
 a weak check near the limits.
+
+### Where the time of the server goes
+
+ChirpStack writes the time of each step in its log. `bench/steps.py` read the log
+of the campaign: 3450 uplinks used, 0 not used. These are the 3000 uplinks of
+the 60 runs and the 450 uplinks of the 9 attempts that failed. The file
+`data/e0/steps.csv` has one line for each of these 3450 uplinks, and the tables
+below are calculated from the same values.
+
+`p` = 200 ms of deduplication (the server waits for copies from other gateways)
++ the steps a to e + about 10 ms for the bridge, the broker and the network.
+The 10 ms are the rest: median of `p` (341.6 ms) - 200 ms - median of a to e
+(131.6 ms).
+
+| Step | Meaning | min | 5 % | 50 % | 95 % | max |
+|---|---|---|---|---|---|---|
+| a to b | find the device, publish the message, first write to the database | 3.2 ms | 6.0 ms | 17.0 ms | 29.3 ms | 86.6 ms |
+| b to c | wait of 100 ms, then the queue of the device | 101.2 ms | 102.5 ms | 106.7 ms | 110.6 ms | 116.1 ms |
+| c to d | second write to the database | 1.2 ms | 2.4 ms | 7.3 ms | 11.8 ms | 91.3 ms |
+| d to e | send the order to the broker | 0.0 ms | 0.0 ms | 0.1 ms | 0.3 ms | 1.0 ms |
+| a to e | all the steps | 107.2 ms | 113.2 ms | 131.6 ms | 146.9 ms | 256.2 ms |
+| (a to b) + (c to d) | the two steps with a write | 5.3 ms | 9.9 ms | 24.4 ms | 37.9 ms | 147.0 ms |
+
+The two steps with a write have most of the spread: 28 ms between 5 % and 95 %,
+and `p` has 39 ms. The log does not show if the disk is the cause.
+
+Medians of the first and of the last 20 runs, with their failed attempts (1050
+and 1250 uplinks):
+
+| Step | First 20 runs | Last 20 runs | Change |
+|---|---|---|---|
+| a to b | 18.2 ms | 14.6 ms | -3.6 ms |
+| b to c | 107.4 ms | 105.6 ms | -1.8 ms |
+| c to d | 8.2 ms | 5.9 ms | -2.3 ms |
+| d to e | 0.2 ms | 0.1 ms | less than 0.1 ms |
+| a to e | 133.6 ms | 127.1 ms | -6.5 ms |
+| (a to b) + (c to d) | 26.1 ms | 20.9 ms | -5.2 ms |
+
+The median of each step became smaller. All these steps are inside the server, so
+the state of the computer changed, and not the link. The cause of this change is
+not known. The steps did not become more regular: the 95 % value of a to b went
+from 27.8 to 33.8 ms.
+
+This does not disturb the experiments. The runs of a campaign are in a random
+order, so a slow change does not look like an effect of the delay. The analysis
+also compares each measured limit with the equation and the `p` of the same
+campaign (specification, section 7).
+
+[LAPTOP] The commands. The log itself is not in the repository:
+
+```sh
+bench/run.sh server-log results/e0/chirpstack.log 2026-12-24T21:30:00Z
+bench/run.sh steps results/e0/chirpstack.log --csv data/e0/steps.csv
+bench/run.sh steps results/e0/chirpstack.log --from 2026-12-24T21:31:33Z --to 2026-12-24T22:14:42Z
+bench/run.sh steps results/e0/chirpstack.log --from 2026-12-24T23:01:44Z
+```
