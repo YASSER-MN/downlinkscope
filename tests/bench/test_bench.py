@@ -41,7 +41,9 @@ from test_settings import (  # noqa: E402, F401
     Causes, Columns, Commands, CompareSteps, Environment, Execute, Figures, Lists, Night, Provision, RealRun, Secondary, Seen,
     Server, Stored, Times,
 )  # fmt: skip
-from test_tts import Scripts, SecondProvision  # noqa: E402, F401
+from test_tts import (  # noqa: E402, F401
+    Scripts, SecondLists, SecondNight, SecondOptions, SecondProvision, SecondRun, SecondSettings,
+)  # fmt: skip
 
 PROGRAM = ROOT / os.environ.get("DLS_PROGRAM", "build/downlinkscope")
 CAPTURE = ROOT / "tests/golden/smoke-d380.pcap"
@@ -718,15 +720,16 @@ class Checks(unittest.TestCase):
 
 
 class Publication(unittest.TestCase):
-    """The predictions of e11 to e16 are on GitHub before the first run. Until then, section 14 has the word DATE."""
+    """The predictions of e11 to e16 are on GitHub before the first run. Until then, section 14 has the word DATE.
+    For e17, it is section 15."""
 
     SPECIFICATION = ROOT / "docs/spec/SPEC.md"
     NAMES = ("e11", "e12", "e13", "e14", "e15", "e16")
 
     def test_no_run_before_the_publication(self):
-        for name in self.NAMES:
+        for name in (*self.NAMES, "e17"):
             if campaign.waits_for_publication(name, self.SPECIFICATION):
-                self.assertFalse((ROOT / "data" / name).exists(), f"data/{name}, and section 14 has no date")
+                self.assertFalse((ROOT / "data" / name).exists(), f"data/{name}, and its section has no date")
 
     def test_which_campaigns_wait(self):
         text = "## 13. DATE\n## 14. Predictions\non GitHub since {}, before\n## 15. Other\nDATE\n"
@@ -736,8 +739,11 @@ class Publication(unittest.TestCase):
             path.write_text(content, encoding="utf-8")
             for name in self.NAMES:
                 self.assertEqual(campaign.waits_for_publication(name, path), waits)
+        for content, waits in (("## 14. A\nDATE\n## 15. B\nsince 28 December\n", False), ("## 14. A\n## 15. B\nsince DATE\n", True), ("## 14. A\n", True)):
+            path.write_text(content, encoding="utf-8")
+            self.assertEqual(campaign.waits_for_publication("e17", path), waits)
         path.unlink()  # the other campaigns do not read it
-        for name in ("e1", "e4", "e10", "pilot2", "trial"):
+        for name in ("e1", "e4", "e10", "pilot2", "trial", "e0-tts", "pilot3"):
             self.assertFalse(campaign.waits_for_publication(name, path))
 
     def test_section_14_is_there(self):

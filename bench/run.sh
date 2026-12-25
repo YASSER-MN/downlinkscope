@@ -54,6 +54,9 @@ SETTINGS="{}"
 LINK=()    # netns.sh: the delays that are not --delay
 JITTER=()  # netns.sh: only after the measurement of the round trip, which needs constant delays
 GATEWAY=() # refsim.py
+# bench.sh: ChirpStack. tts.sh: The Things Stack, which has no events here.
+SERVER_SCRIPT="bench/bench.sh"
+readonly SECOND_DEVICES="${PWD}/bench/tts/devices.csv"
 # The Gateway Bridge on the gateway: the copy of bench.sh up, and its configuration.
 readonly BRIDGE_PROGRAM="build/chirpstack-gateway-bridge"
 readonly BRIDGE_CONFIG="bench/chirpstack/bridge-on-gateway.toml"
@@ -111,7 +114,7 @@ print_validation_env() {
     code_is_committed || modified=true
     print_env "$1" "$3" "$4" | jq --argjson loss_pct "$2" --argjson drain_s "$5" --arg rtt "$6" --arg second "${7:-}" \
         --argjson m "${LEAD_TIME_MS}" --argjson r "${RX1_DELAY_S}" --argjson modified "${modified}" \
-        --argjson settings "${SETTINGS}" --arg tool "$("${TOOL}" --version)" --arg images "$(bench/bench.sh versions)" \
+        --argjson settings "${SETTINGS}" --arg tool "$("${TOOL}" --version)" --arg images "$("${SERVER_SCRIPT}" versions)" \
         'def times: split("/") | map(tonumber) | {min: .[0], avg: .[1], max: .[2], mdev: .[3]};
          . + {modified: $modified, loss_pct: $loss_pct, drain_s: $drain_s, round_trip_ms: ($rtt | times),
               lead_time_ms: $m, rx1_delay_s: $r, tool: $tool, images: ($images | split("\n"))} + $settings
@@ -175,8 +178,9 @@ leave_network() {
 }
 
 # wait_for_events FILE: until the client of the events has its first line, 10 s at the most. With a
-# fixed wait of 2 s, one of 231 attempts of e1 lost the first order.
+# fixed wait of 2 s, one of 231 attempts of e1 lost the first order. The second server has no client.
 wait_for_events() {
+    [[ -n ${EVENTS_PID} ]] || return 0
     local i
     for i in {1..100}; do
         [[ ! -s $1 ]] || return 0
@@ -228,6 +232,13 @@ read_settings() {
     [[ ${text} =~ ^(gateway)?$ ]] || die "unknown place of the bridge: ${text}"
     [[ -z ${text} || -z $(setting second_delay_ms) ]] || die "the bridge on the gateway: only with one gateway"
     [[ -z ${text} ]] || BRIDGE_ON_GATEWAY=true
+    text="$(setting server)"
+    [[ ${text} =~ ^(tts)?$ ]] || die "unknown server: ${text}"
+    if [[ -n ${text} ]]; then
+        [[ $(setting gateway_eui) =~ ^[0-9a-f]{16}$ ]] || die "the second server needs the EUI of a new gateway"
+        [[ -z $(setting second_delay_ms)$(setting bridge) ]] || die "the second server: only with one gateway and without a bridge"
+        SERVER_SCRIPT="bench/tts.sh"
+    fi
     text="$(jq -r 'if .duration_s then "\(.duration_s) \(.seed)" else "" end' <<<"$1")"
     read -r -a RANDOM_TIMES <<<"${text}"
     text="$(jq -r '[(.delay_down_ms | values | "--delay-down \(.)"), (.second_delay_ms | values | "--second-delay \(.)")]
@@ -239,8 +250,10 @@ read_settings() {
                     (.half_duplex | values | "--half-duplex"), (.stat | values | "--stat"),
                     (.repeat | values | "--repeat \(.)"), (.repeat_after_s | values | "--repeat-after \(.)"),
                     (.first_f_cnt | values | "--first-fcnt \(.)"),
-                    (.bridge | values | "--server 10.10.1.2")] | join(" ")' <<<"$1")"
+                    (.bridge | values | "--server 10.10.1.2"), (.gateway_eui | values | "--gateway-eui \(.)")]
+                   | join(" ")' <<<"$1")"
     read -r -a GATEWAY <<<"${text}"
+    [[ ${SERVER_SCRIPT} == bench/bench.sh ]] || GATEWAY=(--devices-file "${SECOND_DEVICES}" "${GATEWAY[@]}")
 }
 
 # print_options SETTINGS: for the tests
@@ -285,8 +298,10 @@ validate_run() {
     "${NETNS[@]}" set --loss "$3" "${LINK[@]}" "${JITTER[@]}"
     print_validation_env "$2" "$3" "$4" "$5" "${drain}" "${round_trips[@]}" >"${base}.json"
 
-    setsid bench/bench.sh events "${base}.events.txt" "$((seconds + 10))" &
-    EVENTS_PID=$!
+    if [[ ${SERVER_SCRIPT} == bench/bench.sh ]]; then
+        setsid bench/bench.sh events "${base}.events.txt" "$((seconds + 10))" &
+        EVENTS_PID=$!
+    fi
     wait_for_events "${base}.events.txt"
     CAPTURE_FILE="${PWD}/${base}.pcap"
     if ${BRIDGE_ON_GATEWAY}; then
@@ -308,7 +323,7 @@ validate_run() {
         --min-lead-us "$(awk -v m="${LEAD_TIME_MS}" 'BEGIN { print m * 1000 }')" \
         --log "${PWD}/${base}.gateway.csv" --packets "${PWD}/${base}.packets.csv" \
         --queue-log "${PWD}/${base}.gateway.log"
-    kill -0 "${events}" 2>/dev/null || die "the client of the events stopped before the gateway"
+    [[ -z ${events} ]] || kill -0 "${events}" 2>/dev/null || die "the client of the events stopped before the gateway"
     # tcpdump can keep a datagram for 1 s before it writes it. With a wait of 0.5 s, 9
     # of 29 attempts at 0 ms lost the last two. If the stop fails, the capture ends alone.
     sleep 1.5
@@ -316,7 +331,7 @@ validate_run() {
     stop_bridge
     wait "${capture}"
     [[ -z ${second} ]] || wait "${second}"
-    wait "${events}" || true
+    [[ -z ${events} ]] || wait "${events}" || true
     "${TOOL}" -r "${base}.pcap" -o "${base}.tool.csv" -s \
         -m "${LEAD_TIME_MS}" -R "${RX1_DELAY_S}" >"${base}.summary.txt"
 }
@@ -428,17 +443,20 @@ one() {
     validate_run "$1" "$3" "$4" "$5" "$6" "$2" "$7"
 }
 
-# warm_up R [COUNTER]: 10 uplinks that do not count, after a change of the server (bench/settings.py)
+# warm_up R [COUNTER [EUI]]: 10 uplinks that do not count, after a change of the server (bench/settings.py). EUI: of a
+# gateway of the second server
 warm_up() {
+    local second=()
+    [[ -z ${3:-} ]] || second=(--devices-file "${SECOND_DEVICES}" --gateway-eui "$3")
     trap leave_network EXIT
     "${NETNS[@]}" set --delay 0 --loss 0
     "${NETNS[@]}" exec "${PWD}/${PYTHON}" "${PWD}/bench/refsim.py" --count 10 --gap 1.2 --devices 8 \
-        --rx1-delay "$1" --first-fcnt "${2:-0}" --log /dev/null --queue-log /dev/null
+        "${second[@]}" --rx1-delay "$1" --first-fcnt "${2:-0}" --log /dev/null --queue-log /dev/null
 }
 
 # campaign NAME [MAX_RUNS]
 campaign() {
-    [[ $1 =~ ^[a-z0-9]+$ ]] || die "wrong name of a campaign: $1"
+    [[ $1 =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || die "wrong name of a campaign: $1"
     require_build
     if [[ ! -e bench/campaigns/$1.csv ]]; then
         local list
@@ -456,7 +474,7 @@ main() {
     case "${1:-}:$#" in
     predict:[3-9] | predict:[1-9][0-9]) predict "${@:2}" ;;
     one:9) one "${@:2}" ;;
-    warm-up:[23]) warm_up "${@:2}" ;;
+    warm-up:[234]) warm_up "${@:2}" ;;
     drain:3 | drain:6) drain_s "${@:2}" ;;
     options:2) print_options "$2" ;;
     wrong-setting:1) require_build && python3 bench/wrong_setting.py ;;

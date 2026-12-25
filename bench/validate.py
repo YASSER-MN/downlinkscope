@@ -56,6 +56,7 @@ from measures import (
 )
 
 SENT, RECEIVED = "sent", "received"
+SECOND = "tts"  # RUN.json has this value in "server" for The Things Stack
 # TxAckStatus of the ChirpStack API, with the texts of the tool. 0 is IGNORED: the
 # bridge did not send this order. The tool writes NONE for an accepted order.
 STATUSES = [
@@ -485,26 +486,29 @@ def token_case(
 
 def check_run(base: pathlib.Path, program: pathlib.Path) -> tuple[dict, dict[str, list[str]], dict]:
     """The line of validation.csv, the differences of each comparison, and the texts for the reason of a
-    refused run: the packets of the capture, the file of the events and the token case."""
+    refused run: the packets of the capture, the file of the events (None: this server has none) and the token case."""
 
     def file(suffix: str) -> pathlib.Path:
         return base.with_name(base.name + suffix)
 
     env = json.loads(file(".json").read_text(encoding="utf-8"))
+    has_events = env.get("server") != SECOND  # the second server has no MQTT here: the gateway and the tool are the two sources
     gateway, tool = read_csv(file(".gateway.csv")), read_csv(file(".tool.csv"))
     verbose = subprocess.run([program, "-v", "-r", file(".pcap")], check=True, capture_output=True, text=True)
-    events_text = file(".events.txt").read_text(encoding="ascii")
-    events = read_events(events_text, env["rx1_delay_s"])
+    events_text = file(".events.txt").read_text(encoding="ascii") if has_events else None
     log = read_csv(file(".packets.csv"))
     packets = read_verbose(verbose.stdout)
     round_trip = round_trips_us(env)
     refusal_way = refusal_way_us(env)
 
-    differences = {
-        "packets": compare_packets(log, packets),
-        "uplinks": compare_uplinks(gateway, tool),
-        "events": compare_events(events, tool, env["loss_pct"], read_event_gateways(events_text) if "second_delay_ms" in env else None),
-    }
+    differences = {"packets": compare_packets(log, packets), "uplinks": compare_uplinks(gateway, tool)}
+    n_events = n_missing = "none"
+    if events_text is not None:
+        events = read_events(events_text, env["rx1_delay_s"])
+        names = read_event_gateways(events_text) if "second_delay_ms" in env else None
+        differences["events"] = compare_events(events, tool, env["loss_pct"], names)
+        n_events = len(events[1])
+        n_missing = sum(bool(row["rx1_answer"] or row["rx2_answer"]) for row in tool) - n_events
     if env.get("bridge") == "gateway" and (size := file(".gw0.cap").stat().st_size) != EMPTY_CAPTURE_BYTES:
         differences["packets"].append(f"the capture of gw0 has {size} bytes: another bridge took part, or there was no capture")
     if len(gateway) != expected_lines(env):
@@ -520,25 +524,24 @@ def check_run(base: pathlib.Path, program: pathlib.Path) -> tuple[dict, dict[str
     leads = five_numbers(differences_of_lead) if differences_of_lead else [""] * 5
     line = {
         "run": base.name, "delay_ms": env["delay_ms"], "loss_pct": env["loss_pct"], "uplinks": len(tool),
-        "datagrams": len(log), "events": len(events[1]),
-        "events_missing": sum(bool(row["rx1_answer"] or row["rx2_answer"]) for row in tool) - len(events[1]),
+        "datagrams": len(log), "events": n_events, "events_missing": n_missing,
         **{name: classes.count(name) for name in (*CLASSES, "COPY")},
         "not_received": not_received,
         "radio_busy": sum(row["radio_busy"] == "1" for row in tool),
         **{name.lower(): ends.count(name) for name in ("SENT", "OVERWRITTEN", "MISSED")},
         "boundary": sum(compare_radio(*tables)[1] for tables in pairs) if gateway and "radio" in gateway[0] else 0,
-        **{f"differences_{name}": len(found) for name, found in differences.items()},
+        **{f"differences_{name}": len(differences[name]) if name in differences else "none" for name in ("packets", "uplinks", "events")},
         "malformed": malformed_count(verbose.stderr),
         "round_trip_ms": f"{of_gateway(round_trip, GATEWAYS[0]) / 1000:.3f}",
         "lead_min_us": leads[0], "lead_50_us": leads[2], "lead_max_us": leads[4],
         "clock_spread_us": max(clock_spread_us(rows) for _, rows in pairs),
-        **number_columns("p", p_samples_us(tool, round_trip)),
+        **number_columns("p", p_samples_us(tool, round_trip, 1 if has_events else 0)),
         **number_columns("p2", p2_samples_us(tool, refusal_way)),
     }  # fmt: skip
     return line, differences, {
         "packets": packets,
         "events": events_text,
-        "token_case": token_case(packets, differences, env["rx1_delay_s"], refusal_way),
+        "token_case": token_case(packets, differences, env["rx1_delay_s"], refusal_way) if has_events else None,
     }  # fmt: skip
 
 

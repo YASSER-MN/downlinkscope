@@ -28,6 +28,7 @@ The columns that came with several gateways are empty if a run does not use them
   stat                         1: the gateway sends its report each 30 s
   repeat, repeat_after_s       each device sends the same frame again, N times, each S seconds
   fcnt_check                   1: the server refuses a frame counter that it already saw
+  server                       "tts": The Things Stack. Empty: ChirpStack. All the runs of a list have the same one
 """
 
 import csv
@@ -42,7 +43,7 @@ ADDED = {
     "lead_time_ms": ("m", 42.5), "duration_s": ("t", ""),
     "second_delay_ms": ("g", ""), "signal": ("e", ""), "priority": ("v", ""), "delay_down_ms": ("b", ""),
     "jitter_ms": ("j", ""), "bridge": ("i", ""), "half_duplex": ("h", ""), "stat": ("c", ""), "repeat": ("a", ""),
-    "repeat_after_s": ("o", ""), "fcnt_check": ("f", ""),
+    "repeat_after_s": ("o", ""), "fcnt_check": ("f", ""), "server": ("k", ""),
 }  # fmt: skip
 FIELDS = [*FIRST_FIELDS, *ADDED]
 SEED = 20261224
@@ -50,6 +51,8 @@ PERIOD_S = 20  # of refsim.py --duration
 
 # With a gap of 2.2 s, no order can meet a busy radio: an acknowledgement in RX2 needs 1.155 s.
 NORMAL = {"loss_pct": [0], "rx1_delay_s": [1], "devices": [8], "uplinks": [50], "gap_s": [2.2], "repetitions": 5}
+# The second server. Its RX2 is at SF9, and the first 5 uplinks of a run do not count: 50 are left.
+SECOND = NORMAL | {"server": ["tts"], "rx2_sf": [9], "uplinks": [55]}
 RANDOM = {"loss_pct": [0], "rx1_delay_s": [1], "duration_s": [300], "repetitions": 5}
 
 
@@ -101,6 +104,11 @@ CAMPAIGNS = {
     "e16": NORMAL | {
         "delay_ms": [100, 500], "uplinks": [20], "repeat": [1], "repeat_after_s": [3], "fcnt_check": [1], "repetitions": 2,
     },
+    # Time p of the second server. It is the source of the prediction of e17.
+    "e0-tts": SECOND | {"delay_ms": [0, 100], "repetitions": 3},
+    "e17": SECOND | {"delay_ms": sorted({*steps((0, 1000, 50)), 225, 275, 475, 525, 575, 725, 775})},
+    # One run for each case of the second server that has a loss or another R. It is not a result.
+    "pilot3": SECOND | {"repetitions": 1, "groups": [{"delay_ms": [350, 650]}, {"delay_ms": [350], "rx1_delay_s": [5]}]},
     # One short run for each mechanism of e11 to e16, before their first night. It is not a result.
     "pilot2": NORMAL | {"uplinks": [10], "repetitions": 1, "groups": [
         {"delay_ms": [290], "second_delay_ms": [400, 500], "signal": ["-1,8"]},
@@ -160,6 +168,8 @@ def plan(campaign: dict, seed: int = SEED) -> list[dict]:
             first = {column: setting[column] for column in FIRST_FIELDS[1:-1]}
             added = {column: setting[column] for column in ADDED}
             runs.append({"run": f"{name}-{repetition:02}", **first, "repetition": repetition, **added})
+    if len({run["server"] for run in runs}) != 1:
+        raise ValueError("one server for all the runs of a list")
     if len({run["run"] for run in runs}) != len(runs):
         raise ValueError("two runs with the same name: put the uplinks and the gap in the name")
     return runs

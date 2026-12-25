@@ -13,8 +13,8 @@ Before a run, settings.py gives the server the settings of the list. At the end 
 its default settings again, also if the campaign is stopped or if its terminal closes. A run is
 finished when its line is in runs.csv, and it is not measured again. The folder of an attempt
 that failed or that was stopped is moved, never deleted.
-The campaigns e11 to e16 do not start before the publication of their predictions: section 14 of
-docs/spec/SPEC.md has the word DATE until then.
+The campaigns e11 to e17 do not start before the publication of their predictions: section 14 of
+docs/spec/SPEC.md, or section 15 for e17, has the word DATE until then.
 Exit code: 0 all the asked runs are finished, 1 a run failed 3 times, 2 an error. If 3
 runs one after the other failed 3 times, the campaign stops.
 """
@@ -56,7 +56,7 @@ FIELDS = [
     *PLAN_FIELDS, "date", *CLASSES, *RADIO,
     *(f"{name}_{part}_ms" for name in ("p", "p2", "rx1_margin", "rx2_margin") for part in ("min", "5", "50", "95", "max")),
     "round_trip_min_ms", "round_trip_avg_ms", "round_trip_max_ms", *LEADS, "load_average", "commit", "modified", "tries",
-    # p comes from the orders of this window. The other two: number of orders with each delay and data rate.
+    # p comes from the orders of this window (0: of the only order of an uplink, for RX1 or for RX2). The other two: number of orders with each delay and data rate.
     "p_window", "seen_capture", "seen_mqtt", "second_round_trip_avg_ms",
 ]  # fmt: skip
 
@@ -68,6 +68,7 @@ FIELDS = [
 OPTIONAL = {
     "second_delay_ms": int, "signal": str, "priority": str, "delay_down_ms": int, "jitter_ms": int, "bridge": str,
     "half_duplex": int, "stat": int, "repeat": int, "repeat_after_s": float, "fcnt_check": int, "first_f_cnt": int,
+    "server": str, "gateway_eui": str,
 }  # fmt: skip
 
 
@@ -134,7 +135,7 @@ def wrong_parameters(run: dict, tool: list[dict]) -> list[str]:
 
 def result_line(run: dict, env: dict, line: dict, tool: list[dict], tries: int, seen: dict[str, str]) -> dict:
     round_trip = round_trips_us(env)
-    p_window = 2 if run["rx_window"] == "2" else 1
+    p_window = 0 if run["server"] == settings.SECOND else 2 if run["rx_window"] == "2" else 1
 
     def margins(window: str) -> list[int]:
         return [to_us(row[f"{window}_margin_ms"]) for row in tool if row[f"{window}_margin_ms"]]
@@ -202,7 +203,7 @@ def check(run: dict, folder: pathlib.Path, tries: int) -> tuple[dict, list[str]]
     line, differences, details = check_run(base, ROOT / "build/downlinkscope")
     tool = read_csv(base.with_name(base.name + ".tool.csv"))
     n_open = sum(row["complete"] != "1" for row in tool)
-    orders = read_commands(details["events"])
+    orders = None if details["events"] is None else read_commands(details["events"])
     seen = settings.seen(details["packets"], orders)
     result = result_line(run, env, line, tool, tries, seen)
     found = problems(run, env, line, differences, n_open) + wrong_parameters(run, tool)
@@ -297,13 +298,17 @@ class Campaign:
         return failed
 
 
+# The section of the specification with the prediction of a campaign, for those that wait for its publication.
+SECTIONS = dict.fromkeys(("e11", "e12", "e13", "e14", "e15", "e16"), 14) | {"e17": 15}
+
+
 def waits_for_publication(name: str, specification: pathlib.Path) -> bool:
-    """True for e11 to e16 if section 14 is missing, or has the word DATE in the place of its date. For the other
+    """True for e11 to e17 if the section is missing, or has the word DATE in the place of its date. For the other
     campaigns, the file is not read."""
-    if name not in ("e11", "e12", "e13", "e14", "e15", "e16"):
+    if name not in SECTIONS:
         return False
     text = specification.read_text(encoding="utf-8")
-    section = re.search(r"^## 14\. .*?(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    section = re.search(rf"^## {SECTIONS[name]}\. .*?(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
     return section is None or re.search(r"\bDATE\b", section[0]) is not None
 
 
@@ -321,12 +326,16 @@ def main() -> int:
         if not runs or list(runs[0]) != PLAN_FIELDS or len({run["run"] for run in runs}) != len(runs):
             raise ValueError("wrong list of runs")
         if waits_for_publication(args.name, ROOT / "docs/spec/SPEC.md"):
-            raise ValueError("the predictions of this campaign are not published: section 14 of docs/spec/SPEC.md has no date")
-        server = settings.Server(ROOT / "results/server.json", log_folder=f"results/{args.name}")
+            raise ValueError("the predictions of this campaign are not published: "
+                             f"section {SECTIONS[args.name]} of docs/spec/SPEC.md has no date")  # fmt: skip
+        note = ROOT / "results/server.json"
+        is_second = settings.server_of(runs) == settings.SECOND
+        server = settings.SecondServer(note) if is_second else settings.Server(note, log_folder=f"results/{args.name}")
 
         def prepare_and_measure(run: dict, folder: pathlib.Path) -> None:
             first = server.prepare(run)
-            measure(run | ({"first_f_cnt": first} if first else {}), folder)
+            added = {"gateway_eui": server.gateway_eui} if is_second else {"first_f_cnt": first} if first else {}
+            measure(run | added, folder)
 
         def check_and_forget(run: dict, folder: pathlib.Path, tries: int) -> tuple[dict, list[str]]:
             try:

@@ -37,7 +37,7 @@ RUN = {"rx1_delay_s": "1", "region_delay_s": "1", "dedup_ms": "200", "rx2_sf": "
        "fcnt_check": "", "priority": ""}  # fmt: skip
 # The columns that came with several gateways. They are empty in a run without them.
 NEW = ("second_delay_ms", "signal", "priority", "delay_down_ms", "jitter_ms", "bridge", "half_duplex", "stat", "repeat",
-       "repeat_after_s", "fcnt_check")  # fmt: skip
+       "repeat_after_s", "fcnt_check", "server")  # fmt: skip
 
 
 class Commands(unittest.TestCase):
@@ -516,14 +516,15 @@ class Environment(unittest.TestCase):
 
     def test_optional_settings(self):
         new = {"second_delay_ms": "350", "signal": "-1,8", "priority": "100,1", "delay_down_ms": "0", "jitter_ms": "40",
-               "bridge": "gateway", "half_duplex": "1", "stat": "1", "repeat": "1", "repeat_after_s": "3.5", "fcnt_check": "1"}  # fmt: skip
+               "bridge": "gateway", "half_duplex": "1", "stat": "1", "repeat": "1", "repeat_after_s": "3.5", "fcnt_check": "1",
+               "server": "tts"}  # fmt: skip
         self.assertEqual(sorted(new), sorted(NEW))
         run = plan.complete(dict.fromkeys(plan.FIELDS[:8], "1")) | new | {"first_f_cnt": 300}
         content = json.loads(campaign.settings_text(run))
         self.assertEqual({name: content[name] for name in (*NEW, "first_f_cnt")}, {
             "second_delay_ms": 350, "signal": "-1,8", "priority": "100,1", "delay_down_ms": 0, "jitter_ms": 40,
             "bridge": "gateway", "half_duplex": 1, "stat": 1, "repeat": 1, "repeat_after_s": 3.5, "fcnt_check": 1,
-            "first_f_cnt": 300,
+            "first_f_cnt": 300, "server": "tts",
         })  # fmt: skip
 
     def options(self, **settings_of_run):

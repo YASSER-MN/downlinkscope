@@ -14,14 +14,25 @@ import json
 import os
 import pathlib
 import re
+import shutil
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "bench"))
+sys.dont_write_bytecode = True
+
+import campaign  # noqa: E402
+import plan  # noqa: E402
+import settings  # noqa: E402
+import validate  # noqa: E402
+
 SECRET = "NNSXS.ABCDEFGHIJKLMNOPQRSTUVWXYZ234567.ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
 
 # Each call goes to the file calls, one argument on each line, then a line "--".
@@ -347,6 +358,263 @@ class SecondProvision(unittest.TestCase):
         (self.folder / "key").write_text(SECRET, encoding="ascii")
         self.server.server_close()
         self.assertIn("error", self.provision(code=1))
+
+
+class SecondLists(unittest.TestCase):
+    def values(self, name, *columns):
+        runs = plan.plan(plan.CAMPAIGNS[name])
+        return len(runs), {tuple(run[column] for column in columns) for run in runs}
+
+    def test_lists(self):
+        delays = {*range(0, 1001, 50), 225, 275, 475, 525, 575, 725, 775}
+        columns = ("delay_ms", "server", "rx2_sf", "uplinks", "rx1_delay_s")
+        self.assertEqual(self.values("e17", *columns), (140, {(delay, "tts", 9, 55, 1) for delay in delays}))
+        self.assertEqual(self.values("e0-tts", *columns), (6, {(0, "tts", 9, 55, 1), (100, "tts", 9, 55, 1)}))
+        self.assertEqual(self.values("pilot3", *columns), (3, {(350, "tts", 9, 55, 1), (650, "tts", 9, 55, 1), (350, "tts", 9, 55, 5)}))
+
+    def test_column(self):
+        """The last one. The older lists do not have it, and their runs are runs of ChirpStack."""
+        self.assertEqual(plan.FIELDS[-1], "server")
+        for name in plan.CAMPAIGNS:
+            servers = {plan.complete(run)["server"] for run in validate.read_csv(ROOT / f"bench/campaigns/{name}.csv")}
+            self.assertEqual(servers, {"tts"} if name in ("e0-tts", "pilot3", "e17") else {""}, name)
+
+    def test_two_servers_in_one_list(self):
+        content = plan.CAMPAIGNS["e0-tts"] | {"server": ["", "tts"]}
+        with self.assertRaisesRegex(ValueError, "one server"):
+            plan.plan(content)
+
+
+class SecondNight(unittest.TestCase):
+    """The real main() of campaign.py with a list of this server. Each command is only written."""
+
+    PROVISION = "provision {} R{}"
+
+    def setUp(self):
+        self.root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.done, self.reasons, self.during = [], [], lambda: None
+        (self.root / "bench/campaigns").mkdir(parents=True)
+        (self.root / "results").mkdir()
+        self.runs = [run | {"uplinks": 55} for run in plan.plan(plan.CAMPAIGNS["pilot3"])]
+        self.write()
+        self.note = self.root / "results/server.json"
+        self.note.write_text(json.dumps(settings.DEFAULTS), encoding="ascii")
+        self.enterContext(mock.patch.multiple(campaign, ROOT=self.root, measure=self.measure, check=self.check))
+        self.enterContext(mock.patch.object(settings, "run_step", self.step))
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            self.addCleanup(signal.signal, number, signal.signal(number, signal.SIG_DFL))
+
+    def write(self):
+        with (self.root / "bench/campaigns/night.csv").open("w", newline="", encoding="ascii") as handle:
+            writer = csv.DictWriter(handle, plan.FIELDS, lineterminator="\n")
+            writer.writeheader()
+            writer.writerows(self.runs)
+
+    def step(self, step, _):
+        variables, command = step
+        if command[0] in ("bench/bench.sh", "bench/tts.sh"):
+            self.done.append(" ".join(command).removeprefix("bench/"))
+            if command == ["bench/bench.sh", "up"]:
+                self.assertEqual(variables, {"DLS_REGION_RX1_DELAY": "1", "DLS_DEDUP_DELAY": "200ms", "DLS_RX_WINDOW": "0"})
+        elif command[:2] == ["bench/run.sh", "warm-up"]:
+            self.done.append(f"warm-up R{command[2]} {command[3]} {command[4]}")
+        else:
+            self.assertEqual(command[1], "bench/tts/provision.py")
+            options = dict(zip(command[2::2], command[3::2], strict=True))
+            self.assertEqual(options.pop("--devices"), "8")
+            self.done.append(self.PROVISION.format(options.pop("--gateway-eui"), options.pop("--rx1-delay")))
+            self.assertEqual(options, {})
+
+    def measure(self, run, folder):
+        self.done.append(f"measure {run['gateway_eui']}")
+        self.assertNotIn("first_f_cnt", run)
+        self.during()
+
+    def check(self, run, folder, tries):
+        line = {"run": run["run"], "delay_ms": run["delay_ms"], "date": "x", "p_50_ms": "458.000"}
+        return line, [self.reasons.pop(0)] if self.reasons else []
+
+    def main(self, *arguments):
+        with mock.patch.object(sys, "argv", ["campaign.py", "night", *arguments]), contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()) as self.errors:
+            return campaign.main()
+
+    def start(self, delay):
+        return ["tts.sh down", "bench.sh down", "tts.sh up", f"provision d15c000000000101 R{delay}", f"warm-up R{delay} 0 d15c000000000101"]
+
+    END = ["tts.sh down", "bench.sh up"]
+
+    def test_order(self):
+        """A new server, one warm-up, and a new gateway for each attempt: the server keeps the round trips of a gateway."""
+        self.assertEqual(self.main(), 0)
+        expected = self.start(self.runs[0]["rx1_delay_s"])
+        for number, run in enumerate(self.runs, 0x0102):
+            expected += [f"provision d15c00000000{number:04x} R{run['rx1_delay_s']}", f"measure d15c00000000{number:04x}"]
+        self.assertEqual(self.done, expected + self.END)
+        self.assertNotEqual(json.loads(self.note.read_text(encoding="ascii")), settings.DEFAULTS)  # not known for the next campaign
+
+    def test_second_attempt(self):
+        self.reasons = ["1 open uplinks"]
+        self.assertEqual(self.main("1"), 0)
+        delay = self.runs[0]["rx1_delay_s"]
+        attempts = [f"{name} d15c00000000{number}{end}" for number in ("0102", "0103") for name, end in (("provision", f" R{delay}"), ("measure", ""))]
+        self.assertEqual(self.done, self.start(delay) + attempts + self.END)
+
+    def test_wrong_setting(self):
+        """Then the next attempt starts the server again."""
+        self.reasons = ["setting: median of p: 600 ms, expected 390 to 530 ms"]
+        self.assertEqual(self.main("1"), 0)
+        delay = self.runs[0]["rx1_delay_s"]
+        attempt = [f"provision d15c000000000102 R{delay}", "measure d15c000000000102"]
+        self.assertEqual(self.done, (self.start(delay) + attempt) * 2 + self.END)
+
+    def test_stop(self):
+        self.during = lambda: os.kill(os.getpid(), signal.SIGTERM)
+        with self.assertRaises(KeyboardInterrupt):
+            self.main()
+        self.assertEqual(self.done[-2:], self.END)
+
+    def test_start_that_fails(self):
+        """ChirpStack comes back also then."""
+        def fail(step, log):
+            self.step(step, log)
+            if self.done[-1] == "tts.sh up":
+                raise subprocess.CalledProcessError(1, step[1])
+
+        with mock.patch.object(settings, "run_step", fail):
+            self.assertEqual(self.main("1"), 1)
+        self.assertEqual(self.done, self.start(1)[:3] * 3 + self.END)
+
+    def test_lists_that_are_wrong(self):
+        for changes, text in (({"server": ""}, "one server"), ({"server": "moon"}, "one server")):
+            before = self.runs[1]
+            self.runs[1] = before | changes
+            self.write()
+            self.assertEqual(self.main(), 2)
+            self.assertIn(text, self.errors.getvalue())
+            self.runs[1] = before
+        self.runs = [run | {"server": "moon"} for run in self.runs]
+        self.write()
+        self.assertEqual(self.main(), 2)
+        self.assertIn("moon", self.errors.getvalue())
+        self.assertEqual(self.done, [])
+
+    def test_setting_that_this_server_does_not_have(self):
+        """Its RX2 is always at SF9, and no program changes its other settings."""
+        for changes in ({"rx2_sf": 12}, {"dedup_ms": 50}, {"rx_window": 2}, {"second_delay_ms": 100}, {"fcnt_check": 1}, {"bridge": "gateway"}):
+            self.runs = [run | changes for run in self.runs]
+            self.write()
+            self.assertEqual(self.main(), 2, changes)
+        self.assertEqual(self.done, [])
+
+
+class SecondOptions(unittest.TestCase):
+    """What run.sh gives to the simulator."""
+
+    def options(self, code=0, **changes):
+        run = plan.complete(dict.fromkeys(plan.FIELDS[:8], "1")) | {"server": "tts", "gateway_eui": "d15c000000000102"} | changes
+        command = ["bash", ROOT / "bench/run.sh", "options", campaign.settings_text(run)]
+        result = subprocess.run(command, check=False, capture_output=True, text=True)
+        self.assertEqual(result.returncode, code, result.stderr)
+        return result.stdout.splitlines()[-1].split()[1:] if code == 0 else result.stderr
+
+    def test_options(self):
+        self.assertEqual(self.options(), ["--devices-file", str(ROOT / "bench/tts/devices.csv"), "--gateway-eui", "d15c000000000102"])
+
+    def test_errors(self):
+        self.assertIn("server", self.options(1, server="moon"))
+        for eui in ("", "x", "d15c000000000102 --count 3"):
+            self.assertIn("EUI", self.options(1, gateway_eui=eui))
+        self.assertIn("second server", self.options(1, second_delay_ms="100"))
+
+
+class SecondSettings(unittest.TestCase):
+    """The settings that a run of this server shows: (R, SF7) or (R + 1 s, SF9), one order for each uplink, and p."""
+
+    RUN = plan.complete(dict.fromkeys(plan.FIELDS[:8], "1")) | {"server": "tts", "rx2_sf": "9"}
+
+    def packets(self, *orders):
+        """orders: for each uplink, its orders (delay in s, spreading factor)."""
+        found = []
+        for number, group in enumerate(orders):
+            tmst = 5_000_000 * number + 7
+            fields = {"addr": f"00d1500{number % 8}", "tmst": str(tmst)}
+            found.append({"type": "PUSH_DATA", "gateway": "a", "fields": fields})
+            for delay, factor in group:
+                found.append({"type": "PULL_RESP", "gateway": "a", "fields": fields | {"tmst": str(tmst + delay * 10**6), "datr": f"SF{factor}BW125"}})
+        return found
+
+    def wrong(self, *orders, p="458.000", **changes):
+        found = settings.wrong_settings(self.RUN | changes, self.packets(*orders), [], p)
+        return [re.match(r"setting: ([a-zA-Z0-9 ]+)", reason)[1] for reason in found]
+
+    RX1, RX2 = [(1, 7)], [(2, 9)]
+
+    def test_good(self):
+        for orders in ([self.RX1] * 3, [self.RX2] * 3, [self.RX1, self.RX2, []]):  # RX2 alone is normal here
+            self.assertEqual(self.wrong(*orders), [])
+        self.assertEqual(self.wrong([(5, 7)], [(6, 9)], rx1_delay_s="5"), [])
+
+    def test_wrong(self):
+        self.assertEqual(self.wrong([(2, 12)]), ["orders of the capture"])
+        self.assertEqual(self.wrong([(5, 7)]), ["orders of the capture"])
+        self.assertEqual(self.wrong([]), ["orders of the capture"])
+        self.assertEqual(self.wrong(self.RX1, [(1, 7), (2, 9)]), ["uplinks with two orders or more"])
+        self.assertEqual(self.wrong(self.RX1, [(1, 7), (1, 7)]), ["uplinks with two orders or more"])
+        for p, is_good in (("389.9", False), ("390", True), ("530", True), ("530.1", False), ("", False)):
+            self.assertEqual(self.wrong(self.RX1, p=p), [] if is_good else ["median of p"], p)
+
+
+class SecondRun(unittest.TestCase):
+    """campaign.check() on stored runs of ChirpStack, with the name of the other server: there is no file of the events."""
+
+    def result(self, name, **changes):
+        folder = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for path in (ROOT / "data/validation").glob(f"{name}.*"):
+            if path.suffixes[0] != ".events":
+                shutil.copy(path, folder)
+        env = json.loads((folder / f"{name}.json").read_text(encoding="utf-8"))
+        run = plan.complete({field: str(env.get(field, "1")) for field in plan.FIELDS[:8]}) | {
+            "run": name, "server": "tts", "rx2_sf": "9", "devices": "8", "gateway_eui": "d15c000000000102"} | changes  # fmt: skip
+        env |= json.loads(campaign.settings_text(run))
+        (folder / f"{name}.json").write_text(json.dumps(env), encoding="utf-8")
+        self.tool = validate.read_csv(folder / f"{name}.tool.csv")
+        return campaign.check(run, folder, 1)
+
+    def test_two_sources(self):
+        """At 0 ms, each uplink has one order for RX1, as with the other server. Only p is that of ChirpStack."""
+        line, reasons = self.result("d0-l0")
+        self.assertEqual(len(reasons), 1, reasons)
+        self.assertRegex(reasons[0], r"^setting: median of p: 3\d\d\.\d+ ms, expected 390 to 530 ms$")
+        self.assertEqual((line["seen_mqtt"], line["p_window"], line["RX1"], line["p2_50_ms"]), ("none", 0, len(self.tool), ""))
+        self.assertEqual(list(line), campaign.FIELDS)
+
+    def test_first_uplinks(self):
+        """They do not count for p: the server does not know the round trip yet."""
+        line, _ = self.result("d0-l0")
+        arrivals = sorted(float(row["rx1_arrival_ms"]) for row in self.tool[5:])
+        self.assertAlmostEqual(float(line["p_max_ms"]) - float(line["p_min_ms"]), arrivals[-1] - arrivals[0], places=3)
+        everything = sorted(float(row["rx1_arrival_ms"]) for row in self.tool)
+        self.assertEqual(line["uplinks"], str(len(everything)))
+
+    def test_two_orders(self):
+        """At 500 ms, ChirpStack gives a second order after the refusal. The other server never does this."""
+        _, reasons = self.result("d500-l0")
+        self.assertTrue(any(reason.startswith("setting: uplinks with two orders or more: ") for reason in reasons), reasons)
+
+    def test_gateway_and_tool(self):
+        """The comparison with the log of the gateway is still there."""
+        with mock.patch.object(validate, "compare_uplinks", return_value=["x"]):
+            self.assertTrue(self.result("d0-l0")[1][0].startswith("uplinks: 1 differences"))
+
+    def test_line_of_validate(self):
+        """The line says that the third source does not exist."""
+        with mock.patch.object(campaign, "check_run", side_effect=validate.check_run) as function:
+            self.result("d0-l0")
+        base, program = function.call_args.args
+        line, differences, _ = validate.check_run(base, program)
+        self.assertEqual((line["events"], line["events_missing"], line["differences_events"]), ("none", "none", "none"))
+        self.assertEqual(set(differences), {"packets", "uplinks"})
 
 
 if __name__ == "__main__":

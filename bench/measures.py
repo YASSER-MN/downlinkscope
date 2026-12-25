@@ -10,6 +10,7 @@ import itertools
 import pathlib
 
 GATEWAYS = ("d15c000000000001", "d15c000000000002")
+FIRST_UPLINKS = 5  # of a run with the second server: they are not in p, and not in the rates of e17
 # Of the network, in us. With two gateways: one value for each EUI.
 RoundTrip = int | dict[str, int]
 
@@ -62,7 +63,12 @@ def way_us(round_trip: RoundTrip, eui: str) -> int:
 
 def p_samples_us(tool: list[dict], round_trip_us: RoundTrip, window: int = 1) -> list[int]:
     """Time of the server, for each uplink with an order for RX1. window = 2: for RX2. This is correct
-    only if the server sends no order for RX1 (rx_window = 2), so that the one for RX2 leaves directly."""
+    only if the server sends no order for RX1 (rx_window = 2), so that the one for RX2 leaves directly.
+    window = 0: for a server that sends one order for each uplink, for RX1 or for RX2 (The Things Stack). The first
+    uplinks do not count, because this server does not know the round trip yet."""
+    if window == 0:
+        arrivals = [row["rx1_arrival_ms"] or row["rx2_arrival_ms"] for row in tool[FIRST_UPLINKS:]]
+        return [to_us(arrival) - of_gateway(round_trip_us, "") for arrival in arrivals if arrival]
     name = f"rx{window}_arrival_ms"
     return [to_us(row[name]) - way_us(round_trip_us, row.get("gateway", "")) for row in tool if row[name]]
 

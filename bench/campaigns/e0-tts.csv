@@ -1,0 +1,7 @@
+run,delay_ms,loss_pct,rx1_delay_s,devices,uplinks,gap_s,repetition,region_delay_s,dedup_ms,rx2_sf,rx_window,lead_time_ms,duration_s,second_delay_ms,signal,priority,delay_down_ms,jitter_ms,bridge,half_duplex,stat,repeat,repeat_after_s,fcnt_check,server
+d0-l0-R1-n8-s9-ktts-01,0,0,1,8,55,2.2,1,1,200,9,0,42.5,,,,,,,,,,,,,tts
+d100-l0-R1-n8-s9-ktts-01,100,0,1,8,55,2.2,1,1,200,9,0,42.5,,,,,,,,,,,,,tts
+d100-l0-R1-n8-s9-ktts-02,100,0,1,8,55,2.2,2,1,200,9,0,42.5,,,,,,,,,,,,,tts
+d0-l0-R1-n8-s9-ktts-02,0,0,1,8,55,2.2,2,1,200,9,0,42.5,,,,,,,,,,,,,tts
+d0-l0-R1-n8-s9-ktts-03,0,0,1,8,55,2.2,3,1,200,9,0,42.5,,,,,,,,,,,,,tts
+d100-l0-R1-n8-s9-ktts-03,100,0,1,8,55,2.2,3,1,200,9,0,42.5,,,,,,,,,,,,,tts

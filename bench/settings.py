@@ -7,15 +7,17 @@ The file results/server.json has the last settings that were applied. It is only
 wrong if somebody starts the server again: a campaign applies all the settings at its start, and after a
 run that shows a wrong one. Each run shows the real settings in its capture, in the orders that ChirpStack
 gave to MQTT, and in the time p. Used by campaign.py. Only the standard library is necessary.
+The class SecondServer does the same for The Things Stack (bench/tts.sh).
 """
 
 import collections
 import datetime
+import itertools
 import json
 import os
 import pathlib
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 from measures import GATEWAYS
 
@@ -39,6 +41,13 @@ COUNTER_STEP = 100
 FORGET_S = 125
 # The median of p of a run with the default settings. The runs of e0 and e1: 325.8 to 355.3 ms.
 P_RANGE_MS = (300, 400)
+# The second server. What a run needs in these columns, because no program changes these settings there.
+SECOND = "tts"
+SECOND_SETTINGS = {"region_delay_s": "1", "dedup_ms": "200", "rx2_sf": "9", "rx_window": "0", "fcnt_check": "", "priority": "",
+                   "second_delay_ms": "", "bridge": ""}  # fmt: skip
+SECOND_DEVICES = 8
+SECOND_P_RANGE_MS = (390, 530)
+FIRST_EUI = 0xD15C000000000101
 
 Step = tuple[dict[str, str], list[str]]  # variables, command
 
@@ -48,8 +57,7 @@ def commands(needed: dict[str, str], last: dict[str, str] | None) -> list[Step]:
     changed = {name for name in DEFAULTS if last is None or needed[name] != last.get(name)}
     steps: list[Step] = []
     if changed & IN_FILES.keys():  # first: provision.py needs the server
-        variables = {variable: form.format(needed[name]) for name, (variable, form) in IN_FILES.items()}
-        steps.append((variables, ["bench/bench.sh", "up"]))
+        steps.append((variables_of(needed), ["bench/bench.sh", "up"]))
     provision = ["bench/.venv/bin/python", "bench/provision.py"]
     if changed - IN_FILES.keys() - {"priority"}:
         steps.append(({}, [
@@ -61,6 +69,11 @@ def commands(needed: dict[str, str], last: dict[str, str] | None) -> list[Step]:
         for gateway, priority in zip(GATEWAYS, needed["priority"].split(","), strict=True):
             steps.append(({}, [*provision, "--devices", "0", "--gateway-eui", gateway, "--priority", priority]))
     return steps
+
+
+def variables_of(needed: dict[str, str]) -> dict[str, str]:
+    """For docker-compose.yml of ChirpStack."""
+    return {variable: form.format(needed[name]) for name, (variable, form) in IN_FILES.items()}
 
 
 def execute(command: list[str], log: pathlib.Path, variables: dict[str, str] | None = None) -> None:
@@ -175,35 +188,113 @@ class Server:
             self.apply(DEFAULTS)
 
 
+class SecondServer:
+    """The Things Stack, with the same functions as Server. It listens on the address of ChirpStack, so only one of
+    the two can run. It keeps the last 20 round trips of a gateway for 3 minutes, also those of the run before,
+    and it chooses the window with them. So each attempt has a new gateway."""
+
+    def __init__(self, path: pathlib.Path, execute: Callable[[Step], None] | None = None) -> None:
+        self.path = path  # the note about the settings of ChirpStack
+        self.execute = execute or (lambda step: run_step(step, path.with_name("server.log")))
+        self.is_used = False
+        self.is_ready = False
+        self.attempts = 0  # since the start of the server, with the warm-up
+        self.gateway_eui = ""  # of the last attempt
+
+    def new_gateway(self, rx1_delay: str) -> None:
+        self.gateway_eui = f"{FIRST_EUI + self.attempts:016x}"
+        self.attempts += 1
+        self.execute(({}, ["python3", "bench/tts/provision.py", "--devices", str(SECOND_DEVICES),
+                           "--gateway-eui", self.gateway_eui, "--rx1-delay", rx1_delay]))  # fmt: skip
+
+    def start(self, rx1_delay: str) -> None:
+        """A new process, which knows no gateway, then 10 uplinks that do not count."""
+        self.path.parent.mkdir(exist_ok=True)
+        self.path.write_text("{}\n", encoding="ascii")  # ChirpStack stops: its settings are not known
+        for command in (["bench/tts.sh", "down"], ["bench/bench.sh", "down"], ["bench/tts.sh", "up"]):
+            self.execute(({}, command))
+        self.attempts = 0
+        self.new_gateway(rx1_delay)
+        self.execute(({}, ["bench/run.sh", "warm-up", rx1_delay, "0", self.gateway_eui]))
+        self.is_ready = True
+
+    def prepare(self, run: dict) -> int:
+        """Before each attempt. The result: the first frame counter, always 0."""
+        self.is_used = True
+        if not self.is_ready:
+            self.start(str(run["rx1_delay_s"]))
+        self.new_gateway(str(run["rx1_delay_s"]))
+        return 0
+
+    def forget(self) -> None:
+        """The next attempt starts the server again."""
+        self.is_ready = False
+
+    def restore(self) -> None:
+        """ChirpStack comes back, also if the other server does not stop correctly."""
+        if self.is_used:
+            self.is_ready = False
+            try:
+                self.execute(({}, ["bench/tts.sh", "down"]))
+            finally:
+                self.execute((variables_of(DEFAULTS), ["bench/bench.sh", "up"]))
+
+
+def server_of(runs: list[dict]) -> str:
+    """The server of a list: SECOND, or empty for ChirpStack. A wrong list is an error before the first run."""
+    names = {run["server"] for run in runs}
+    if len(names) != 1:
+        raise ValueError(f"one server for all the runs of a list, and not {len(names)}")
+    name = names.pop()
+    if name not in ("", SECOND):
+        raise ValueError(f"unknown server: {name}")
+    for run in runs if name == SECOND else []:
+        for column, value in SECOND_SETTINGS.items():
+            if run[column] != value:
+                raise ValueError(f"{run['run']}: {column} is '{run[column]}', and this server only has '{value}'")
+        if int(run["devices"]) > SECOND_DEVICES:
+            raise ValueError(f"{run['run']}: more than {SECOND_DEVICES} devices")
+    return name
+
+
 # --- The settings that a run shows ----------------------------------------
 
 Order = tuple[float, int]  # seconds after the uplink, spreading factor
 
 
-def orders_of_capture(packets: list[dict]) -> collections.Counter:
-    """packets: from validate.read_verbose(). The distance to the last uplink of the same device at the same gateway."""
+def orders_of_uplinks(packets: list[dict]) -> list[list[Order]]:
+    """The orders of each uplink. packets: from validate.read_verbose(). An order belongs to the last uplink of the same
+    device at the same gateway."""
     uplinks: dict[tuple[str, str], int] = {}
-    found: collections.Counter = collections.Counter()
+    last: dict[tuple[str, str], list[Order]] = {}
+    found = []
     for packet in packets:
         fields = packet["fields"]
         device = packet["gateway"], fields.get("addr", "")
         if packet["type"] == "PUSH_DATA" and "addr" in fields:
             uplinks[device] = int(fields["tmst"])
+            last[device] = []
+            found.append(last[device])
         elif packet["type"] == "PULL_RESP" and device in uplinks:
             ticks = (int(fields["tmst"]) - uplinks[device]) % 2**32
-            found[(ticks / 10**6, int(fields["datr"].removeprefix("SF").split("BW")[0]))] += 1
+            last[device].append((ticks / 10**6, int(fields["datr"].removeprefix("SF").split("BW")[0])))
     return found
 
 
-def text_of(orders: tuple[Order, ...]) -> str:
+def orders_of_capture(packets: list[dict]) -> collections.Counter:
+    return collections.Counter(itertools.chain.from_iterable(orders_of_uplinks(packets)))
+
+
+def text_of(orders: Iterable[Order]) -> str:
     return " + ".join(f"{delay:g} s SF{factor}" for delay, factor in orders)
 
 
-def seen(packets: list[dict], commands_of_server: list[tuple[Order, ...]]) -> dict[str, str]:
-    """Two columns of runs.csv: number of orders with each form."""
+def seen(packets: list[dict], commands_of_server: list[tuple[Order, ...]] | None) -> dict[str, str]:
+    """Two columns of runs.csv: number of orders with each form. commands_of_server is None if there is no MQTT."""
     captured = {(order,): count for order, count in orders_of_capture(packets).items()}
-    counts = {"seen_capture": captured, "seen_mqtt": collections.Counter(commands_of_server)}
-    return {name: "; ".join(f"{count} x {text_of(key)}" for key, count in sorted(found.items())) for name, found in counts.items()}
+    counts = {"seen_capture": captured, "seen_mqtt": collections.Counter(commands_of_server or [])}
+    without = {"seen_mqtt": "none"} if commands_of_server is None else {}
+    return {name: "; ".join(f"{count} x {text_of(key)}" for key, count in sorted(found.items())) for name, found in counts.items()} | without
 
 
 def p_range_ms(run: dict) -> tuple[int, int]:
@@ -212,16 +303,33 @@ def p_range_ms(run: dict) -> tuple[int, int]:
     return P_RANGE_MS[0] + shift, P_RANGE_MS[1] + shift
 
 
-def wrong_settings(run: dict, packets: list[dict], commands_of_server: list[tuple[Order, ...]], p_ms: str) -> list[str]:
-    """The settings of the run that are not those of the server. At a small delay no order goes to RX2, so
-    the capture alone cannot show each setting: ChirpStack gives all the windows to MQTT at once."""
-    rx1, rx2 = (int(run["rx1_delay_s"]), RX1_SF), (int(run["rx1_delay_s"]) + 1, int(run["rx2_sf"]))
-    expected = {"0": (rx1, rx2), "1": (rx1,), "2": (rx2,)}[str(run["rx_window"])]
-    found = []
-    captured = orders_of_capture(packets)
+def wrong_p(p_ms: str, low: int, high: int) -> list[str]:
+    if p_ms and low <= float(p_ms) <= high:
+        return []
+    return [f"setting: median of p: {p_ms or 'none'} ms, expected {low} to {high} ms"]
+
+
+def wrong_orders(captured: collections.Counter, expected: tuple[Order, ...]) -> list[str]:
     others = [order for order in captured if order not in expected]
-    if others or not captured:
-        found.append(f"setting: orders of the capture: {text_of(tuple(sorted(others))) or 'none'}, expected {text_of(expected)}")
+    if captured and not others:
+        return []
+    return [f"setting: orders of the capture: {text_of(sorted(others)) or 'none'}, expected {text_of(expected)}"]
+
+
+def wrong_settings(run: dict, packets: list[dict], commands_of_server: list[tuple[Order, ...]] | None, p_ms: str) -> list[str]:
+    """The settings of the run that are not those of the server. At a small delay no order goes to RX2, so
+    the capture alone cannot show each setting: ChirpStack gives all the windows to MQTT at once. The second
+    server has no MQTT here, and it chooses one window for each uplink."""
+    rx1, rx2 = (int(run["rx1_delay_s"]), RX1_SF), (int(run["rx1_delay_s"]) + 1, int(run["rx2_sf"]))
+    if run.get("server", "") == SECOND:
+        several = sum(len(orders) > 1 for orders in orders_of_uplinks(packets))
+        found = wrong_orders(orders_of_capture(packets), (rx1, rx2))
+        found += [f"setting: uplinks with two orders or more: {several}"] if several else []
+        return found + wrong_p(p_ms, *SECOND_P_RANGE_MS)
+    commands_of_server = commands_of_server or []
+    expected = {"0": (rx1, rx2), "1": (rx1,), "2": (rx2,)}[str(run["rx_window"])]
+    captured = orders_of_capture(packets)
+    found = wrong_orders(captured, expected)
     if expected == (rx1, rx2) and captured[rx2] > captured[rx1]:
         # Also with losses: the bridge sends the order for RX2 only after the refusal of the one for RX1.
         found.append(f"setting: orders for RX2 alone: {captured[rx2]}, and {captured[rx1]} for RX1")
@@ -229,7 +337,4 @@ def wrong_settings(run: dict, packets: list[dict], commands_of_server: list[tupl
     if others or not commands_of_server:
         texts = [text_of(command) for command in others]
         found.append(f"setting: orders of the server: {', '.join(texts) or 'none'}, expected {text_of(expected)}")
-    low, high = p_range_ms(run)
-    if not p_ms or not low <= float(p_ms) <= high:
-        found.append(f"setting: median of p: {p_ms or 'none'} ms, expected {low} to {high} ms")
-    return found
+    return found + wrong_p(p_ms, *p_range_ms(run))
