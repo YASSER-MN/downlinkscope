@@ -50,7 +50,7 @@ more e12 --delays 510:510:1 --delay-down 100
 model e13 --bridge gateway --delays 0:0:1 200:400:100 600:600:1 780:780:1 792:820:4
 model e14 --jitter 40 --delays 300:300:1 343:343:1 400:400:1
 more e14 --jitter 0 --delays 343:343:1
-python3 bench/load.py "${RUNS}" --p2 "${P2_MS}" --half-duplex >data/prediction-e15.csv
+python3 bench/load.py "${RUNS}" --p2 "${P2_MS}" --half-duplex --runs 200 >data/prediction-e15.csv
 python3 bench/load.py "${RUNS}" --p2 "${P2_MS}" >data/prediction-load.csv
 python3 bench/load.py "${RUNS}" --p2 "${P2_MS}" --curves >data/prediction-load-curves.csv
 python3 bench/analyse.py --limits "${RUNS}" --p2 "${P2_MS}" >data/prediction-limits.csv

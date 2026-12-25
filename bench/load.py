@@ -25,7 +25,7 @@ of the gateway. Then the server does not see it, and there is no order.
 Output, one line for each setting: the part of the uplinks with an accepted order, the
 part whose order is transmitted, the range that contains the mean of five runs in 95 %
 of the cases, and the part of the time that the radio transmits. With --half-duplex also
-the part that is not received, with its range. All the uplinks of the devices count.
+the part that is not received, and a range for each part. All the uplinks of the devices count.
 """
 
 import argparse
@@ -186,12 +186,15 @@ def line(setting: Setting, times: Times, runs: int) -> dict:
         first["not_received_pct"] = f"{deaf[0]:.1f}"
         first["not_received_low_pct"], first["not_received_high_pct"] = limits(deaf[0], 3)
     low, high = limits(transmitted, 1)
+    prefix = "transmitted_" if deaf else ""  # with one range, its name was short
+    accepted_range = dict(zip(("accepted_low_pct", "accepted_high_pct"), limits(accepted, 0), strict=True)) if deaf else {}
     return {
         **first,
         "accepted_pct": f"{accepted:.1f}",
+        **accepted_range,
         "transmitted_pct": f"{transmitted:.1f}",
-        "low_pct": low,
-        "high_pct": high,
+        f"{prefix}low_pct": low,
+        f"{prefix}high_pct": high,
         "on_air_pct": f"{on_air:.1f}",
     }
 

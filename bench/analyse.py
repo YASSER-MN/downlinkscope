@@ -8,9 +8,10 @@ Usage: analyse.py NAME [--data data]
          the predicted limits, on the standard output (used by predict.sh). With --bridge gateway,
          those of e13, which were published later (data/prediction-limits-2.csv)
 
-The rules are in docs/spec/SPEC.md, section 7. They and this program were published
-before the first run of E1. Exit code: 0 also if a prediction is wrong, because this is
-a result. 2 an error.
+The rules are in docs/spec/SPEC.md: section 7, and section 14 for e11 to e16. They and this
+program were published before the first run of E1, and before the first run of E11. Each rate that
+is not as predicted has one line on the error output. Exit code: 0 also if a prediction is wrong,
+because this is a result. 2 an error.
 
   Limit of a window: the delay where the rate of the runs together crosses 50 %. A rate
   can only decrease with the delay, so neighbours in the wrong order get their mean
@@ -49,6 +50,13 @@ LIMITS = {
 }
 # The bridge on the gateway. The same values as in LIMITS.
 BRIDGE_LIMITS = {"e13": ("42.5", 1, 0, 0)}
+DELAY_EXPERIMENTS = LIMITS | BRIDGE_LIMITS
+# The setting of the other experiments: the first columns of points.csv.
+COLUMNS = {
+    "e2": ("delay_ms", "loss_pct"), "e11": ("delay_ms", "second_delay_ms", "choice"), "e12": ("delay_up_ms", "delay_down_ms"),
+    "e14": ("delay_ms", "jitter_ms"), "e15": ("delay_ms", "devices", "rx2_sf"), "e16": ("delay_ms",),
+}  # fmt: skip
+CHOICES = {("-1,8", ""): "slow", ("", ""): "random", ("", "100,1"): "priority"}  # signal and priority of a run of e11
 WINDOWS = {"RX1": ("RX1",), "in_time": ("RX1", "RX2")}  # in_time: RX1 or RX2
 # For the equation. The key is the change of the limit for 1 ms of p. In 300 simulated campaigns
 # with the runs of e0, 97 % of the differences or more were smaller.
@@ -118,9 +126,18 @@ def transmitted(run: dict) -> int:
     return int(run["RX1"]) + int(run["RX2"]) - int(run["radio_busy"])
 
 
+def columns(name: str) -> tuple[str, ...]:
+    return ("delay_ms",) if name in DELAY_EXPERIMENTS else COLUMNS.get(name, ("delay_ms", "devices", "rx_window", "rx2_sf"))
+
+
+def order_of_settings(key: tuple) -> list:
+    """For sorted(): an empty value, for example no second gateway, comes first."""
+    return [(value != "", value) for value in key]
+
+
 def predictions(name: str, data: pathlib.Path) -> dict[tuple, dict[str, tuple[float, float, float]]]:
     """{setting: {quantity: (predicted, low, high)}}. low and high are equal if there is no interval."""
-    if name in LIMITS:
+    if name in DELAY_EXPERIMENTS:
         table = {}
         for row in read_csv(data / f"prediction-{name}.csv"):
             rx1, rx2 = (tuple(float(row[f"{window}{part}_pct"]) for part in ("", "_low", "_high")) for window in ("rx1", "rx2"))
@@ -138,6 +155,17 @@ def predictions(name: str, data: pathlib.Path) -> dict[tuple, dict[str, tuple[fl
             for delay, rates in ((100, near), (380, far)):
                 table[(float(delay), float(loss))] = {key: (100 * value,) * 3 for key, value in rates.items()}
         return table
+    if name == "e16":  # F21: no answer for a repeated frame
+        near = {"first_RX1": 100, "first_LOST": 0, "repeated_NO_ORDER": 100}
+        far = {"first_RX1": 0, "first_LOST": 100, "repeated_NO_ORDER": 100}
+        return {(float(delay),): {key: (float(value),) * 3 for key, value in rates.items()} for delay, rates in ((100, near), (500, far))}
+    if name in COLUMNS:  # e11, e12, e14, e15
+        table = {}
+        for row in read_csv(data / f"prediction-{name}.csv"):
+            key = tuple(row[column] if column == "choice" or row[column] == "" else float(row[column]) for column in columns(name))
+            parts = {quantity: quantity.lower() for quantity in quantities(name)}
+            table[key] = {quantity: tuple(float(row[f"{part}{end}_pct"]) for end in ("", "_low", "_high")) for quantity, part in parts.items()}
+        return table
     table = {}
     for row in read_csv(data / "prediction-load.csv"):
         key = (float(row["delay_ms"]), int(row["devices"]), int(row["rx_window"]), int(row["rx2_sf"]))
@@ -148,46 +176,88 @@ def predictions(name: str, data: pathlib.Path) -> dict[tuple, dict[str, tuple[fl
 
 
 def setting(name: str, run: dict) -> tuple:
-    if name in LIMITS:
+    if name in DELAY_EXPERIMENTS or name == "e16":
         return (float(run["delay_ms"]),)
+    if name == "e11":
+        if run["second_delay_ms"] == "":
+            return (float(run["delay_ms"]), "", "alone")
+        return (float(run["delay_ms"]), float(run["second_delay_ms"]), CHOICES[run["signal"], run["priority"]])
+    if name == "e12":
+        return (float(run["delay_ms"]), float(run["delay_down_ms"]))
+    if name == "e14":
+        return (float(run["delay_ms"]), float(run["jitter_ms"] or 0))
+    if name == "e15":
+        return (float(run["delay_ms"]), float(run["devices"]), float(run["rx2_sf"]))
     if name == "e2":
         return (float(run["delay_ms"]), float(run["loss_pct"]))
     return (float(run["delay_ms"]), int(run["devices"]), int(run.get("rx_window", 0)), int(run.get("rx2_sf", 12)))
 
 
 def quantities(name: str) -> dict[str, tuple[str, ...]]:
-    if name in LIMITS:
+    """The columns of a run that belong to each quantity."""
+    if name in ("e11", "e12", "e14"):
+        return {key: (key,) for key in ("RX1", "RX2", "LOST")}
+    if name == "e15":
+        return {"not_received": ("not_received",), "accepted": ("RX1", "RX2"), "transmitted": ("SENT",)}
+    if name == "e16":
+        return {key: (key,) for key in ("first_RX1", "first_LOST", "repeated_NO_ORDER")}
+    if name in DELAY_EXPERIMENTS:
         return {"RX1": ("RX1",), "RX2": ("RX2",), "in_time": ("RX1", "RX2")}
     if name == "e2":
         return {key: (key,) for key in CLASSES}
     return {"accepted": ("RX1", "RX2"), "transmitted": ("SENT",)}
 
 
+def frames(tool: list[dict], uplinks: int) -> dict[str, int]:
+    """For e16: the results of the first frames, and of the same frames when the device sends them again."""
+    counts = dict.fromkeys(quantities("e16"), 0)
+    seen: collections.Counter = collections.Counter()
+    for row in tool:
+        frame = (row["dev_addr"], row["f_cnt"])
+        name = f"{'repeated' if seen[frame] else 'first'}_{row['class']}"
+        seen[frame] += 1
+        if name in counts:
+            counts[name] += 1
+    if len(seen) != uplinks or set(seen.values()) != {2}:
+        raise ValueError(f"{len(seen)} frames, {len(tool)} uplinks, and not {uplinks} frames two times")
+    return counts
+
+
+def is_together(name: str, key: tuple) -> bool:
+    """The experiments with a result that is a matter of chance: the runs of a setting are compared together."""
+    return name in ("e14", "e15") or (name == "e11" and key[2] in ("random", "priority"))
+
+
 def points(name: str, runs: list[dict], data: pathlib.Path) -> list[dict]:
     """One line for each setting and each quantity."""
-    names = {1: ("delay_ms",), 2: ("delay_ms", "loss_pct"), 4: ("delay_ms", "devices", "rx_window", "rx2_sf")}
     groups = collections.defaultdict(list)
     for run in runs:
-        groups[setting(name, run)].append(run | {"SENT": transmitted(run)})
+        more = {"SENT": transmitted(run)}
+        if name == "e16":
+            more |= frames(read_csv(data / name / "runs" / f"{run['run']}.tool.csv"), int(run["uplinks"]))
+        groups[setting(name, run)].append(run | more)
     predicted = predictions(name, data)
     lines = []
-    for key, group in sorted(groups.items()):
+    for key in sorted(groups, key=order_of_settings):
+        group = groups[key]
         total = sum(int(run["uplinks"]) for run in group)
         for quantity, classes in quantities(name).items():
             rates = [rate([run], classes) for run in group]
             count = sum(int(run[column]) for run in group for column in classes)
             low, high = wilson(count, total)
             expected, expected_low, expected_high = predicted[key][quantity]
-            if quantity in ("in_time", "accepted"):  # no rule: RX1 and RX2, or the transmitted part, have it
-                good = ""
-            elif name in LIMITS:  # rule 3: each run in the interval between the runs of e0
+            if quantity == "in_time" or (quantity == "accepted" and name != "e15"):
+                good = ""  # no rule: RX1 and RX2, or the transmitted part, have it
+            elif is_together(name, key):  # section 14. The last digit of the mean can be too low
+                good = len(group) if expected_low - 1e-9 <= statistics.mean(rates) <= expected_high + 1e-9 else 0
+            elif name in DELAY_EXPERIMENTS or name in ("e11", "e12", "e16"):  # rule 3: each run in the interval between the runs of e0
                 good = sum(expected_low <= value <= expected_high for value in rates)
             elif name == "e2":  # rule 4
                 good = len(group) if low <= expected <= high else 0
             else:  # rule 5
                 good = len(group) if expected_low <= statistics.mean(rates) <= expected_high else 0
             lines.append({
-                **{column: f"{value:g}" for column, value in zip(names[len(key)], key, strict=True)},
+                **{column: value if isinstance(value, str) else f"{value:g}" for column, value in zip(columns(name), key, strict=True)},
                 "quantity": quantity, "runs": len(group), "uplinks": total, "mean_pct": f"{statistics.mean(rates):.1f}",
                 "sd_pct": f"{statistics.stdev(rates):.1f}" if len(rates) > 1 else "",
                 "wilson_low_pct": f"{low:.1f}", "wilson_high_pct": f"{high:.1f}",
@@ -215,7 +285,7 @@ def limits(name: str, runs: list[dict], data: pathlib.Path) -> list[dict]:
     for run in runs:
         groups[float(run["delay_ms"])].append(run)
     lines = []
-    for row in read_csv(data / "prediction-limits.csv"):
+    for row in read_csv(data / ("prediction-limits-2.csv" if name in BRIDGE_LIMITS else "prediction-limits.csv")):
         if row["experiment"] != name:
             continue
         found = limit(groups, WINDOWS[row["window"]])
@@ -266,7 +336,7 @@ def write(lines: list[dict], handle) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Compare an experiment with its published prediction")
-    parser.add_argument("name", nargs="?", choices=("e1", "e2", "e3", "e4", "e5", "e7", "e8", "e9", "e10"))
+    parser.add_argument("name", nargs="?", choices=[f"e{number}" for number in range(1, 17) if number != 6])
     parser.add_argument("--data", type=pathlib.Path, default=pathlib.Path("data"))
     parser.add_argument("--limits", type=pathlib.Path, metavar="FOLDER", help="write the predicted limits from the runs of FOLDER")
     parser.add_argument("--p2", metavar="MS", help="only with --limits")
@@ -281,7 +351,7 @@ def main() -> int:
         folder = args.data / args.name
         runs = read_csv(folder / "runs.csv")
         tables = {"points": points(args.name, runs, args.data)}
-        if args.name in LIMITS:
+        if args.name in DELAY_EXPERIMENTS:
             tables["limits"] = limits(args.name, runs, args.data)
         for table, lines in tables.items():
             with (folder / f"{table}.csv").open("w", newline="", encoding="ascii") as handle:
@@ -292,6 +362,12 @@ def main() -> int:
     write(tables.get("limits", tables["points"]), sys.stdout)
     checked = [line for line in tables["points"] if line["runs_as_predicted"] != ""]
     good, total = sum(line["runs_as_predicted"] for line in checked), sum(line["runs"] for line in checked)
+    for line in checked:
+        if line["runs_as_predicted"] < line["runs"]:
+            where = ", ".join(f"{column} {line[column] or '-'}" for column in columns(args.name))
+            print(f"not as predicted: {where}, {line['quantity']}: {line['mean_pct']} %, predicted {line['predicted_pct']} % "
+                  f"({line['predicted_low_pct']} to {line['predicted_high_pct']}), {line['runs_as_predicted']} of {line['runs']} runs",
+                  file=sys.stderr)  # fmt: skip
     print(f"{len(runs)} runs. As predicted: {good} of {total} rates", file=sys.stderr)
     return 0
 

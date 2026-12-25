@@ -38,7 +38,10 @@ Other links (experiments E11 to E14). In each line, "2 d" is the uplink and the 
 p is not one number: each measured value of p gives one result, and the output is
 the part of the values with each result. p2, e and k are medians. The interval is
 the same calculation with the values of p of each run alone: the lowest and the
-highest rate. The model has no loss of datagrams and no busy radio, and it assumes
+highest rate. With --choice random, --choice priority or --jitter, the result of a run
+is also a matter of chance, so the interval is another one: it contains the result of
+five runs of 50 uplinks together in 95 % of the cases (simulated campaigns, with runs of
+the folders). The model has no loss of datagrams and no busy radio, and it assumes
 that p does not depend on d. All calculations use whole microseconds.
 """
 
@@ -47,6 +50,7 @@ import csv
 import dataclasses
 import json
 import pathlib
+import random
 import statistics
 import sys
 
@@ -58,6 +62,7 @@ DEDUPLICATION_US = 200_000  # the default setting of the server
 SLOW_PART = {"slow": 1, "random": 1 / 2, "priority": 1 / 101}
 NORMAL = statistics.NormalDist()
 PARTS = 200  # of the numerical integration
+RUNS, UPLINKS, CAMPAIGNS, SEED = 5, 50, 10_000, 20261225  # of the simulated campaigns
 
 
 @dataclasses.dataclass(frozen=True)
@@ -187,19 +192,34 @@ def half_delays_us(samples: list[int], times: Times) -> tuple[int, int]:
     return rx1, max(rx1, rx2)
 
 
-def prediction(runs: list[list[int]], delay: int, times: Times) -> list[str]:
-    """One line of the output, without the delay."""
+def campaign_ranges(rates: list[list[float]]) -> list[tuple[float, float]]:
+    """rates: the three rates in percent of each run. For each result, the range that contains the rate of a campaign
+    in 95 % of the cases: five of these runs by chance, and in each one 50 uplinks with these rates."""
+    generator = random.Random(SEED)
+    found: list[list[float]] = [[], [], []]
+    for _ in range(CAMPAIGNS):
+        results = []
+        for weights in generator.choices(rates, k=RUNS):
+            results += generator.choices(range(3), [max(0.0, weight) for weight in weights], k=UPLINKS)
+        for result, values in enumerate(found):
+            values.append(100 * results.count(result) / len(results))
+    for values in found:
+        values.sort()
+    return [(values[round(0.025 * (CAMPAIGNS - 1))], values[round(0.975 * (CAMPAIGNS - 1))]) for values in found]
+
+
+def prediction(runs: list[list[int]], delay: int, times: Times, of_a_campaign: bool | None = None) -> list[str]:
+    """One line of the output, without the delay. of_a_campaign: the kind of the interval. Without it, the interval of a
+    run, and none for LOST (the form of the older tables)."""
 
     def rates(samples: list[int]) -> list[float]:
         return [100 * count / len(samples) for count in shares(samples, delay, times)]
 
     together = rates([p for run in runs for p in run])
     alone = [rates(run) for run in runs]
-    line = []
-    for window in (0, 1):
-        values = [run[window] for run in alone]
-        line += [together[window], min(values), max(values)]
-    return [f"{value:.1f}" for value in [*line, together[2]]]
+    ranges = campaign_ranges(alone) if of_a_campaign else [(min(values), max(values)) for values in zip(*alone, strict=True)]
+    line = [value for result in range(3) for value in (together[result], *ranges[result])]
+    return [f"{abs(value):.1f}" for value in (line[:7] if of_a_campaign is None else line)]
 
 
 def one_value(name: str, option: str | None, values: list[int]) -> int:
@@ -276,7 +296,9 @@ def main() -> int:
             bridge_on_gateway=args.bridge is not None,
         )
         delays = delays_us(args.delays)
-        lines = [prediction(measured.p, delay, times) for delay in delays]
+        is_older = not (args.choice or args.delay_down or args.jitter)
+        of_a_campaign = None if is_older else args.choice in ("random", "priority") or bool(args.jitter)
+        lines = [prediction(measured.p, delay, times, of_a_campaign) for delay in delays]
     except (OSError, ValueError, KeyError) as exc:
         print(f"model.py: error: {exc}", file=sys.stderr)
         return 2
@@ -290,7 +312,8 @@ def main() -> int:
         setting["delay_down_ms"] = args.delay_down
     if args.jitter:
         setting["jitter_ms"] = args.jitter
-    writer.writerow(["delay_up_ms" if args.delay_down else "delay_ms", *setting, *names, "lost_pct"])
+    writer.writerow(["delay_up_ms" if args.delay_down else "delay_ms", *setting, *names, "lost_pct",
+                     *([] if is_older else ["lost_low_pct", "lost_high_pct"])])  # fmt: skip
     for delay, line in zip(delays, lines, strict=True):
         writer.writerow([f"{delay / 1000:.3f}".rstrip("0").rstrip("."), *setting.values(), *line])
     print_values(measured.p, times)

@@ -21,7 +21,9 @@ sys.path.insert(0, str(ROOT / "bench"))
 sys.dont_write_bytecode = True
 
 import analyse  # noqa: E402
+import causes  # noqa: E402
 import model  # noqa: E402
+import plan  # noqa: E402
 
 DATA = ROOT / "data"
 
@@ -191,6 +193,195 @@ class Campaign(unittest.TestCase):
         self.assertEqual({row["quantity"]: row["runs_as_predicted"] for row in self.run_analysis("e2")},
                          {"RX1": "0", "RX2": "1", "LOST": "1", "NO_ORDER": "0"})  # fmt: skip
 
+    # --- E11 to E16: artificial campaigns with the published tables ---
+
+    TABLES = ("e11", "e12", "e13", "e14", "e15")
+
+    def tables(self):
+        for name in (*self.TABLES, "limits-2"):
+            (self.folder / f"prediction-{name}.csv").write_bytes((DATA / f"prediction-{name}.csv").read_bytes())
+
+    def points(self, name, rows, **changes):
+        """The rows of a campaign of five runs with these numbers, and the results: {(setting, quantity): line}.
+        rows: {setting: classes}. The uplinks of one run are 50 if nothing else is given."""
+        self.tables()
+        runs = []
+        for number, (values, classes) in enumerate(rows):
+            empty = dict.fromkeys(("RX1", "RX2", "LOST", "NO_ORDER", "COPY", "not_received", "radio_busy"), 0)
+            for repetition in range(5):
+                runs.append({"run": f"a{number}-{repetition}", "uplinks": 50, "p_50_ms": 341.5} | changes | values | empty | classes)
+        self.write(f"{name}/runs.csv", runs)
+        self.output = io.StringIO()
+        with contextlib.redirect_stderr(self.output):
+            self.run_analysis_of(name)
+        with (self.folder / name / "points.csv").open(encoding="ascii") as handle:
+            return list(csv.DictReader(handle))
+
+    def run_analysis_of(self, name):
+        sys.argv = ["analyse.py", name, "--data", str(self.folder)]
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(analyse.main(), 0)
+
+    def failures(self, lines):
+        """The rates that are not as predicted. The program must also say each one."""
+        found = [line for line in lines if line["runs_as_predicted"] not in ("", line["runs"])]
+        said = [line for line in self.output.getvalue().splitlines() if line.startswith("not as predicted: ")]
+        self.assertEqual(len(said), len(found), self.output.getvalue())
+        return [(*list(line.values())[: list(line).index("quantity")], line["quantity"], line["runs_as_predicted"]) for line in found]
+
+    PAIRS = [(50, 150, "slow", "RX1"), (50, 260, "slow", "RX1"), (290, 400, "slow", "RX2"), (290, 455, "slow", "LOST"),
+             (290, 500, "slow", "RX1"), (290, "", "alone", "RX1"), (290, 470, "random", ""), (290, 470, "priority", "")]  # fmt: skip
+
+    def pairs(self, **changed):
+        """changed: the class of 290 ; 500, or the numbers of the random line."""
+        rows = []
+        for fast, slow, choice, name in self.PAIRS:
+            signal, priority = {"slow": ("-1,8", ""), "priority": ("", "100,1")}.get(choice, ("", ""))
+            classes = {name: 50} if name else {"RX1": 25, "LOST": 25} if choice == "random" else {"RX1": 49, "LOST": 1}
+            classes = changed.get(f"{choice}{slow}", classes)
+            rows.append(({"delay_ms": fast, "second_delay_ms": slow, "signal": signal, "priority": priority}, classes | {"COPY": 50 if slow else 0}))
+        return rows
+
+    def test_two_gateways(self):
+        lines = self.points("e11", self.pairs())
+        self.assertEqual(self.failures(lines), [])
+        self.assertEqual(list(lines[0])[:4], ["delay_ms", "second_delay_ms", "choice", "quantity"])
+        self.assertEqual({(line["delay_ms"], line["second_delay_ms"], line["choice"]) for line in lines},
+                         {(str(fast), str(slow), choice) for fast, slow, choice, _ in self.PAIRS})  # fmt: skip
+        self.assertEqual({line["quantity"] for line in lines}, {"RX1", "RX2", "LOST"})
+        self.assertEqual({(line["runs"], line["uplinks"]) for line in lines}, {("5", "250")})
+
+    def test_server_that_keeps_a_late_copy(self):
+        """LOST at 290 ; 500: section 14 says that this shows a wrong fact."""
+        found = self.failures(self.points("e11", self.pairs(slow500={"LOST": 50})))
+        self.assertEqual(found, [("290", "500", "slow", "RX1", "0"), ("290", "500", "slow", "LOST", "0")])
+        self.assertIn("not as predicted: delay_ms 290, second_delay_ms 500, choice slow, LOST: 100.0 %, "
+                      "predicted 0.0 % (0.0 to 0.0), 0 of 5 runs", self.output.getvalue())  # fmt: skip
+
+    def test_choice_that_is_not_random(self):
+        """All five runs together: 60 % is not possible by chance, and a single run of 60 % is."""
+        found = self.failures(self.points("e11", self.pairs(random470={"RX1": 30, "LOST": 20})))
+        self.assertEqual({line[3:] for line in found}, {("RX1", "0"), ("LOST", "0")})
+        self.points("e11", self.pairs())
+        runs = analyse.read_csv(self.folder / "e11/runs.csv")
+        for run, number in zip([run for run in runs if run["second_delay_ms"] == "470" and not run["priority"]], (30, 20, 28, 22, 25), strict=True):
+            run |= {"RX1": number, "LOST": 50 - number}
+        self.write("e11/runs.csv", runs)
+        self.output = io.StringIO()
+        with contextlib.redirect_stderr(self.output):
+            self.run_analysis_of("e11")
+        lines = analyse.read_csv(self.folder / "e11/points.csv")
+        self.assertEqual(self.failures(lines), [])
+
+    def test_two_directions(self):
+        """Only the sum counts. Wrong fact: the direction to the server counts two times."""
+        rows = [({"delay_ms": up, "delay_down_ms": 610 - up}, {"RX1": 33, "RX2": 17}) for up in (100, 305, 510)]
+        lines = self.points("e12", rows)
+        self.assertEqual(self.failures(lines), [])
+        self.assertEqual({(line["delay_up_ms"], line["delay_down_ms"]) for line in lines}, {("100", "510"), ("305", "305"), ("510", "100")})
+        rows[2] = (rows[2][0], {"LOST": 50})
+        self.assertEqual({line[:3] for line in self.failures(self.points("e12", rows))}, {("510", "100", name) for name in ("RX1", "RX2", "LOST")})
+
+    def bridge(self, limit):
+        """limit: of RX2 in ms. The rates fall from 100 to 0 % in 20 ms around it."""
+        delays = (0, 200, 300, 400, 600, 780, *range(792, 821, 4))
+        rows = []
+        for delay in delays:
+            good = max(0, min(50, round(50 * (0.5 - (delay - limit) / 20))))
+            rows.append(({"delay_ms": delay}, {"RX1": 50} if delay < 307 else {"RX2": good, "LOST": 50 - good}))
+        return rows
+
+    def test_bridge_on_the_gateway(self):
+        self.points("e13", self.bridge(806.4))
+        rx1, in_time = self.run_analysis("e13")
+        self.assertEqual((in_time["window"], in_time["as_predicted"], in_time["equation_confirmed"]), ("in_time", "1", "1"))
+        self.assertAlmostEqual(float(in_time["limit_ms"]), 806.4, delta=0.5)
+        self.assertEqual(rx1["predicted_ms"], "307.2")
+
+    def test_bridge_that_waits(self):
+        """TCP waits 40 ms for an acknowledgement: the limit is 20 ms lower."""
+        found = self.failures(self.points("e13", self.bridge(786.4)))
+        self.assertTrue({("796", "RX2"), ("800", "RX2")} & {line[:2] for line in found})
+        in_time = self.run_analysis("e13")[1]
+        self.assertEqual((in_time["as_predicted"], in_time["equation_confirmed"]), ("0", "0"))
+
+    def test_random_delay(self):
+        good = {(300, 40): {"RX1": 30, "RX2": 20}, (343, 40): {"RX1": 5, "RX2": 45}, (400, 40): {"RX2": 28, "LOST": 22}, (343, ""): {"RX2": 50}}
+        rows = [({"delay_ms": delay, "jitter_ms": jitter}, classes) for (delay, jitter), classes in good.items()]
+        lines = self.points("e14", rows)
+        self.assertEqual(self.failures(lines), [])
+        self.assertEqual({(line["delay_ms"], line["jitter_ms"]) for line in lines}, {("300", "40"), ("343", "40"), ("400", "40"), ("343", "0")})
+        rows[1] = (rows[1][0], {"RX2": 50})  # as if the delay was constant
+        self.assertEqual({line[:3] for line in self.failures(self.points("e14", rows))}, {("343", "40", "RX1"), ("343", "40", "RX2")})
+
+    def test_deaf_gateway(self):
+        """The rates are parts of all the uplinks that the devices sent, also of those that the gateway did not hear."""
+        setting = {"delay_ms": 380, "devices": 50, "rx2_sf": 12, "rx_window": 0, "uplinks": 750}
+        good = {"RX2": 285, "LOST": 72, "not_received": 393, "radio_busy": 155}
+        lines = self.points("e15", [(setting, good)])
+        self.assertEqual(self.failures(lines), [])
+        self.assertEqual([(line["quantity"], line["mean_pct"]) for line in lines],
+                         [("not_received", "52.4"), ("accepted", "38.0"), ("transmitted", "17.3")])  # fmt: skip
+        hears = {"RX2": 593, "LOST": 157, "radio_busy": 409}  # like E3: the gateway hears each uplink
+        self.assertEqual({line[-2] for line in self.failures(self.points("e15", [(setting, hears)]))}, {"not_received", "accepted", "transmitted"})
+
+    def repeated(self, second="NO_ORDER"):
+        """e16: 20 frames in each run, each one two times. The class of the second one comes from the file of the tool."""
+        rows = []
+        for delay, first in ((100, "RX1"), (500, "LOST")):
+            for repetition in (1, 2):
+                name = f"d{delay}-{repetition}"
+                rows.append({"run": name, "delay_ms": delay, "uplinks": 20, "RX1": 0, "RX2": 0, "LOST": 0, "NO_ORDER": 0, "COPY": 0, "radio_busy": 0})
+                lines = [{"dev_addr": f"0000000{number % 8}", "f_cnt": number // 8, "class": first} for number in range(20)]
+                lines += [line | {"class": second} for line in lines]
+                self.write(f"e16/runs/{name}.tool.csv", lines)
+        self.write("e16/runs.csv", rows)
+
+    def e16(self, second):
+        (self.folder / "e16/runs").mkdir(parents=True, exist_ok=True)
+        self.repeated(second)
+        self.output = io.StringIO()
+        with contextlib.redirect_stderr(self.output):
+            self.run_analysis_of("e16")
+        return analyse.read_csv(self.folder / "e16/points.csv")
+
+    def test_repeated_frame(self):
+        lines = self.e16("NO_ORDER")
+        self.assertEqual(self.failures(lines), [])
+        self.assertEqual([(line["delay_ms"], line["quantity"], line["mean_pct"], line["uplinks"]) for line in lines], [
+            ("100", "first_RX1", "100.0", "40"), ("100", "first_LOST", "0.0", "40"), ("100", "repeated_NO_ORDER", "100.0", "40"),
+            ("500", "first_RX1", "0.0", "40"), ("500", "first_LOST", "100.0", "40"), ("500", "repeated_NO_ORDER", "100.0", "40"),
+        ])  # fmt: skip
+
+    def test_order_for_a_repeated_frame(self):
+        found = self.failures(self.e16("RX1"))
+        self.assertEqual(found, [("100", "repeated_NO_ORDER", "0"), ("500", "repeated_NO_ORDER", "0")])
+
+    def test_missing_repetition(self):
+        """A file without the second frames is an error, not a good result."""
+        (self.folder / "e16/runs").mkdir(parents=True)
+        self.repeated()
+        path = self.folder / "e16/runs/d100-1.tool.csv"
+        path.write_text("".join(path.read_text(encoding="ascii").splitlines(keepends=True)[:21]), encoding="ascii")
+        sys.argv = ["analyse.py", "e16", "--data", str(self.folder)]
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(analyse.main(), 2)
+
+    def test_causes_of_two_gateways(self):
+        """causes.py works with the new settings, and a copy is not an uplink."""
+        self.points("e11", self.pairs())
+        with (self.folder / "e11/runs.csv").open(encoding="ascii") as handle:
+            names = [row["run"] for row in csv.DictReader(handle)]
+        columns = ("confirmed", "complete", "rx1_arrival_ms", "rx1_answer", "rx1_margin_ms", "rx2_arrival_ms", "rx2_answer", "rx2_margin_ms", "radio_busy")
+        row = dict(zip(columns, ("1", "1", "900", "NONE", "57.5", "", "", "", "0"), strict=True))
+        (self.folder / "e11/runs").mkdir()
+        for name in names:
+            self.write(f"e11/runs/{name}.tool.csv", [row | {"class": "RX1"}, row | {"class": "COPY", "rx1_arrival_ms": "", "rx1_answer": ""}])
+        lines = causes.causes(self.folder / "e11")
+        self.assertEqual({(line["runs"], line["uplinks"], line["rx1_NONE"], line["no_order"]) for line in lines}, {(5, 5, 5, 0)})
+        self.assertEqual([(line["delay_ms"], line["second_delay_ms"], line["choice"]) for line in lines][:3],
+                         [("50", "150", "slow"), ("50", "260", "slow"), ("290", "", "alone")])  # fmt: skip
+
     def test_load(self):
         self.write("prediction-load.csv", [{"rx_window": 0, "rx2_sf": 12, "devices": 50, "delay_ms": 380, "accepted_pct": 80,
                                             "transmitted_pct": 25, "low_pct": 24, "high_pct": 26, "on_air_pct": 71}])  # fmt: skip
@@ -228,11 +419,20 @@ class Published(unittest.TestCase):
         for name in ("e1", "e2", "e3", "e4", "e5", "e7", "e8", "e9", "e10"):
             self.assertTrue(analyse.predictions(name, DATA), name)
 
+    def test_each_run_has_its_prediction(self):
+        """The settings of the lists e11 to e16 are those of the published tables, not one more and not one less."""
+        for name in ("e11", "e12", "e13", "e14", "e15", "e16"):
+            planned = {analyse.setting(name, plan.complete(run)) for run in analyse.read_csv(ROOT / f"bench/campaigns/{name}.csv")}
+            self.assertEqual(planned, set(analyse.predictions(name, DATA)), name)
+
     def test_limits(self):
         """The file has the same values as the calculation from data/e0. p2 is in predict.sh."""
         p2 = [line for line in (ROOT / "bench/predict.sh").read_text(encoding="utf-8").splitlines() if "P2_MS=" in line]
         lines = analyse.predicted_limits(DATA / "e0/runs", p2[0].split("=")[1])
         with (DATA / "prediction-limits.csv").open(encoding="ascii") as handle:
+            self.assertEqual(lines, list(csv.DictReader(handle)))
+        lines = analyse.predicted_limits(DATA / "e0/runs", p2[0].split("=")[1], bridge_on_gateway=True)
+        with (DATA / "prediction-limits-2.csv").open(encoding="ascii") as handle:
             self.assertEqual(lines, list(csv.DictReader(handle)))
 
     def test_e0(self):

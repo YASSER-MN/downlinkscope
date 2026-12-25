@@ -15,7 +15,7 @@ number of each answer of the gateway:
 The six numbers together are all the orders of the window. radio_busy: accepted orders that the radio
 did not transmit, because it still sent another one. no_order: uplinks without an order (lost
 datagrams). The margin is the lead time minus m, of all the orders of the window (5, 50 and 95 %).
-Only confirmed and complete uplinks count, as in the rates.
+Only confirmed and complete uplinks count, as in the rates. A copy of a frame (class COPY) does not count.
 Only the standard library is necessary.
 """
 
@@ -24,11 +24,10 @@ import csv
 import pathlib
 import sys
 
-from analyse import setting
+from analyse import columns, order_of_settings, setting
 from measures import five_numbers, read_csv, to_us
 
 ANSWERS = ("NONE", "TOO_LATE", "TOO_EARLY", "COLLISION_PACKET", "OTHER", "NO_TX_ACK")
-SETTINGS = {1: ("delay_ms",), 2: ("delay_ms", "loss_pct"), 4: ("delay_ms", "devices", "rx_window", "rx2_sf")}
 
 
 def answer_name(text: str) -> str:
@@ -37,10 +36,10 @@ def answer_name(text: str) -> str:
     return text if text in ANSWERS else "OTHER"
 
 
-def cause_line(key: tuple, tools: list[list[dict]]) -> dict:
-    """key: the values of the setting. tools: the lines of the tool, one list for each run."""
-    rows = [row for tool in tools for row in tool if row["confirmed"] == "1" and row["complete"] == "1"]
-    line = {name: f"{value:g}" for name, value in zip(SETTINGS[len(key)], key, strict=True)}
+def cause_line(names: tuple, key: tuple, tools: list[list[dict]]) -> dict:
+    """names, key: the columns and the values of the setting. tools: the lines of the tool, one list for each run."""
+    rows = [row for tool in tools for row in tool if row["confirmed"] == "1" and row["complete"] == "1" and row["class"] != "COPY"]
+    line = {name: value if isinstance(value, str) else f"{value:g}" for name, value in zip(names, key, strict=True)}
     line |= {"runs": len(tools), "uplinks": len(rows)}
     margins = {}
     for window in ("rx1", "rx2"):
@@ -59,7 +58,7 @@ def causes(folder: pathlib.Path) -> list[dict]:
     groups = collections.defaultdict(list)
     for run in read_csv(folder / "runs.csv"):
         groups[setting(folder.name, run)].append(read_csv(folder / "runs" / f"{run['run']}.tool.csv"))
-    return [cause_line(key, tools) for key, tools in sorted(groups.items())]
+    return [cause_line(columns(folder.name), key, groups[key]) for key in sorted(groups, key=order_of_settings)]
 
 
 def main() -> int:

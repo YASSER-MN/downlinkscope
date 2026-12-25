@@ -1020,6 +1020,27 @@ class Model(unittest.TestCase):
         for value, expected in zip(self.other(343, jitter=0.001), self.other(343), strict=True):
             self.assertAlmostEqual(value, expected)
 
+    def test_range_of_a_campaign(self):
+        """Five runs of 50 uplinks. With one value of p, only the chance is there: 50 % +- 1.96 x 3.16 %."""
+        times = dataclasses.replace(self.TIMES, second_delay=470000, choice="random")
+        line = [float(text) for text in model.prediction([[340000] * 50] * 3, 290000, times, of_a_campaign=True)]
+        for mean, low, high in (line[:3], line[6:]):
+            self.assertAlmostEqual(mean, 50, delta=0.01)
+            self.assertAlmostEqual(low, 43.8, delta=0.9)
+            self.assertAlmostEqual(high, 56.2, delta=0.9)
+        self.assertEqual(line[3:6], [0, 0, 0])
+        # Without chance, but with two kinds of runs: 0 to 5 of the five runs are good.
+        runs = [[340000] * 50, [380000] * 50]
+        line = [float(text) for text in model.prediction(runs, 300000, self.TIMES, of_a_campaign=True)]
+        self.assertEqual(line, [50, 0, 100, 50, 0, 100, 0, 0, 0])
+
+    def test_which_range(self):
+        """With a choice by chance or random delays, one run alone has no meaning: the range of a campaign."""
+        for options, expected in ((["--choice", "random"], (43, 56)), (["--choice", "slow"], None)):
+            result = self.program("ab", "--delays", "290:290:1", "--second-delay", "470", *options)
+            low, high = (float(text) for text in result.stdout.splitlines()[1].split(",")[4:6])
+            self.assertEqual((low, high) == (0, 0) if expected is None else 40 < low < 46 and 54 < high < 60, True, (low, high))
+
     def test_not_possible(self):
         for changes in ({"second_delay": 200, "choice": "slow"}, {"second_delay": 400, "choice": "slow", "jitter": 40}):
             with self.assertRaises(ValueError):
@@ -1081,17 +1102,23 @@ class Model(unittest.TestCase):
     def test_program_with_other_links(self):
         """The columns of the setting come first, with the names of the results."""
         for options, header, line in (
-            (["--second-delay", "440", "--choice", "slow"], "delay_ms,second_delay_ms,choice", "290,440,slow,0.0"),
+            # RX2 in time: p below 2000 - (290 + s + 1) - 43 - 2 - (2 s + 1) ms, so 343 ms for 440, and 358 ms for 435.
+            (["--second-delay", "440", "--choice", "slow"], "delay_ms,second_delay_ms,choice",
+             "290,440,slow,0.0,0.0,0.0,33.3,0.0,50.0,66.7,50.0,100.0"),
+            (["--second-delay", "435", "--choice", "slow"], "delay_ms,second_delay_ms,choice",
+             "290,435,slow,0.0,0.0,0.0,66.7,50.0,100.0,33.3,0.0,50.0"),
             (["--choice", "alone"], "delay_ms,second_delay_ms,choice", "290,,alone,100.0"),
             (["--delay-down", "320"], "delay_up_ms,delay_down_ms", "290,320,33.3"),
             (["--jitter", "0"], "delay_ms,jitter_ms", "290,0,100.0"),
             (["--bridge", "gateway"], "delay_ms", "290,100.0"),
-        ):
+        ):  # fmt: skip
             result = self.program("ab", "--delays", "290:290:1", *options)
             self.assertEqual(result.returncode, 0, result.stderr)
             rows = result.stdout.splitlines()
-            self.assertEqual(rows[0], header + ",rx1_pct,rx1_low_pct,rx1_high_pct,rx2_pct,rx2_low_pct,rx2_high_pct,lost_pct")
-            self.assertTrue(rows[1].startswith(line + ","), rows[1])
+            # The older tables have no interval for LOST, and the one of E13 has their form.
+            end = "" if "--bridge" in options else ",lost_low_pct,lost_high_pct"
+            self.assertEqual(rows[0], header + ",rx1_pct,rx1_low_pct,rx1_high_pct,rx2_pct,rx2_low_pct,rx2_high_pct,lost_pct" + end)
+            self.assertTrue(rows[1].startswith(line), rows[1])
         for options in (["--second-delay", "440"], ["--choice", "slow"], ["--second-delay", "440", "--choice", "alone"]):
             self.assertEqual(self.program("ab", "--delays", "290:290:1", *options).returncode, 2)
 
