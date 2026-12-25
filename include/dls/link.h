@@ -28,6 +28,33 @@ enum dls_class {
     DLS_CLASS_COUNT
 };
 
+/* The two ends of a datagram, seen from the gateway. */
+struct dls_path {
+    uint8_t ip_version;
+    uint8_t server[16];
+    uint8_t gateway[16]; /* IP address, not the identifier */
+    uint16_t server_port;
+    uint16_t gateway_port;
+};
+
+/* A PUSH_DATA, also one without an uplink. */
+struct dls_push {
+    int64_t time_us;
+    int64_t newest_us; /* the largest time of this PUSH_DATA and of those before it */
+    struct dls_path path;
+    uint8_t token[2];
+    bool answered;
+    int64_t answer_us; /* time of the PUSH_ACK, if answered */
+};
+
+/* A report of a gateway: the "stat" of a PUSH_DATA. */
+struct dls_report {
+    int64_t time_us;
+    uint8_t gateway[8];
+    bool has_txnb;
+    uint32_t txnb; /* packets that the gateway transmitted since its last report */
+};
+
 struct dls_uplink {
     int64_t time_us;
     int64_t newest_us; /* the largest time of this uplink and of those before it */
@@ -42,6 +69,8 @@ struct dls_uplink {
     uint8_t size;
     uint16_t f_cnt;
     bool confirmed;
+    uint32_t push;        /* index of its datagram */
+    uint32_t first_order; /* index of its first order in the capture, or DLS_NO_INDEX */
     /* The next fields are the result of dls_linker_finish(). */
     bool open;                        /* the class can still change */
     enum dls_class class;             /* class of the uplink */
@@ -53,11 +82,7 @@ struct dls_order {
     int64_t newest_us; /* the largest time of this order and of those before it */
     uint32_t uplink;   /* index of the uplink, or DLS_NO_INDEX */
     enum dls_window window;
-    uint8_t ip_version;
-    uint8_t server[16];
-    uint8_t gateway[16]; /* IP address, not the identifier */
-    uint16_t server_port;
-    uint16_t gateway_port;
+    struct dls_path path;
     uint8_t token[2];
     int64_t airtime_us;
     bool radio_busy; /* result of dls_linker_finish(): accepted, but not transmitted */
@@ -66,6 +91,8 @@ struct dls_order {
     enum dls_tx_result result;
     enum dls_tx_result warning;
     char text[DLS_SEMTECH_ERROR_TEXT];
+    int64_t answer_us;         /* time of the TX_ACK */
+    uint8_t answer_gateway[8]; /* identifier in the TX_ACK */
 };
 
 /* Start value: {.lead_time_us = m, .rx1_delay_us = R}. */
@@ -80,6 +107,12 @@ struct dls_linker {
     struct dls_uplink *uplinks;
     size_t n_uplinks;
     size_t max_uplinks; /* size of the array */
+    struct dls_push *pushes;
+    size_t n_pushes;
+    size_t max_pushes;
+    struct dls_report *reports;
+    size_t n_reports;
+    size_t max_reports;
     struct dls_order *orders;
     size_t n_orders;
     size_t max_orders;
@@ -112,6 +145,13 @@ int64_t dls_order_arrival(const struct dls_linker *linker, const struct dls_orde
 
 /* lead - m - arrival. Above 0, the order comes in time. The order must have an uplink. */
 int64_t dls_order_margin(const struct dls_linker *linker, const struct dls_order *order);
+
+/* R for RX1, R + 1 s for RX2. */
+int64_t dls_window_lead(const struct dls_linker *linker, enum dls_window window);
+
+/* cap(PUSH_ACK) - cap(PUSH_DATA) of the datagram of this uplink. false: no PUSH_ACK. */
+bool dls_uplink_round_trip(const struct dls_linker *linker, const struct dls_uplink *uplink,
+                           int64_t *round_trip_us);
 
 /* Free the arrays. */
 void dls_linker_free(struct dls_linker *linker);

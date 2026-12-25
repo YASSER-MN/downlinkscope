@@ -925,6 +925,189 @@ static void test_busy_same_uplink(void)
     expect_busy(1, true);
 }
 
+/* --- Round trip and reports --------------------------------------------- */
+
+static void push_ack(int64_t time_us, uint8_t token)
+{
+    msg.n_packets = 0;
+    msg.type = DLS_PUSH_ACK;
+    struct dls_datagram datagram = {.ip_version = address_len == 16 ? 6 : 4,
+                                    .src = {10},
+                                    .dst = {10},
+                                    .src_port = server_port,
+                                    .dst_port = gateway_port};
+    datagram.src[address_len - 1] = server_byte;
+    datagram.dst[address_len - 1] = gateway_host;
+    msg.token[0] = 0xAB;
+    msg.token[1] = token;
+    memset(msg.eui, 0, sizeof msg.eui);
+    TEST_ASSERT_TRUE(dls_linker_message(&linker, time_us, &datagram, &msg));
+}
+
+static void uplink_with_token(int64_t time_us, uint8_t token)
+{
+    struct dls_packet packet = make_packet(DLS_LORAWAN_CONF_UP, DEVICE, (uint32_t)time_us);
+    send_packet(time_us, DLS_PUSH_DATA, token, &packet);
+}
+
+static void expect_round_trip(size_t index, int64_t expected_us)
+{
+    int64_t round_trip_us = -7;
+    TEST_ASSERT_LESS_THAN_size_t(linker.n_uplinks, index);
+    TEST_ASSERT_TRUE(dls_uplink_round_trip(&linker, &linker.uplinks[index], &round_trip_us));
+    TEST_ASSERT_EQUAL_INT64(expected_us, round_trip_us);
+}
+
+static void expect_no_round_trip(size_t index)
+{
+    int64_t round_trip_us = 0;
+    TEST_ASSERT_LESS_THAN_size_t(linker.n_uplinks, index);
+    TEST_ASSERT_FALSE(dls_uplink_round_trip(&linker, &linker.uplinks[index], &round_trip_us));
+}
+
+static void test_delays_round_trip(void)
+{
+    uplink_with_token(100, 1);
+    uplink_with_token(200, 2);
+    push_ack(5201, 2);
+    expect_no_round_trip(0);
+    expect_round_trip(1, 5001);
+    push_ack(5300, 1);
+    push_ack(5400, 1); /* the second PUSH_ACK finds no PUSH_DATA */
+    expect_round_trip(0, 5200);
+    expect_round_trip(1, 5001);
+}
+
+/* The last PUSH_DATA without a PUSH_ACK, not the oldest one. */
+static void test_delays_same_token(void)
+{
+    uplink_with_token(100, 1);
+    uplink_with_token(300, 1);
+    push_ack(1000, 1);
+    expect_no_round_trip(0);
+    expect_round_trip(1, 700);
+    push_ack(1300, 1);
+    expect_round_trip(0, 1200);
+}
+
+static void test_delays_limit_10s(void)
+{
+    uplink_with_token(7, 1);
+    push_ack(7 + 10 * S + 1, 1);
+    expect_no_round_trip(0);
+    push_ack(7 + 10 * S, 1);
+    expect_round_trip(0, 10 * S);
+}
+
+/* The clock goes back: a negative round trip, and an older PUSH_DATA is still found. */
+static void test_delays_clock_goes_back(void)
+{
+    uplink_with_token(100 * S, 1);
+    uplink_with_token(50 * S, 2);
+    push_ack(50 * S - 5, 1);
+    expect_round_trip(0, -50 * S - 5);
+    push_ack(50 * S + 5, 2);
+    expect_round_trip(1, 5);
+}
+
+static void test_delays_addresses(void)
+{
+    uplink_with_token(0, 1);
+    gateway_port = 40001;
+    push_ack(10, 1);
+    gateway_port = 40000;
+    gateway_host = 9;
+    push_ack(20, 1);
+    gateway_host = 1;
+    server_byte = 9;
+    push_ack(30, 1);
+    server_byte = 2;
+    server_port = 1701;
+    push_ack(40, 1);
+    server_port = 1700;
+    expect_no_round_trip(0);
+    push_ack(50, 1);
+    expect_round_trip(0, 50);
+
+    address_len = 16;
+    uplink_with_token(100, 1);
+    server_byte = 9;
+    push_ack(110, 1);
+    expect_no_round_trip(1);
+    server_byte = 2;
+    push_ack(120, 1);
+    expect_round_trip(1, 20);
+}
+
+/* A PUSH_DATA without an uplink takes its PUSH_ACK too. Two uplinks can have one datagram. */
+static void test_delays_datagrams(void)
+{
+    msg.packets[0] = make_packet(DLS_LORAWAN_CONF_UP, DEVICE, 1);
+    msg.packets[1] = make_packet(DLS_LORAWAN_CONF_UP, OTHER_DEVICE, 1);
+    msg.n_packets = 2;
+    send_message(0, DLS_PUSH_DATA, 1);
+    msg.n_packets = 0;
+    send_message(100, DLS_PUSH_DATA, 1); /* only a report */
+    push_ack(500, 1);
+    expect_no_round_trip(0);
+    push_ack(600, 1);
+    expect_round_trip(0, 600);
+    expect_round_trip(1, 600);
+}
+
+/* The first order in the capture, for RX1 or for RX2, also if it does not count. */
+static void test_delays_first_order(void)
+{
+    uplink(0, DEVICE, 100);
+    uplink(10, OTHER_DEVICE, 100);
+    uplink(20, OTHER_DEVICE + 1, 100);
+    order(30, OTHER_DEVICE, 100 + 2 * S, 1);
+    order(40, DEVICE, 100 + S, 2);
+    order(50, DEVICE, 100 + S, 3);
+    order(60, OTHER_DEVICE, 100 + S, 4);
+    finish_at(10 * S);
+    TEST_ASSERT_EQUAL_UINT32(1, linker.uplinks[0].first_order);
+    TEST_ASSERT_EQUAL_UINT32(2, linker.uplinks[0].order[DLS_WINDOW_RX1]);
+    TEST_ASSERT_EQUAL_UINT32(0, linker.uplinks[1].first_order);
+    TEST_ASSERT_EQUAL_UINT32(DLS_NO_INDEX, linker.uplinks[2].first_order);
+}
+
+/* The reports, in the order of the capture. A PUSH_DATA without "stat" is not a report. */
+static void test_stat_reports(void)
+{
+    uplink(0, DEVICE, 100);
+    msg.has_stat = true;
+    msg.has_txnb = true;
+    msg.txnb = UINT32_MAX;
+    gateway_byte = 2;
+    uplink(10, DEVICE, 100); /* together with a packet */
+    msg.has_txnb = false;
+    msg.txnb = 0;
+    msg.n_packets = 0;
+    gateway_byte = 1;
+    send_message(20, DLS_PUSH_DATA, 0);
+    TEST_ASSERT_EQUAL_size_t(2, linker.n_reports);
+    TEST_ASSERT_EQUAL_INT64(10, linker.reports[0].time_us);
+    TEST_ASSERT_EQUAL_HEX8(2, linker.reports[0].gateway[7]);
+    TEST_ASSERT_TRUE(linker.reports[0].has_txnb);
+    TEST_ASSERT_EQUAL_UINT32(UINT32_MAX, linker.reports[0].txnb);
+    TEST_ASSERT_EQUAL_INT64(20, linker.reports[1].time_us);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY("\xD1\x5C\0\0\0\0\0\x01", linker.reports[1].gateway, 8);
+    TEST_ASSERT_FALSE(linker.reports[1].has_txnb);
+    msg.has_stat = false;
+}
+
+/* The answer gives its time and its gateway to the order. */
+static void test_stat_answer(void)
+{
+    order(10, DEVICE, 100, 1);
+    gateway_byte = 3;
+    answer(25, 1, DLS_TX_ACCEPTED);
+    expect_answer(0, DLS_TX_ACCEPTED);
+    TEST_ASSERT_EQUAL_INT64(25, linker.orders[0].answer_us);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY("\xD1\x5C\0\0\0\0\0\x03", linker.orders[0].answer_gateway, 8);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -982,5 +1165,14 @@ int main(void)
     RUN_TEST(test_busy_two_gateways);
     RUN_TEST(test_busy_other_orders);
     RUN_TEST(test_busy_same_uplink);
+    RUN_TEST(test_delays_round_trip);
+    RUN_TEST(test_delays_same_token);
+    RUN_TEST(test_delays_limit_10s);
+    RUN_TEST(test_delays_clock_goes_back);
+    RUN_TEST(test_delays_addresses);
+    RUN_TEST(test_delays_datagrams);
+    RUN_TEST(test_delays_first_order);
+    RUN_TEST(test_stat_reports);
+    RUN_TEST(test_stat_answer);
     return UNITY_END();
 }

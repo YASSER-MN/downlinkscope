@@ -1,7 +1,7 @@
 /*
- * link.c - link each order to its uplink and each answer to its order.
+ * link.c - link each order to its uplink, and each answer to its order or PUSH_DATA.
  *
- * The two searches go backward from the newest element. An element can be
+ * The searches go backward from the newest element. An element can be
  * skipped, but the search can stop only if all the older elements are too old:
  * the time can go back in a capture, so newest_us and not time_us decides.
  */
@@ -42,6 +42,81 @@ static int64_t larger(int64_t a, int64_t b)
     return a > b ? a : b;
 }
 
+/* --- Addresses ---------------------------------------------------------- */
+
+static struct dls_path path_of(const struct dls_datagram *datagram, bool to_server)
+{
+    struct dls_path path = {.ip_version = datagram->ip_version,
+                            .server_port = to_server ? datagram->dst_port : datagram->src_port,
+                            .gateway_port = to_server ? datagram->src_port : datagram->dst_port};
+    memcpy(path.server, to_server ? datagram->dst : datagram->src, sizeof path.server);
+    memcpy(path.gateway, to_server ? datagram->src : datagram->dst, sizeof path.gateway);
+    return path;
+}
+
+static bool same_path(const struct dls_path *a, const struct dls_path *b)
+{
+    size_t len = a->ip_version == 6 ? 16 : 4;
+    return a->ip_version == b->ip_version && a->server_port == b->server_port &&
+           a->gateway_port == b->gateway_port && memcmp(a->server, b->server, len) == 0 &&
+           memcmp(a->gateway, b->gateway, len) == 0;
+}
+
+/* --- Datagrams of the gateway ------------------------------------------- */
+
+static bool add_push(struct dls_linker *linker, int64_t time_us,
+                     const struct dls_datagram *datagram, const struct dls_semtech_msg *msg)
+{
+    struct dls_push *pushes =
+        reserve(linker->pushes, linker->n_pushes, &linker->max_pushes, sizeof *linker->pushes);
+    if (pushes == NULL) {
+        return false;
+    }
+    linker->pushes = pushes;
+    size_t n = linker->n_pushes++;
+    pushes[n] = (struct dls_push){
+        .time_us = time_us,
+        .newest_us = n > 0 ? larger(pushes[n - 1].newest_us, time_us) : time_us,
+        .path = path_of(datagram, true),
+    };
+    memcpy(pushes[n].token, msg->token, sizeof pushes[n].token);
+    return true;
+}
+
+/* A PUSH_ACK answers the last PUSH_DATA that waits for it. */
+static void add_push_ack(struct dls_linker *linker, int64_t time_us,
+                         const struct dls_datagram *datagram, const struct dls_semtech_msg *msg)
+{
+    struct dls_path path = path_of(datagram, false);
+    for (size_t i = linker->n_pushes; i-- > 0;) {
+        struct dls_push *push = &linker->pushes[i];
+        if (time_us - push->newest_us > MAX_ANSWER_AGE_US) {
+            return;
+        }
+        if (!push->answered && memcmp(push->token, msg->token, sizeof push->token) == 0 &&
+            time_us - push->time_us <= MAX_ANSWER_AGE_US && same_path(&push->path, &path)) {
+            push->answered = true;
+            push->answer_us = time_us;
+            return;
+        }
+    }
+}
+
+static bool add_report(struct dls_linker *linker, int64_t time_us,
+                       const struct dls_semtech_msg *msg)
+{
+    struct dls_report *reports =
+        reserve(linker->reports, linker->n_reports, &linker->max_reports, sizeof *linker->reports);
+    if (reports == NULL) {
+        return false;
+    }
+    linker->reports = reports;
+    struct dls_report *report = &reports[linker->n_reports++];
+    *report = (struct dls_report){.time_us = time_us, .has_txnb = msg->has_txnb, .txnb = msg->txnb};
+    memcpy(report->gateway, msg->eui, sizeof report->gateway);
+    return true;
+}
+
 /* --- Uplinks ------------------------------------------------------------ */
 
 static bool decode_frame(const struct dls_packet *packet, struct dls_lorawan_frame *frame)
@@ -50,6 +125,7 @@ static bool decode_frame(const struct dls_packet *packet, struct dls_lorawan_fra
            dls_lorawan_decode(packet->payload, packet->payload_len, frame) == DLS_LORAWAN_OK;
 }
 
+/* A packet of the last PUSH_DATA. */
 static bool add_uplink(struct dls_linker *linker, int64_t time_us, const uint8_t *gateway,
                        const struct dls_packet *packet)
 {
@@ -83,6 +159,8 @@ static bool add_uplink(struct dls_linker *linker, int64_t time_us, const uint8_t
         .size = packet->size,
         .f_cnt = frame.f_cnt,
         .confirmed = frame.type == DLS_LORAWAN_CONF_UP,
+        .push = (uint32_t)linker->n_pushes - 1,
+        .first_order = DLS_NO_INDEX,
         .class = DLS_CLASS_NO_ORDER,
         .order = {DLS_NO_INDEX, DLS_NO_INDEX},
     };
@@ -92,20 +170,15 @@ static bool add_uplink(struct dls_linker *linker, int64_t time_us, const uint8_t
 
 /* --- Orders ------------------------------------------------------------- */
 
-static int64_t lead_of(const struct dls_linker *linker, enum dls_window window)
-{
-    return (int64_t)linker->rx1_delay_us + (window == DLS_WINDOW_RX2 ? DLS_US_PER_S : 0);
-}
-
 /* The window that this counter value opens after the uplink, or DLS_WINDOW_COUNT. */
 static enum dls_window find_window(const struct dls_linker *linker, uint32_t order_tmst,
                                    uint32_t uplink_tmst)
 {
     int64_t lead = dls_tmst_diff(order_tmst, uplink_tmst);
-    if (lead == lead_of(linker, DLS_WINDOW_RX1)) {
+    if (lead == dls_window_lead(linker, DLS_WINDOW_RX1)) {
         return DLS_WINDOW_RX1;
     }
-    return lead == lead_of(linker, DLS_WINDOW_RX2) ? DLS_WINDOW_RX2 : DLS_WINDOW_COUNT;
+    return lead == dls_window_lead(linker, DLS_WINDOW_RX2) ? DLS_WINDOW_RX2 : DLS_WINDOW_COUNT;
 }
 
 /* An order that can have an uplink: a data frame that goes down at a known counter value. */
@@ -155,32 +228,20 @@ static bool add_order(struct dls_linker *linker, int64_t time_us,
         .time_us = time_us,
         .newest_us = n > 0 ? larger(orders[n - 1].newest_us, time_us) : time_us,
         .uplink = DLS_NO_INDEX,
-        .ip_version = datagram->ip_version,
-        .server_port = datagram->src_port,
-        .gateway_port = datagram->dst_port,
+        .path = path_of(datagram, false),
         .airtime_us = dls_airtime_us(&msg->packets[0]),
     };
-    memcpy(order->server, datagram->src, sizeof order->server);
-    memcpy(order->gateway, datagram->dst, sizeof order->gateway);
     memcpy(order->token, msg->token, sizeof order->token);
     find_uplink(linker, &msg->packets[0], order);
     if (order->uplink == DLS_NO_INDEX) {
         linker->orders_without_uplink++;
+    } else if (linker->uplinks[order->uplink].first_order == DLS_NO_INDEX) {
+        linker->uplinks[order->uplink].first_order = (uint32_t)n;
     }
     return true;
 }
 
 /* --- Answers ------------------------------------------------------------ */
-
-/* The answer goes between the same two addresses as the order, in the other direction. */
-static bool same_addresses(const struct dls_order *order, const struct dls_datagram *answer)
-{
-    size_t len = order->ip_version == 6 ? 16 : 4;
-    return order->ip_version == answer->ip_version && order->server_port == answer->dst_port &&
-           order->gateway_port == answer->src_port &&
-           memcmp(order->server, answer->dst, len) == 0 &&
-           memcmp(order->gateway, answer->src, len) == 0;
-}
 
 /*
  * The oldest order that waits for this answer, or DLS_NO_INDEX. An answer closes
@@ -190,13 +251,14 @@ static bool same_addresses(const struct dls_order *order, const struct dls_datag
 static size_t find_order(const struct dls_linker *linker, int64_t time_us,
                          const struct dls_datagram *datagram, const uint8_t *token)
 {
+    struct dls_path path = path_of(datagram, true);
     size_t found = DLS_NO_INDEX;
     for (size_t i = linker->n_orders; i-- > 0;) {
         const struct dls_order *order = &linker->orders[i];
         if (time_us - order->newest_us > MAX_ANSWER_AGE_US) {
             break;
         }
-        if (!same_addresses(order, datagram)) {
+        if (!same_path(&order->path, &path)) {
             continue;
         }
         if (order->answered) {
@@ -223,6 +285,8 @@ static void add_answer(struct dls_linker *linker, int64_t time_us,
     order->result = msg->tx_result;
     order->warning = msg->tx_warning;
     memcpy(order->text, msg->tx_error, sizeof order->text);
+    order->answer_us = time_us;
+    memcpy(order->answer_gateway, msg->eui, sizeof order->answer_gateway);
 }
 
 /* --- Interface ---------------------------------------------------------- */
@@ -247,11 +311,34 @@ bool dls_linker_message(struct dls_linker *linker, int64_t time_us,
     if (msg->type == DLS_PULL_RESP) {
         return add_order(linker, time_us, datagram, msg);
     }
-    bool success = true;
+    if (msg->type == DLS_PUSH_ACK) {
+        add_push_ack(linker, time_us, datagram, msg);
+        return true;
+    }
+    if (msg->type != DLS_PUSH_DATA) {
+        return true;
+    }
+    bool success = add_push(linker, time_us, datagram, msg) &&
+                   (!msg->has_stat || add_report(linker, time_us, msg));
     for (size_t i = 0; success && i < msg->n_packets; i++) {
         success = add_uplink(linker, time_us, msg->eui, &msg->packets[i]);
     }
     return success;
+}
+
+int64_t dls_window_lead(const struct dls_linker *linker, enum dls_window window)
+{
+    return (int64_t)linker->rx1_delay_us + (window == DLS_WINDOW_RX2 ? DLS_US_PER_S : 0);
+}
+
+bool dls_uplink_round_trip(const struct dls_linker *linker, const struct dls_uplink *uplink,
+                           int64_t *round_trip_us)
+{
+    const struct dls_push *push = &linker->pushes[uplink->push];
+    if (push->answered) {
+        *round_trip_us = push->answer_us - push->time_us;
+    }
+    return push->answered;
 }
 
 bool dls_order_accepted(const struct dls_order *order)
@@ -266,7 +353,8 @@ int64_t dls_order_arrival(const struct dls_linker *linker, const struct dls_orde
 
 int64_t dls_order_margin(const struct dls_linker *linker, const struct dls_order *order)
 {
-    return lead_of(linker, order->window) - linker->lead_time_us - dls_order_arrival(linker, order);
+    return dls_window_lead(linker, order->window) - linker->lead_time_us -
+           dls_order_arrival(linker, order);
 }
 
 /* For each window: the first accepted order, else the last order. */
@@ -302,8 +390,8 @@ static void classify(const struct dls_linker *linker, struct dls_uplink *uplink)
         uplink->class = rx1 != NULL || rx2 != NULL ? DLS_CLASS_LOST : DLS_CLASS_NO_ORDER;
         /* This order is not accepted, so an answer is a refusal. */
         bool rx2_refused = rx2 != NULL && rx2->answered;
-        uplink->open =
-            !rx2_refused && linker->last_us - uplink->time_us < lead_of(linker, DLS_WINDOW_RX2);
+        uplink->open = !rx2_refused &&
+                       linker->last_us - uplink->time_us < dls_window_lead(linker, DLS_WINDOW_RX2);
     }
 }
 
@@ -338,7 +426,7 @@ static size_t list_transmissions(const struct dls_linker *linker, struct transmi
         uint32_t order = uplink->order[window];
         if (order != DLS_NO_INDEX && dls_order_accepted(&linker->orders[order])) {
             list[count] = (struct transmission){
-                .start_us = uplink->time_us + lead_of(linker, window), .order = order};
+                .start_us = uplink->time_us + dls_window_lead(linker, window), .order = order};
             memcpy(list[count].gateway, uplink->gateway, sizeof list[count].gateway);
             count++;
         }
@@ -390,5 +478,7 @@ void dls_linker_free(struct dls_linker *linker)
 {
     free(linker->uplinks);
     free(linker->orders);
+    free(linker->pushes);
+    free(linker->reports);
     *linker = (struct dls_linker){0};
 }
