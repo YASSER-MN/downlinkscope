@@ -1,0 +1,39 @@
+# Changelog
+
+What changed for the user of `downlinkscope`, and in the results. The history of the code is in
+`git log`, and the state of the project in `docs/STATUS.md`. The versions follow
+[Semantic Versioning](https://semver.org).
+
+## Unreleased
+
+No version is published yet. The program says 0.1.0. Version 1.0.0 comes with the results of all
+the experiments.
+
+### Program
+
+- `-r FILE` reads a capture file, and `-i NAME` captures on an interface until SIGINT or SIGTERM.
+  `-w FILE` stores the packets of a live capture. A stop loses no packet.
+- `-v` writes one line for each radio packet and each message of the Semtech protocol. A malformed
+  datagram is counted and reported, and it never stops the program.
+- `-o FILE` writes a CSV file: for each uplink its class (`RX1`, `RX2`, `LOST`, `NO_ORDER`), the
+  arrival and the margin of each order, the answers of the gateway, and if the radio was busy.
+- `-s` writes the indicators: rates of the classes, answers of the gateway, margins.
+- `-R` and `-m` give the delay of the window RX1 and the time that the gateway needs.
+- `-d` writes the round trip of the link and the time of the server, for each gateway, and the
+  longest round trip that is possible for each window.
+- A frame that several gateways receive counts one time. The other lines have the class `COPY`.
+- `-s` compares the orders that a gateway accepted with the packets that it transmitted (`txnb`).
+
+### Test bench
+
+- Network with delay and loss (`tc netem`), ChirpStack 4 in Docker, simulated gateways and devices.
+  The original queue of the Semtech gateway decides if an order is accepted.
+- Campaigns with checks after each run, predictions that are published before the measurement, and
+  `make reproduce`, which makes the analysis and the figures again from the stored data.
+- A diagnosis of the link to the server (`bench/diagnose.py`).
+- The Things Stack 3.37.0 as a second server. It is not used on the bench yet.
+
+### Results
+
+- Experiment E1: 230 runs. The limits for the delay are 307.6 ms for RX1 (predicted 307.2 ms) and
+  402.8 ms for RX2 (predicted 403.0 ms).

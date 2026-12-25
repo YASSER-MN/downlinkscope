@@ -119,6 +119,7 @@ live_tests() {
     refuse 1 "same file" -i lo -w "${work}/keep" -o "${work}/keep"
     [[ $(cat "${work}/keep") == "old" ]] || die "a wrong -o empties the file of -w"
     refuse 1 "same file" -i lo -w "${work}/new" -o "${work}/./new"
+    refuse 1 "${work}/absent/file: No such file" -i lo -w "${work}/absent/file" -o "${work}/unused.csv"
 
     # The CSV file of a live capture is equal to the one of its own file (T8).
     start -w "${work}/live.pcap" -o "${work}/live.csv" -s >"${work}/out"
@@ -130,6 +131,16 @@ live_tests() {
     run 0 -r "${work}/live.pcap" -o "${work}/file.csv" -s
     cmp "${work}/live.csv" "${work}/file.csv" || die "-i and -r give different CSV files"
     cmp "${work}/live.txt" "${work}/out" || die "-i and -r give different indicators"
+
+    # The long options are the same. The last interface counts.
+    start --interface absent0 --interface lo --write "${work}/long.pcap" --verbose >"${work}/out"
+    replay
+    kill -s INT "${pid}"
+    finish 0 "--interface --write"
+    mv "${work}/out" "${work}/long.txt"
+    [[ $(wc -l <"${work}/long.txt") -eq 66 ]] || die "--interface --write: $(wc -l <"${work}/long.txt") lines, expected 66"
+    run 0 -r "${work}/long.pcap" -v
+    cmp "${work}/long.txt" "${work}/out" || die "--write: its file gives another output"
 
     # A stop without traffic.
     start -v >"${work}/out"
@@ -261,7 +272,9 @@ fi
 
 # Wrong options.
 refuse 2 "one source" -r "${good}" -i lo
+refuse 2 "one source" --read "${good}" --interface lo
 refuse 2 "-w" -r "${good}" -w "${work}/copy"
+refuse 2 "-w" --read "${good}" --write "${work}/copy"
 refuse 2 "source" -w "${work}/copy"
 refuse 2 "option" -i
 refuse 2 "source"
@@ -276,6 +289,9 @@ run 0 --help
 grep -q -- "--read" "${work}/out" || die "--help does not explain --read"
 run 0 -V
 grep -q "^downlinkscope [0-9]" "${work}/out" || die "-V: $(cat "${work}/out")"
+mv "${work}/out" "${work}/version"
+run 0 --version
+cmp "${work}/version" "${work}/out" || die "--version: $(cat "${work}/out")"
 
 # Files that are not a capture.
 refuse 1 "${work}/absent: No such file" -r "${work}/absent"

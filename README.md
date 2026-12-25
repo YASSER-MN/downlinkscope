@@ -41,6 +41,7 @@ make test       # unit tests, then tests of the program: reference captures, liv
 make asan       # the same tests with AddressSanitizer and UndefinedBehaviorSanitizer
 make lint       # clang-format check, cppcheck, clang-tidy, shellcheck, passive program
 make verify     # all of the above, the gate of each finished step
+make coverage   # the lines and branches of the C code that the tests reach
 make help       # list all targets
 ```
 
@@ -188,8 +189,10 @@ include/dls/    public headers
 tests/unit/     unit tests (Unity)
 tests/cli.sh    test of the program from outside: options, files, stop signals
 tests/golden/   reference captures and a second reader
+tests/coverage.py  table of the coverage, for make coverage
 bench/          test bench: network, ChirpStack, provisioning (bench/README.md)
 docs/           specification (spec/SPEC.md), status (STATUS.md), lab notebook (JOURNAL.md)
+CHANGELOG.md    what changed for the user of the program
 third_party/    vendored code, each folder with its licence and version
 .github/        continuous integration
 ```
