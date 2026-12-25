@@ -2,7 +2,7 @@
 """figures.py - the figures of the report, from data/*/points.csv, limits.csv, runs.csv, causes.csv and data/prediction-*.csv.
 
 Usage: figures.py [NAME...] [--data data] [--output figures]
-NAME: delay, limits, causes, loss, load, settings, gateways. Without a name: each figure that has its data.
+NAME: delay, limits, causes, loss, load, settings, gateways, servers. Without a name: each figure that has its data.
 The text of the figures is French, like the report. Lines and bands are the published
 predictions, points are measurements. A bar goes from the lowest to the highest of the five runs.
 
@@ -81,7 +81,7 @@ def add_key(ax, **place):
     """What a line and a point are, the same in each figure."""
     ax.plot([], [], color=SECOND, label="prédiction publiée")
     ax.plot([], [], "o", ms=4.6, color=SECOND, label="mesure")
-    ax.legend(frameon=False, ncols=2, handlelength=1.5, columnspacing=1.2, borderaxespad=0, fontsize=7.5, **place)
+    ax.legend(**{"ncols": 2} | place, frameon=False, handlelength=1.5, columnspacing=1.2, borderaxespad=0, fontsize=7.5)
 
 
 def percent_axis(ax, label=""):
@@ -351,7 +351,60 @@ def gateways(data: pathlib.Path):
     return figure
 
 
-FIGURES = {"delay": delay, "limits": limits, "causes": causes, "loss": loss, "load": load, "settings": settings, "gateways": gateways}
+def servers(data: pathlib.Path):
+    """The same slow link with two servers (E1 above E17). With the data of E19: the second server, official and with one
+    line changed. Dark: lost, although RX2 was possible."""
+    titles = {
+        "e1": "ChirpStack 4.20.1 : RX1, puis RX2 après un refus",
+        "e17": "The Things Stack 3.37.0 : une seule fenêtre, choisie avec l'aller-retour",
+        "e19": "La même version avec une ligne changée : l'aller-retour entier",
+    }
+    names = ("e17", "e19") if (data / "e19/points.csv").exists() else ("e1", "e17")
+    figure, axes = plt.subplots(2, 1, figsize=(WIDTH, 4.5), sharex=True, layout="constrained")
+    for ax, name, letter in zip(axes, names, "ab", strict=True):
+        x, rx1 = curve(data, name, "rx1_pct")
+        total = [a + b for a, b in zip(rx1, curve(data, name, "rx2_pct")[1], strict=True)]
+        ax.fill_between(x, 0, rx1, color=BLUE, alpha=0.16, lw=0)
+        ax.fill_between(x, rx1, total, color=ORANGE, alpha=0.16, lw=0)
+        if name != "e1":
+            avoidable = curve(data, name, "lost_rx2_possible_pct")[1]
+            ax.fill_between(x, total, [a + b for a, b in zip(total, avoidable, strict=True)], color=TEXT, alpha=0.3, lw=0)
+            ax.axvline(SATELLITE_MS, color=SECOND, lw=0.9, ls=(0, (3, 3)), zorder=2)
+        for quantities, line, color in ((("RX1", "RX2"), total, ORANGE), (("RX1",), rx1, BLUE)):
+            ax.plot(x, line, color=color, zorder=3)
+            tables = [points(data, name, quantity) for quantity in quantities]
+            rows = [{"delay_ms": same[0]["delay_ms"], "mean_pct": sum(row["mean_pct"] for row in same)} for same in zip(*tables, strict=True)]
+            rows = [row for row in rows if name != "e1" or row["delay_ms"] % 50 == 0]
+            measured(ax, [row["delay_ms"] for row in rows], rows, color)
+        if name == "e19":
+            for place, text in ((105, "acceptés en RX1"), (500, "acceptés en RX2"), (885, "aucun ordre")):
+                ax.text(place, 50, text, ha="center", va="center")
+        else:
+            limits = [float(row["limit_ms"]) for row in read(data / name / "limits.csv")]  # from the shortest delay to the longest
+            for value in limits:
+                ax.annotate(f"{french(value)}\u00a0ms", (value, 50), xytext=(6, 0), textcoords="offset points", va="center",
+                            fontweight="bold", bbox={"fc": WHITE, "ec": "none", "pad": 1, "alpha": 0.8}, zorder=6)  # fmt: skip
+            ax.text(limits[0] * 0.42, 50, "acceptés en RX1", ha="center", va="center")
+            ax.text((limits[-1] + 1000) / 2 + 25, 25, "perdus", ha="center", va="center")
+        if name == "e17":
+            ax.text(660, 25, "acceptés\nen RX2", ha="center", va="center")
+            ax.text(387, 78, "perdus : RX2\nétait possible", ha="center", va="center", bbox={"fc": WHITE, "ec": "none", "pad": 1.5, "alpha": 0.8}, zorder=6)
+            ax.text(SATELLITE_MS - 6, 22, "satellite\n(Stiri et al.)", rotation=90, ha="right", va="center", fontsize=7, linespacing=1.1)
+        elif name == "e1":
+            ax.text(sum(limits) / 2 + 14, 80, "RX2", ha="center", va="center")
+        ax.set_title(f"{letter}) {titles[name]}")
+        percent_axis(ax, "part des messages")
+        ax.set_xlim(0, 1000)
+    if names[0] == "e17":  # the free place is narrow
+        add_key(axes[0], loc="center right", bbox_to_anchor=(1, 0.8), ncols=1)
+    else:
+        add_key(axes[0], loc="center right", bbox_to_anchor=(1, 0.62))
+    axes[1].set_xticks(range(0, 1001, 100), [french(value) for value in range(0, 1001, 100)])
+    axes[1].set_xlabel("délai de la liaison dans un sens, en ms")
+    return figure
+
+
+FIGURES = {"delay": delay, "limits": limits, "causes": causes, "loss": loss, "load": load, "settings": settings, "gateways": gateways, "servers": servers}
 
 
 def main() -> int:

@@ -56,7 +56,7 @@ from measures import (
 )
 
 SENT, RECEIVED = "sent", "received"
-SECOND = "tts"  # RUN.json has this value in "server" for The Things Stack
+SECOND = ("tts", "tts-full-rtt")  # RUN.json has one of these values in "server" for The Things Stack
 # TxAckStatus of the ChirpStack API, with the texts of the tool. 0 is IGNORED: the
 # bridge did not send this order. The tool writes NONE for an accepted order.
 STATUSES = [
@@ -492,7 +492,7 @@ def check_run(base: pathlib.Path, program: pathlib.Path) -> tuple[dict, dict[str
         return base.with_name(base.name + suffix)
 
     env = json.loads(file(".json").read_text(encoding="utf-8"))
-    has_events = env.get("server") != SECOND  # the second server has no MQTT here: the gateway and the tool are the two sources
+    has_events = env.get("server") not in SECOND  # the second server has no MQTT here: the gateway and the tool are the two sources
     gateway, tool = read_csv(file(".gateway.csv")), read_csv(file(".tool.csv"))
     verbose = subprocess.run([program, "-v", "-r", file(".pcap")], check=True, capture_output=True, text=True)
     events_text = file(".events.txt").read_text(encoding="ascii") if has_events else None

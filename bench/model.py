@@ -52,6 +52,8 @@ A = 2 d + e of the gateway, and it chooses one window. There is no second order 
   no order  else
   lost      if the gateway does not accept the order
 
+With --full-rtt, the server has one line changed (experiment E19): A in the place of A / 2. The gateway is the same.
+
 The interval is that of a campaign, as above. In each simulated campaign all the values of p also move together,
 by -5 to +5 ms. The last column: the uplinks that are lost, and an order for RX2 was possible.
 """
@@ -97,6 +99,7 @@ class Times:
     choice: str = ""  # of the gateway: one of SLOW_PART
     jitter: int = 0  # standard deviation of the delay of each datagram
     bridge_on_gateway: bool = False
+    full_rtt: bool = False  # the second server compares with the complete round trip
 
 
 class Measured:
@@ -246,7 +249,7 @@ def second_shares(ordered: list[int], delay: int, times: Times) -> tuple[int, in
     and the part of the lost ones that had time for RX2."""
     network = 2 * delay + times.e
     # The largest p for each condition. The time is whole microseconds, so "less than" is 1 us less.
-    server = (2 * (times.rx1_delay - SECOND_MARGIN_US) - network) // 2
+    server = (2 * (times.rx1_delay - SECOND_MARGIN_US) - (2 if times.full_rtt else 1) * network) // 2
     gateway = times.rx1_delay - network - times.k - times.lead_time - 1
     limits = (server, server + US_PER_S, gateway, gateway + US_PER_S)
     chosen, any_order, in_rx1, in_rx2 = (bisect.bisect_right(ordered, value) for value in limits)
@@ -347,11 +350,14 @@ def main() -> int:
     parser.add_argument("--delay-down", metavar="MS", help="delay from the server to the gateway (default: the same)")
     parser.add_argument("--jitter", metavar="MS", help="standard deviation of the delay of each datagram")
     parser.add_argument("--bridge", choices=("gateway",), help="the bridge runs on the gateway, not next to the server")
-    parser.add_argument("--server", choices=(SECOND,), help="The Things Stack, and not ChirpStack. Only with -m, -R, --delays, --e and --k")
+    parser.add_argument("--server", choices=(SECOND,), help="The Things Stack, and not ChirpStack. Only with -m, -R, --delays, --e, --k and --full-rtt")
+    parser.add_argument("--full-rtt", action="store_true", help="only with --server: the server with one line changed (E19)")
     args = parser.parse_args()
+    if args.full_rtt and not args.server:
+        parser.error("--full-rtt: only with --server")
     if args.server and (args.rx_window, args.p_shift, args.p2, args.second_delay, args.choice, args.delay_down, args.jitter, args.bridge) \
             != (0, "0", None, None, None, None, None, None):  # fmt: skip
-        parser.error("--server: only with -m, -R, --delays, --e and --k")
+        parser.error("--server: only with -m, -R, --delays, --e, --k and --full-rtt")
     if (args.second_delay is None) != (args.choice in (None, "alone")):
         parser.error("--second-delay and --choice slow|random|priority belong together")
 
@@ -376,6 +382,7 @@ def main() -> int:
             choice=args.choice or "",
             jitter=to_us(args.jitter or "0"),
             bridge_on_gateway=args.bridge is not None,
+            full_rtt=args.full_rtt,
         )
         delays = delays_us(args.delays)
         if args.server:

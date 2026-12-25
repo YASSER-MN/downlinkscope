@@ -42,7 +42,8 @@ FORGET_S = 125
 # The median of p of a run with the default settings. The runs of e0 and e1: 325.8 to 355.3 ms.
 P_RANGE_MS = (300, 400)
 # The second server. What a run needs in these columns, because no program changes these settings there.
-SECOND = "tts"
+# Its names in a list, and the command of bench/tts.sh that starts it. The second one has one line changed.
+SECOND = {"tts": "up", "tts-full-rtt": "up-full-rtt"}
 SECOND_SETTINGS = {"region_delay_s": "1", "dedup_ms": "200", "rx2_sf": "9", "rx_window": "0", "fcnt_check": "", "priority": "",
                    "second_delay_ms": "", "bridge": ""}  # fmt: skip
 SECOND_DEVICES = 8
@@ -191,10 +192,11 @@ class Server:
 class SecondServer:
     """The Things Stack, with the same functions as Server. It listens on the address of ChirpStack, so only one of
     the two can run. It keeps the last 20 round trips of a gateway for 3 minutes, also those of the run before,
-    and it chooses the window with them. So each attempt has a new gateway."""
+    and it chooses the window with them. So each attempt has a new gateway. name: one of SECOND."""
 
-    def __init__(self, path: pathlib.Path, execute: Callable[[Step], None] | None = None) -> None:
+    def __init__(self, path: pathlib.Path, name: str, execute: Callable[[Step], None] | None = None) -> None:
         self.path = path  # the note about the settings of ChirpStack
+        self.name = name
         self.execute = execute or (lambda step: run_step(step, path.with_name("server.log")))
         self.is_used = False
         self.is_ready = False
@@ -211,7 +213,7 @@ class SecondServer:
         """A new process, which knows no gateway, then 10 uplinks that do not count."""
         self.path.parent.mkdir(exist_ok=True)
         self.path.write_text("{}\n", encoding="ascii")  # ChirpStack stops: its settings are not known
-        for command in (["bench/tts.sh", "down"], ["bench/bench.sh", "down"], ["bench/tts.sh", "up"]):
+        for command in (["bench/tts.sh", "down"], ["bench/bench.sh", "down"], ["bench/tts.sh", SECOND[self.name]]):
             self.execute(({}, command))
         self.attempts = 0
         self.new_gateway(rx1_delay)
@@ -241,14 +243,14 @@ class SecondServer:
 
 
 def server_of(runs: list[dict]) -> str:
-    """The server of a list: SECOND, or empty for ChirpStack. A wrong list is an error before the first run."""
+    """The server of a list: one of SECOND, or empty for ChirpStack. A wrong list is an error before the first run."""
     names = {run["server"] for run in runs}
     if len(names) != 1:
         raise ValueError(f"one server for all the runs of a list, and not {len(names)}")
     name = names.pop()
-    if name not in ("", SECOND):
+    if name and name not in SECOND:
         raise ValueError(f"unknown server: {name}")
-    for run in runs if name == SECOND else []:
+    for run in runs if name else []:
         for column, value in SECOND_SETTINGS.items():
             if run[column] != value:
                 raise ValueError(f"{run['run']}: {column} is '{run[column]}', and this server only has '{value}'")
@@ -321,7 +323,7 @@ def wrong_settings(run: dict, packets: list[dict], commands_of_server: list[tupl
     the capture alone cannot show each setting: ChirpStack gives all the windows to MQTT at once. The second
     server has no MQTT here, and it chooses one window for each uplink."""
     rx1, rx2 = (int(run["rx1_delay_s"]), RX1_SF), (int(run["rx1_delay_s"]) + 1, int(run["rx2_sf"]))
-    if run.get("server", "") == SECOND:
+    if run.get("server", "") in SECOND:
         several = sum(len(orders) > 1 for orders in orders_of_uplinks(packets))
         found = wrong_orders(orders_of_capture(packets), (rx1, rx2))
         found += [f"setting: uplinks with two orders or more: {several}"] if several else []

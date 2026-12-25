@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 #
-# tts.sh - control of the second server of the bench, The Things Stack (experiment E17).
+# tts.sh - control of the second server of the bench, The Things Stack (experiments E17 and E19).
 #
 # Usage: bench/tts.sh <command>
 #   up        start the server (the bench network must exist: netns.sh up). The first
 #             start also makes the secrets, the database and the API key
+#   up-full-rtt   the same server with one line of its scheduler changed (tts/full-rtt.patch).
+#             The first start makes a changed copy of the program in tts/.build
 #   down      stop the containers and keep the data
 #   reset     stop the containers and DELETE the data and the API key
 #   status    show the containers
-#   versions  print the exact image digests in use
+#   versions  print the exact image digests in use, and the sha256 of the changed copy if it runs
 #
-# The two servers never run at the same time: both use UDP 1700 on the address of the
+# ChirpStack and this server never run at the same time: both use UDP 1700 on the address of the
 # bench. No command needs root rights. The user must be in the 'docker' group.
 
 set -euo pipefail
@@ -20,6 +22,9 @@ readonly BENCH_DIR
 readonly TTS_DIR="${BENCH_DIR}/tts"
 readonly ENV_FILE="${TTS_DIR}/.env"
 readonly API_KEY_FILE="${TTS_DIR}/.api_key"
+# The program in the image, and its changed copy (full-rtt.yml).
+readonly PROGRAM="/bin/ttn-lw-stack"
+readonly CHANGED="${TTS_DIR}/.build/ttn-lw-stack-full-rtt"
 readonly SERVER_IP="${DLS_SERVER_IP:-10.10.2.2}"
 export DLS_SERVER_IP="${SERVER_IP}"
 # Fixed address of the container (docker-compose.yml). The host publishes no TCP port.
@@ -35,8 +40,17 @@ die() {
     exit 1
 }
 
+# Empty: only docker-compose.yml, so the official program.
+COMPOSE_FILES=()
+
 compose() {
-    docker compose --project-directory "${TTS_DIR}" --env-file "${ENV_FILE}" "$@"
+    docker compose --project-directory "${TTS_DIR}" --env-file "${ENV_FILE}" "${COMPOSE_FILES[@]}" "$@"
+}
+
+# running [LABEL]: the container of the server, or nothing. LABEL: only if it has this label.
+running() {
+    docker ps --quiet --filter label=com.docker.compose.project=dls-tts --filter label=com.docker.compose.service=stack \
+        ${1:+--filter "label=$1"}
 }
 
 # database COMMAND...: a program that works on the database and then stops
@@ -90,14 +104,36 @@ ensure_database() {
     echo "API key stored in ${API_KEY_FILE} (mode 600, not in the repository)"
 }
 
-cmd_up() {
+# The changed copy. The official program stays in its image, without a change.
+ensure_changed() {
+    [[ ! -f ${CHANGED} ]] || return 0
+    local new="${CHANGED}.new" official="${CHANGED}.official" is_good=true
+    echo "first start of this variant: a changed copy of the program"
+    mkdir -p "${CHANGED%/*}"
+    compose run --rm --no-deps -T --entrypoint cat stack "${PROGRAM}" </dev/null >"${official}" &&
+        python3 "${TTS_DIR}/full_rtt.py" "${official}" "${new}" || is_good=false
+    rm -f "${official}"
+    ${is_good} || die "no changed copy: the program is not at ${PROGRAM} in the image, or it is another version"
+    mv "${new}" "${CHANGED}"
+}
+
+# start_server VARIANT: official or full-rtt
+start_server() {
     local other
     ip -4 -o addr show | grep -q -F " ${SERVER_IP}/" ||
         die "the address ${SERVER_IP} does not exist. Run 'sudo bench/netns.sh up' first."
     other="$(docker ps --quiet --filter label=com.docker.compose.project=dls)" || die "the Docker Engine does not answer"
     [[ -z ${other} ]] || die "ChirpStack runs, and it has the same address and port. Run 'bench/bench.sh down' first."
+    # compose would replace the container of the other variant without a word.
+    other=official
+    [[ -z "$(running dls.variant=full-rtt)" ]] || other=full-rtt
+    [[ -z "$(running)" || ${other} == "$1" ]] || die "the other variant of this server runs (${other}). Run 'bench/tts.sh down' first."
     ensure_env
     ensure_database
+    if [[ $1 == full-rtt ]]; then
+        ensure_changed
+        COMPOSE_FILES=(-f "${TTS_DIR}/docker-compose.yml" -f "${TTS_DIR}/full-rtt.yml")
+    fi
     compose up -d
     echo -n "waiting for the server"
     local i
@@ -149,15 +185,20 @@ cmd_versions() {
         digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "${image}")"
         echo "${image} ${digest}"
     done <<<"${images}"
+    if [[ -n "$(running dls.variant=full-rtt)" ]]; then
+        digest="$(sha256sum "${CHANGED}")"
+        echo "${CHANGED##*/} sha256:${digest%% *}"
+    fi
 }
 
 main() {
     [[ $# -eq 1 ]] || {
-        sed -n '3,15p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '3,17p' "$0" | sed 's/^# \{0,1\}//'
         exit 2
     }
     case "$1" in
-    up) cmd_up ;;
+    up) start_server official ;;
+    up-full-rtt) start_server full-rtt ;;
     down) cmd_down ;;
     reset) cmd_reset ;;
     status) cmd_status ;;

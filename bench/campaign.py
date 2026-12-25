@@ -135,7 +135,7 @@ def wrong_parameters(run: dict, tool: list[dict]) -> list[str]:
 
 def result_line(run: dict, env: dict, line: dict, tool: list[dict], tries: int, seen: dict[str, str]) -> dict:
     round_trip = round_trips_us(env)
-    p_window = 0 if run["server"] == settings.SECOND else 2 if run["rx_window"] == "2" else 1
+    p_window = 0 if run["server"] in settings.SECOND else 2 if run["rx_window"] == "2" else 1
 
     def margins(window: str) -> list[int]:
         return [to_us(row[f"{window}_margin_ms"]) for row in tool if row[f"{window}_margin_ms"]]
@@ -299,11 +299,11 @@ class Campaign:
 
 
 # The section of the specification with the prediction of a campaign, for those that wait for its publication.
-SECTIONS = dict.fromkeys(("e11", "e12", "e13", "e14", "e15", "e16"), 14) | {"e17": 15, "e18": 16}
+SECTIONS = dict.fromkeys(("e11", "e12", "e13", "e14", "e15", "e16"), 14) | {"e17": 15, "e18": 16, "e19": 17}
 
 
 def waits_for_publication(name: str, specification: pathlib.Path) -> bool:
-    """True for e11 to e18 if the section is missing, or has the word DATE in the place of its date. For the other
+    """True for e11 to e19 if the section is missing, or has the word DATE in the place of its date. For the other
     campaigns, the file is not read."""
     if name not in SECTIONS:
         return False
@@ -329,12 +329,12 @@ def main() -> int:
             raise ValueError("the predictions of this campaign are not published: "
                              f"section {SECTIONS[args.name]} of docs/spec/SPEC.md has no date")  # fmt: skip
         note = ROOT / "results/server.json"
-        is_second = settings.server_of(runs) == settings.SECOND
-        server = settings.SecondServer(note) if is_second else settings.Server(note, log_folder=f"results/{args.name}")
+        second = settings.server_of(runs)
+        server = settings.SecondServer(note, second) if second else settings.Server(note, log_folder=f"results/{args.name}")
 
         def prepare_and_measure(run: dict, folder: pathlib.Path) -> None:
             first = server.prepare(run)
-            added = {"gateway_eui": server.gateway_eui} if is_second else {"first_f_cnt": first} if first else {}
+            added = {"gateway_eui": server.gateway_eui} if second else {"first_f_cnt": first} if first else {}
             measure(run | added, folder)
 
         def check_and_forget(run: dict, folder: pathlib.Path, tries: int) -> tuple[dict, list[str]]:

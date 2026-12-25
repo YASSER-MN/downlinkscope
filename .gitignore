@@ -31,6 +31,8 @@ __pycache__/
 /bench/tts/.env
 /bench/tts/.api_key
 /bench/tts/devices.csv
+# The changed copy of the second server (bench/tts.sh up-full-rtt)
+/bench/tts/.build/
 
 # The emulator ELoRa and ns-3 (bench/elora.sh build)
 /bench/elora/.build/

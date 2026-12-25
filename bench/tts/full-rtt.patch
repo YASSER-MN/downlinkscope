@@ -1,0 +1,22 @@
+diff --git a/pkg/gatewayserver/scheduling/scheduler.go b/pkg/gatewayserver/scheduling/scheduler.go
+index b21d379..183ba90 100644
+--- a/pkg/gatewayserver/scheduling/scheduler.go
++++ b/pkg/gatewayserver/scheduling/scheduler.go
+@@ -320,7 +320,7 @@ func (s *Scheduler) ScheduleAt(ctx context.Context, opts Options) (res Emission,
+ 	var medianRTT *time.Duration
+ 	if opts.RTTs != nil {
+ 		if _, _, median, np, n := opts.RTTs.Stats(scheduleLateRTTPercentile, s.timeSource.Now()); n >= scheduleMinRTTCount {
+-			minScheduleTime = np/2 + QueueDelay
++			minScheduleTime = np + QueueDelay
+ 			medianRTT = &median
+ 		}
+ 	}
+@@ -403,7 +403,7 @@ func (s *Scheduler) ScheduleAnytime(ctx context.Context, opts Options) (res Emis
+ 	minScheduleTime := ScheduleTimeShort
+ 	if opts.RTTs != nil {
+ 		if _, _, _, np, n := opts.RTTs.Stats(scheduleLateRTTPercentile, s.timeSource.Now()); n >= scheduleMinRTTCount {
+-			minScheduleTime = np/2 + QueueDelay
++			minScheduleTime = np + QueueDelay
+ 		}
+ 	}
+ 	var starts ConcentratorTime

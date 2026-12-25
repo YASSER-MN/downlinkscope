@@ -1,0 +1,12 @@
+# The Things Stack with one line changed (experiment E19), as a second file after docker-compose.yml.
+#
+# full_rtt.py makes the copy from the program of the image. The image does not change. The label tells
+# bench/tts.sh which of the two variants runs. Start it with 'bench/tts.sh up-full-rtt'.
+
+services:
+  stack:
+    entrypoint: ["/bin/ttn-lw-stack", "-c", "/config/stack.yml"]
+    volumes:
+      - ./.build/ttn-lw-stack-full-rtt:/bin/ttn-lw-stack:ro
+    labels:
+      dls.variant: full-rtt

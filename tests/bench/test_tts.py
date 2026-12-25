@@ -7,6 +7,7 @@ server that keeps each request. Started by test_bench.py.
 
 import contextlib
 import csv
+import hashlib
 import http.server
 import importlib.util
 import io
@@ -42,7 +43,9 @@ arguments=" $* "
 case "${arguments}" in
 *" ps --quiet --filter label=com.docker.compose.project="*)
     [[ ! -e ${FAKE}/engine-fails ]] || exit 1
+    [[ ${arguments} != *"label=dls.variant=full-rtt "* || -e ${FAKE}/runs-full-rtt ]] || exit 0
     [[ ${arguments} != *"project=$(cat "${FAKE}/runs" 2>/dev/null) "* ]] || echo 0123456789ab ;;
+*" --entrypoint cat stack /bin/ttn-lw-stack "*) cat "${FAKE}/program" ;;
 *" is-db migrate "*) [[ ! -e ${FAKE}/migrate-fails ]] || { echo "no database" >&2; exit 1; } ;;
 *" create-user-api-key "*) echo "a line of the log" >&2; cat "${FAKE}/answer" ;;
 *" config --images "*) printf 'b:1@sha256:22\\na:1\\n' ;;
@@ -52,6 +55,71 @@ esac
 """
 IP = "#!/bin/bash\necho '3: srv0 inet 10.10.2.2/24 scope global'\n"
 CURL = "#!/bin/bash\nprintf '%s\\n' \"$@\" >>\"${FAKE}/curl\"\necho 200\n"
+
+
+def module_of(name, path):
+    specification = importlib.util.spec_from_file_location(name, ROOT / path)
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+    return module
+
+
+def official_program(first=1, second=1):
+    """Bytes with the instructions of the two places, by hand: "np / 2", then the addition of QueueDelay."""
+    at = bytes.fromhex("48 89 f9  48 c1 ef 3f  48 01 f9  48 d1 f9  48 03 0d")
+    anytime = bytes.fromhex("48 89 f9  48 c1 ef 3f  48 8d 14 39  48 d1 fa  48 03 15")
+    return b"\x7fELF" + b"begin" + at * first + bytes(range(256)) + anytime * second + b"end"
+
+
+class FullRoundTrip(unittest.TestCase):
+    """full_rtt.py with artificial bytes."""
+
+    def setUp(self):
+        self.folder = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.official, self.copy = self.folder / "official", self.folder / "copy"
+
+    def program(self, content, code=0):
+        self.official.write_bytes(content)
+        command = [sys.executable, "-B", ROOT / "bench/tts/full_rtt.py", self.official, self.copy]
+        result = subprocess.run(command, check=False, capture_output=True, text=True)
+        self.assertEqual(result.returncode, code, result.stderr)
+        return result.stdout + result.stderr
+
+    def test_change(self):
+        """Without the division: a copy of np to the same register, then instructions without an effect (0x90)."""
+        content = official_program()
+        output = self.program(content)
+        copy = self.copy.read_bytes()
+        self.assertEqual(len(copy), len(content))
+        at = bytes.fromhex("48 89 f9" + "90" * 10 + "48 03 0d")
+        anytime = bytes.fromhex("48 89 f9  48 89 ca" + "90" * 8 + "48 03 15")
+        self.assertEqual(copy, b"\x7fELF" + b"begin" + at + bytes(range(256)) + anytime + b"end")
+        self.assertEqual(self.official.read_bytes(), content)
+        self.assertEqual(stat.S_IMODE(self.copy.stat().st_mode), 0o755)
+        for text in (content, copy):
+            self.assertIn(hashlib.sha256(text).hexdigest(), output)
+        self.assertIn("20 bytes are different", output)
+
+    def test_other_program(self):
+        """The instructions are not there, or two times: another version. A changed copy is not changed again."""
+        self.program(official_program())
+        changed = self.copy.read_bytes()
+        self.copy.unlink()
+        for content in (b"", official_program(0, 1), official_program(1, 0), official_program(2, 1), official_program(1, 2), changed):
+            self.assertIn("times in the program", self.program(content, code=1))
+            self.assertFalse(self.copy.exists())
+
+    def test_usage(self):
+        result = subprocess.run([sys.executable, "-B", ROOT / "bench/tts/full_rtt.py", "one"], check=False, capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stdout), (2, ""))
+
+    def test_patch(self):
+        """The same change in the source code: two lines, and each one only loses its "/2"."""
+        lines = (ROOT / "bench/tts/full-rtt.patch").read_text(encoding="utf-8").splitlines()
+        before = [line[1:] for line in lines if line.startswith("-\t")]
+        after = [line[1:] for line in lines if line.startswith("+\t")]
+        self.assertEqual([line.strip() for line in before], ["minScheduleTime = np/2 + QueueDelay"] * 2)
+        self.assertEqual(after, [line.replace("np/2", "np") for line in before])
 
 
 class Scripts(unittest.TestCase):
@@ -66,6 +134,9 @@ class Scripts(unittest.TestCase):
             # With the real socket, the script would find the real docker before the false one.
             self.assertGreaterEqual(text.count("/run/dls-docker.sock"), 1)
             (self.root / "bench" / name).write_text(text.replace("/run/dls-docker.sock", f"{self.root}/no.sock"), encoding="utf-8")
+        shutil.copy(ROOT / "bench/tts/full_rtt.py", self.root / "bench/tts")
+        (self.root / "program").write_bytes(official_program())
+        self.copy = self.root / "bench/tts/.build/ttn-lw-stack-full-rtt"
         for name, text in (("docker", DOCKER), ("ip", IP), ("curl", CURL)):
             path = self.root / "bin" / name
             path.write_text(text, encoding="utf-8")
@@ -196,6 +267,77 @@ class Scripts(unittest.TestCase):
         self.assertEqual(self.commands(), [["ps"]])
         self.assertEqual(self.script("tts.sh", "versions"), "a:1 a@sha256:11\nb:1@sha256:22 a@sha256:11\n")
 
+    def files(self):
+        return [part for name in ("docker-compose.yml", "full-rtt.yml") for part in ("-f", f"{self.root}/bench/tts/{name}")]
+
+    def test_full_rtt(self):
+        """The first start reads the program out of the image and changes it. The next one takes the same copy."""
+        self.script("tts.sh", "up")  # the secrets and the database
+        self.script("tts.sh", "down")
+        self.calls()
+        self.script("tts.sh", "up-full-rtt")
+        read = ["run", "--rm", "--no-deps", "-T", "--entrypoint", "cat", "stack", "/bin/ttn-lw-stack"]
+        self.assertEqual(self.commands(), [read, [*self.files(), "up", "-d"]])
+        self.assertEqual(len(self.copy.read_bytes()), len(official_program()))
+        self.assertNotEqual(self.copy.read_bytes(), official_program())
+        self.assertEqual([path.name for path in self.copy.parent.iterdir()], [self.copy.name])  # not the official program
+        self.script("tts.sh", "down")
+        self.calls()
+        self.script("tts.sh", "up-full-rtt")
+        self.assertEqual(self.commands(), [[*self.files(), "up", "-d"]])
+
+    def test_full_rtt_is_the_first_start(self):
+        """The official program prepares the database."""
+        self.script("tts.sh", "up-full-rtt")
+        commands = self.commands()
+        self.assertEqual([command[4] for command in commands[:3]], ["is-db"] * 3)
+        self.assertEqual(commands[3][-1], "/bin/ttn-lw-stack")
+        self.assertEqual(commands[4:], [[*self.files(), "up", "-d"]])
+        self.assertTrue(self.key.exists())
+
+    def test_full_rtt_of_another_version(self):
+        """No start, and nothing stays that the next start could take."""
+        for content in (b"", b"another version", official_program(2, 1)):
+            (self.root / "program").write_bytes(content)
+            self.assertIn("another version", self.script("tts.sh", "up-full-rtt", code=1))
+            self.assertFalse(self.copy.exists())
+            self.assertNotIn([*self.files(), "up", "-d"], self.commands())
+
+    def test_one_variant_at_a_time(self):
+        """compose would replace the container of the other variant in silence."""
+        (self.root / "runs").write_text("dls-tts", encoding="ascii")
+        self.script("tts.sh", "up")
+        self.calls()
+        self.assertIn("tts.sh down", self.script("tts.sh", "up-full-rtt", code=1))
+        self.assertEqual(self.commands(), [])
+        (self.root / "runs-full-rtt").touch()
+        self.assertIn("tts.sh down", self.script("tts.sh", "up", code=1))
+        self.assertEqual(self.commands(), [])
+        self.script("tts.sh", "up-full-rtt")  # its own containers are not a problem
+
+    def test_versions_of_the_copy(self):
+        """RUN.json keeps these lines: the copy is there only if it runs."""
+        self.script("tts.sh", "up-full-rtt")
+        images = "a:1 a@sha256:11\nb:1@sha256:22 a@sha256:11\n"
+        self.assertEqual(self.script("tts.sh", "versions"), images)
+        (self.root / "runs").write_text("dls-tts", encoding="ascii")
+        self.assertEqual(self.script("tts.sh", "versions"), images)
+        (self.root / "runs-full-rtt").touch()
+        digest = hashlib.sha256(self.copy.read_bytes()).hexdigest()
+        self.assertEqual(self.script("tts.sh", "versions"), f"{images}ttn-lw-stack-full-rtt sha256:{digest}\n")
+
+    def test_second_compose_file(self):
+        """Only the program changes, read-only, and the label that the script looks for."""
+        text = (ROOT / "bench/tts/full-rtt.yml").read_text(encoding="utf-8")
+        content = "\n".join(line for line in text.splitlines() if line and not line.lstrip().startswith("#"))
+        self.assertEqual(content, """services:
+  stack:
+    entrypoint: ["/bin/ttn-lw-stack", "-c", "/config/stack.yml"]
+    volumes:
+      - ./.build/ttn-lw-stack-full-rtt:/bin/ttn-lw-stack:ro
+    labels:
+      dls.variant: full-rtt""")
+
     def test_usage(self):
         for arguments in ((), ("up", "x")):
             self.assertIn("Usage: bench/tts.sh", self.script("tts.sh", *arguments, code=2))
@@ -213,10 +355,7 @@ class Scripts(unittest.TestCase):
 
 
 def program():
-    specification = importlib.util.spec_from_file_location("provision_tts", ROOT / "bench/tts/provision.py")
-    module = importlib.util.module_from_spec(specification)
-    specification.loader.exec_module(module)
-    return module
+    return module_of("provision_tts", "bench/tts/provision.py")
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -370,6 +509,9 @@ class SecondLists(unittest.TestCase):
         columns = ("delay_ms", "server", "rx2_sf", "uplinks", "rx1_delay_s")
         self.assertEqual(self.values("e17", *columns), (140, {(delay, "tts", 9, 55, 1) for delay in delays}))
         self.assertEqual(self.values("e0-tts", *columns), (6, {(0, "tts", 9, 55, 1), (100, "tts", 9, 55, 1)}))
+        slower = {(delay, "tts-full-rtt", 9, 55, 1) for delay in (200, 250, 300, 350, 400, 450, 500, 600, 700)}
+        self.assertEqual(self.values("e19", *columns), (45, slower))
+        self.assertEqual(self.values("pilot5", *columns), (1, {(350, "tts-full-rtt", 9, 55, 1)}))
         self.assertEqual(self.values("pilot3", *columns), (3, {(350, "tts", 9, 55, 1), (650, "tts", 9, 55, 1), (350, "tts", 9, 55, 5)}))
 
     def test_column(self):
@@ -377,12 +519,18 @@ class SecondLists(unittest.TestCase):
         self.assertEqual(plan.FIELDS[-1], "server")
         for name in plan.CAMPAIGNS:
             servers = {plan.complete(run)["server"] for run in validate.read_csv(ROOT / f"bench/campaigns/{name}.csv")}
-            self.assertEqual(servers, {"tts"} if name in ("e0-tts", "pilot3", "e17") else {""}, name)
+            expected = {"tts-full-rtt"} if name in ("pilot5", "e19") else {"tts"} if name in ("e0-tts", "pilot3", "e17") else {""}
+            self.assertEqual(servers, expected, name)
+
+    def test_names(self):
+        """A run is also a folder. Only the sign of a number becomes a letter."""
+        self.assertEqual(plan.plan(plan.CAMPAIGNS["pilot5"])[0]["run"], "d350-l0-R1-n8-s9-ktts-full-rtt-01")
+        self.assertEqual([plan.name_part(value) for value in ("-1,8", "100,1", "tts", 32.5)], ["m1x8", "100x1", "tts", "32"])
 
     def test_two_servers_in_one_list(self):
-        content = plan.CAMPAIGNS["e0-tts"] | {"server": ["", "tts"]}
-        with self.assertRaisesRegex(ValueError, "one server"):
-            plan.plan(content)
+        for servers in (["", "tts"], ["tts", "tts-full-rtt"]):
+            with self.assertRaisesRegex(ValueError, "one server"):
+                plan.plan(plan.CAMPAIGNS["e0-tts"] | {"server": servers})
 
 
 class SecondNight(unittest.TestCase):
@@ -453,6 +601,15 @@ class SecondNight(unittest.TestCase):
         self.assertEqual(self.done, expected + self.END)
         self.assertNotEqual(json.loads(self.note.read_text(encoding="ascii")), settings.DEFAULTS)  # not known for the next campaign
 
+    def test_variant(self):
+        """The server with one line changed. All the other steps are the same."""
+        self.runs = [run | {"server": "tts-full-rtt"} for run in self.runs]
+        self.write()
+        self.assertEqual(self.main("1"), 0)
+        delay = self.runs[0]["rx1_delay_s"]
+        start = [text.replace("tts.sh up", "tts.sh up-full-rtt") for text in self.start(delay)]
+        self.assertEqual(self.done, [*start, f"provision d15c000000000102 R{delay}", "measure d15c000000000102", *self.END])
+
     def test_second_attempt(self):
         self.reasons = ["1 open uplinks"]
         self.assertEqual(self.main("1"), 0)
@@ -519,10 +676,13 @@ class SecondOptions(unittest.TestCase):
         return result.stdout.splitlines()[-1].split()[1:] if code == 0 else result.stderr
 
     def test_options(self):
-        self.assertEqual(self.options(), ["--devices-file", str(ROOT / "bench/tts/devices.csv"), "--gateway-eui", "d15c000000000102"])
+        for server in ("tts", "tts-full-rtt"):
+            expected = ["--devices-file", str(ROOT / "bench/tts/devices.csv"), "--gateway-eui", "d15c000000000102"]
+            self.assertEqual(self.options(server=server), expected)
 
     def test_errors(self):
-        self.assertIn("server", self.options(1, server="moon"))
+        for server in ("moon", "tts-", "tts-full-rtt2"):
+            self.assertIn("server", self.options(1, server=server))
         for eui in ("", "x", "d15c000000000102 --count 3"):
             self.assertIn("EUI", self.options(1, gateway_eui=eui))
         self.assertIn("second server", self.options(1, second_delay_ms="100"))
@@ -554,6 +714,8 @@ class SecondSettings(unittest.TestCase):
         for orders in ([self.RX1] * 3, [self.RX2] * 3, [self.RX1, self.RX2, []]):  # RX2 alone is normal here
             self.assertEqual(self.wrong(*orders), [])
         self.assertEqual(self.wrong([(5, 7)], [(6, 9)], rx1_delay_s="5"), [])
+        self.assertEqual(self.wrong(self.RX2, self.RX2, server="tts-full-rtt"), [])
+        self.assertEqual(self.wrong(self.RX1, p="341.000", server="tts-full-rtt"), ["median of p"])
 
     def test_wrong(self):
         self.assertEqual(self.wrong([(2, 12)]), ["orders of the capture"])
@@ -588,6 +750,11 @@ class SecondRun(unittest.TestCase):
         self.assertRegex(reasons[0], r"^setting: median of p: 3\d\d\.\d+ ms, expected 390 to 530 ms$")
         self.assertEqual((line["seen_mqtt"], line["p_window"], line["RX1"], line["p2_50_ms"]), ("none", 0, len(self.tool), ""))
         self.assertEqual(list(line), campaign.FIELDS)
+
+    def test_variant(self):
+        """The same checks, and its name is in runs.csv."""
+        line, reasons = self.result("d0-l0", server="tts-full-rtt")
+        self.assertEqual((line["server"], line["seen_mqtt"], line["p_window"], len(reasons)), ("tts-full-rtt", "none", 0, 1))
 
     def test_first_uplinks(self):
         """They do not count for p: the server does not know the round trip yet."""

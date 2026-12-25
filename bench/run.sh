@@ -233,7 +233,7 @@ read_settings() {
     [[ -z ${text} || -z $(setting second_delay_ms) ]] || die "the bridge on the gateway: only with one gateway"
     [[ -z ${text} ]] || BRIDGE_ON_GATEWAY=true
     text="$(setting server)"
-    [[ ${text} =~ ^(tts)?$ ]] || die "unknown server: ${text}"
+    [[ ${text} =~ ^(tts|tts-full-rtt)?$ ]] || die "unknown server: ${text}"
     if [[ -n ${text} ]]; then
         [[ $(setting gateway_eui) =~ ^[0-9a-f]{16}$ ]] || die "the second server needs the EUI of a new gateway"
         [[ -z $(setting second_delay_ms)$(setting bridge) ]] || die "the second server: only with one gateway and without a bridge"

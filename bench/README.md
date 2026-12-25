@@ -72,7 +72,8 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 
 Files that the scripts create, and that are not in the repository:
 `chirpstack/.env` (API secret), `.api_key` (API key), `devices.csv`
-(device session keys). `tts/` has the same three files. `elora/.build/` has the emulator.
+(device session keys). `tts/` has the same three files, and the changed copy of its server in `tts/.build/`.
+`elora/.build/` has the emulator.
 
 ## Procedure
 
@@ -169,7 +170,8 @@ together with the rules and the program of the analysis (`docs/spec/SPEC.md`,
 section 7). They use only the measured times of the server in `data/e0`. The experiments
 `e11` to `e16` came later: their predictions are in section 14, and `campaign.py` refuses to
 start them while this section has the word DATE and not the date of its publication.
-The same rule is for `e17` and section 15. The source of this prediction is `data/e0-tts`.
+The same rule is for `e17`, `e18` and `e19` with the sections 15, 16 and 17. The source of the predictions of `e17` and
+`e19` is `data/e0-tts`.
 
 ```sh
 make reproduce          # predictions, analysis of each folder of data/, figures in figures/
@@ -220,7 +222,7 @@ These columns are empty in a run with one gateway and one constant delay. The ol
 | `half_duplex`, `stat` | the gateway hears nothing while it transmits, and it sends its report each 30 s: `refsim.py` |
 | `repeat`, `repeat_after_s` | each device sends the same frame again: `refsim.py` |
 | `fcnt_check` | the server refuses a frame counter that it already saw: `provision.py --update --fcnt-check` |
-| `server` | `tts`: The Things Stack, see "Second server". Empty: ChirpStack. All the runs of a list have the same one |
+| `server` | `tts`: The Things Stack, see "Second server". `tts-full-rtt`: the same with one line changed. Empty: ChirpStack. All the runs of a list have the same one |
 
 The round trip is measured before each run with the constant delays, one time for each gateway. The random
 delays start after this. With two gateways, `p` is the arrival of the order minus one direction of the fastest
@@ -266,7 +268,7 @@ starts with "token case" is a fault of the gateway bridge, not of the tool (spec
 
 ### Second server
 
-The lists `e0-tts`, `pilot3` and `e17` use The Things Stack (`tts.sh`, `tts/`). It has the address of ChirpStack, so only
+The lists `e0-tts`, `pilot3`, `e17`, `pilot5` and `e19` use The Things Stack (`tts.sh`, `tts/`). It has the address of ChirpStack, so only
 one of the two servers can run. `campaign.py` changes the server itself:
 
 1. At the start: `tts.sh down`, `bench.sh down`, `tts.sh up`, then 10 uplinks that do not count.
@@ -285,6 +287,17 @@ There are differences in the check of a run:
 
 `runs.csv` has all the 55 uplinks of a run. `analyse.py e17` leaves the first 5 out, because the server uses the round trip
 only after 5 answers of a gateway. `predict.sh` makes the prediction of E17 from `data/e0-tts`.
+
+`pilot5` and `e19` use the same server with one line changed: it compares the time with the complete round trip, and not with
+one half of it (`tts/full-rtt.patch`). `campaign.py` starts it with this command and not with `tts.sh up`:
+
+```sh
+bench/tts.sh up-full-rtt    # the first start changes a copy of the official program, in bench/tts/.build
+bench/tts.sh versions       # also the sha256 of the copy
+```
+
+`tts/full_rtt.py` replaces 20 bytes in the copy. It refuses a program that does not have these instructions exactly one
+time. The image does not change, and neither the program nor the copy is in the repository.
 
 ### The emulator ELoRa
 

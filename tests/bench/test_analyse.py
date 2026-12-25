@@ -12,6 +12,7 @@ import io
 import json
 import pathlib
 import random
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,7 @@ import model  # noqa: E402
 import plan  # noqa: E402
 
 DATA = ROOT / "data"
+VENV = ROOT / "bench/.venv/bin/python"
 
 
 class Calculations(unittest.TestCase):
@@ -415,6 +417,16 @@ class SecondModel(unittest.TestCase):
         for delay, expected in {2_248_999: (1, 0, 0, 0, 0), 2_249_000: (0, 0, 1, 0, 1), 2_749_000: (0, 0, 1, 0, 0)}.items():
             self.assertEqual(model.second_shares([458_000], delay, times), expected, delay)
 
+    def test_complete_round_trip(self):
+        """E19. The server, RX1: 1000 - 458 >= 2 d + 0.8 + 32.5, d up to 254.35 ms. RX2: up to 754.35 ms. The gateway does
+        not change, so 5 ms are left where the server is wrong."""
+        times = dataclasses.replace(self.TIMES, full_rtt=True)
+        for delay, expected in {
+            0: (1, 0, 0, 0, 0), 248_999: (1, 0, 0, 0, 0), 249_000: (0, 0, 1, 0, 1), 254_350: (0, 0, 1, 0, 1), 254_351: (0, 1, 0, 0, 0),
+            748_999: (0, 1, 0, 0, 0), 749_000: (0, 0, 1, 0, 0), 754_350: (0, 0, 1, 0, 0), 754_351: (0, 0, 0, 1, 0),
+        }.items():  # fmt: skip
+            self.assertEqual(model.second_shares([458_000], delay, times), expected, delay)
+
     def test_limits(self):
         self.assertEqual(model.second_limits_us([458_000], self.TIMES), (249_000, 509_101, 749_000))
         self.assertEqual(model.second_limits_us([457_000, 458_000, 470_000], self.TIMES), (249_000, 509_101, 749_000))
@@ -552,6 +564,55 @@ class SecondAnalysis(unittest.TestCase):
         self.assertAlmostEqual(float(limits["RX2_start"]["limit_ms"]), 254, delta=8)
         self.assertEqual([limits[name]["as_predicted"] for name in ("RX1_end", "RX2_start", "RX2_end")], ["1", "0", "1"])
 
+    def test_changed_server(self):
+        """E19: the prediction with the complete round trip, and the two variants. There is no table of limits."""
+        self.predict()
+        options = ("--server", "tts", "--full-rtt", "--e", "0.8", "--k", "0.7", "--delays", "0:1000:50", "225:225:1", "275:275:1")
+        code, text, errors = self.program("model.py", self.folder / "e0-tts/runs", *options)
+        self.assertEqual(code, 0, errors)
+        (self.folder / "prediction-e19.csv").write_text(text, encoding="ascii")
+        rows = {int(row["delay_ms"]): row for row in analyse.read_csv(self.folder / "prediction-e19.csv")}
+        for delay in range(300, 701, 50):
+            self.assertEqual((rows[delay]["rx2_pct"], rows[delay]["lost_pct"]), ("100.0", "0.0"))
+        # From p = 408 to 509 ms, equally distributed. RX1 below 456 ms, RX2 above 466.7 ms.
+        for name, value in {"rx1": 47.5, "rx2": 42, "lost": 10.5}.items():
+            self.assertAlmostEqual(float(rows[250][f"{name}_pct"]), value, delta=6)
+        self.assertEqual((rows[800]["no_order_pct"], rows[800]["lost_pct"]), ("100.0", "0.0"))
+        for half, lost in ((False, "0.0"), (True, "100.0")):
+            self.campaign("e19", (200, 250, 300, 350, 400, 450, 500, 600, 700), 5, half=half)
+            code, _, errors = self.program("analyse.py", "e19", "--data", self.folder)
+            self.assertEqual(code, 0, errors)
+            self.assertFalse((self.folder / "e19/limits.csv").exists())
+            points = {(int(row["delay_ms"]), row["quantity"]): row for row in analyse.read_csv(self.folder / "e19/points.csv")}
+            for delay in (300, 350, 400, 450):
+                self.assertEqual((points[delay, "LOST"]["mean_pct"], points[delay, "LOST"]["uplinks"]), (lost, "250"))
+                self.assertEqual(points[delay, "LOST"]["runs_as_predicted"], "0" if half else "5")
+
+    @unittest.skipUnless(VENV.exists(), "no Python environment of the bench")
+    def test_figure(self):
+        """First E1 above E17. With E19, the official version above the changed one."""
+        if subprocess.run([VENV, "-c", "import matplotlib"], capture_output=True, check=False).returncode != 0:
+            self.skipTest("no matplotlib")
+        self.analysis()
+        shutil.copy(DATA / "prediction-e1.csv", self.folder)
+        shutil.copytree(DATA / "e1", self.folder / "e1", ignore=shutil.ignore_patterns("runs"))
+        command = [VENV, "-B", ROOT / "bench/figures.py", "servers", "--data", self.folder, "--output", self.folder / "figures"]
+        subprocess.run(command, check=True, capture_output=True)
+        before = (self.folder / "figures/servers.png").read_bytes()
+        delays = [text for delay in self.DELAYS for text in [f"{delay}:{delay}:1"]]
+        options = ("--server", "tts", "--full-rtt", "--e", "0.8", "--k", "0.7", "--delays", *delays)
+        (self.folder / "prediction-e19.csv").write_text(self.program("model.py", self.folder / "e0-tts/runs", *options)[1], encoding="ascii")
+        self.campaign("e19", (200, 250, 300, 350, 400, 450, 500, 600, 700), 5, half=False)
+        self.assertEqual(self.program("analyse.py", "e19", "--data", self.folder)[0], 0)
+        subprocess.run(command, check=True, capture_output=True)
+        after = (self.folder / "figures/servers.png").read_bytes()
+        self.assertEqual((before[:4], after[:4]), (b"\x89PNG", b"\x89PNG"))
+        self.assertNotEqual(before, after)
+
+    def test_changed_server_needs_its_option(self):
+        """The rule belongs to the second server."""
+        self.assertEqual(self.program("model.py", DATA / "e0/runs", "--p2", "1.6", "--full-rtt")[0], 2)
+
     def test_slower_server(self):
         """p is 30 ms longer: the prediction is wrong, and the equation with this p is right."""
         _, limits = self.analysis(shift=30)
@@ -585,6 +646,14 @@ class SecondAnalysis(unittest.TestCase):
         ranges = line.split("--delays")[1].split(">")[0].split()
         delays = {1000 * run["delay_ms"] for run in plan.plan(plan.CAMPAIGNS["e17"])}
         self.assertEqual(model.delays_us(ranges), sorted(delays))
+
+    def test_published_delays_of_e19(self):
+        """The same delays as e17, so that the figure has two complete curves. The list e19 has nine of them."""
+        text = (ROOT / "bench/predict.sh").read_text(encoding="utf-8").replace("\\\n", " ")
+        lines = {name: next(line for line in text.splitlines() if f"prediction-{name}.csv" in line).split() for name in ("e17", "e19")}
+        self.assertEqual([part for part in lines["e19"] if part != "--full-rtt"][:-1], lines["e17"][:-1])
+        self.assertIn("--full-rtt", lines["e19"])
+        self.assertLess({run["delay_ms"] for run in plan.plan(plan.CAMPAIGNS["e19"])}, {run["delay_ms"] for run in plan.plan(plan.CAMPAIGNS["e17"])})
 
     def test_constants(self):
         """e and k in predict.sh are the medians of e0, as in section 7 of the specification."""

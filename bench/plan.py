@@ -28,12 +28,13 @@ The columns that came with several gateways are empty if a run does not use them
   stat                         1: the gateway sends its report each 30 s
   repeat, repeat_after_s       each device sends the same frame again, N times, each S seconds
   fcnt_check                   1: the server refuses a frame counter that it already saw
-  server                       "tts": The Things Stack. Empty: ChirpStack. All the runs of a list have the same one
+  server                       "tts": The Things Stack. "tts-full-rtt": the same with one line changed. Empty: ChirpStack. All the runs of a list have the same one
 """
 
 import csv
 import itertools
 import random
+import re
 import sys
 
 FIRST_FIELDS = ["run", "delay_ms", "loss_pct", "rx1_delay_s", "devices", "uplinks", "gap_s", "repetition"]
@@ -53,6 +54,7 @@ PERIOD_S = 20  # of refsim.py --duration
 NORMAL = {"loss_pct": [0], "rx1_delay_s": [1], "devices": [8], "uplinks": [50], "gap_s": [2.2], "repetitions": 5}
 # The second server. Its RX2 is at SF9, and the first 5 uplinks of a run do not count: 50 are left.
 SECOND = NORMAL | {"server": ["tts"], "rx2_sf": [9], "uplinks": [55]}
+CHANGED = SECOND | {"server": ["tts-full-rtt"]}
 RANDOM = {"loss_pct": [0], "rx1_delay_s": [1], "duration_s": [300], "repetitions": 5}
 
 
@@ -109,6 +111,9 @@ CAMPAIGNS = {
     "e17": SECOND | {"delay_ms": sorted({*steps((0, 1000, 50)), 225, 275, 475, 525, 575, 725, 775})},
     # One run for each case of the second server that has a loss or another R. It is not a result.
     "pilot3": SECOND | {"repetitions": 1, "groups": [{"delay_ms": [350, 650]}, {"delay_ms": [350], "rx1_delay_s": [5]}]},
+    # The same server with one line changed (bench/tts/full-rtt.patch). First one run that is not a result.
+    "pilot5": CHANGED | {"delay_ms": [350], "repetitions": 1},
+    "e19": CHANGED | {"delay_ms": [*range(200, 501, 50), 600, 700]},
     # One short run for each mechanism of e11 to e16, before their first night. It is not a result.
     "pilot2": NORMAL | {"uplinks": [10], "repetitions": 1, "groups": [
         {"delay_ms": [290], "second_delay_ms": [400, 500], "signal": ["-1,8"]},
@@ -154,7 +159,7 @@ def settings(campaign: dict) -> list[dict]:
 
 def name_part(value: object) -> str:
     """A value in the name of a run, which is also the name of a folder: 32.5 is 32, "-1,8" is m1x8."""
-    return value.replace("-", "m").replace(",", "x") if isinstance(value, str) else str(int(value))
+    return re.sub(r"-(?=\d)", "m", value).replace(",", "x") if isinstance(value, str) else str(int(value))
 
 
 def plan(campaign: dict, seed: int = SEED) -> list[dict]:
