@@ -602,6 +602,110 @@ If one gateway or more has a line, this text comes after `Not used`, after one e
   each end of the period can be on the wrong side. A beacon counts in `txnb`. If the capture does not
   have all the reports of the period, the sum is too small.
 
+## 12. Alarms (`-a`)
+
+With `-a`, the program writes one line for each sign that needs the attention of the
+administrator. The first two show an attack that the Semtech UDP protocol permits: it
+does not authenticate the gateway, so each program that can reach the UDP port of the
+server can send a frame that it captured before, or many join requests. The third one
+shows a gateway that transmits longer than the law permits:
+
+    TIME ALARM REPLAY gw=EUI addr=ADDR fcnt=N first=TIME newest=N
+    TIME ALARM JOIN_BURST gw=EUI joins=10 window=10s
+    TIME ALARM TX_TIME gw=EUI band=LOW-HIGH used=SECONDS limit=SECONDS
+
+    106.750000 ALARM REPLAY gw=d15c000000000002 addr=00d15001 fcnt=4 first=41.200000 newest=9
+
+- `TIME` and the fields have the forms of section 8. `first` has the form of
+  `TIME`, without spaces. With `-v`, the line comes directly after the line of its
+  packet. `TX_TIME` needs the complete capture: its lines come after the last packet.
+  With `-s`, the indicators end with five lines more, see "Transmit time".
+- The first two rules use the packets (`rxpk`) of the correct `PUSH_DATA` messages, if
+  the packet is not malformed and its CRC is not bad.
+
+### Repeated frames
+
+Two uplink data frames are the same frame if they have the same device address, the
+same counter and the same MIC (the last 4 bytes). A repeated frame is often normal:
+
+- A device that gets no answer to a confirmed uplink sends the same frame again.
+- Two gateways can receive the same frame.
+
+So the order decides. For each device address, the program keeps the last 64
+different frames, in the order of their first arrival. The last one is the newest.
+
+| Frame | Meaning |
+|---|---|
+| not in the list | new: it becomes the newest one |
+| equal to the newest one | normal, no alarm |
+| equal to an older one | `REPLAY`: a device that sent a newer frame never goes back |
+
+`first` is the time of the first arrival, and `newest` the counter of the newest
+frame. A replay does not change the list.
+
+Limits. A device that starts again from an old counter with the same keys and the
+same data sends the same bytes: nobody can see the difference. LoRaWAN 1.0.4 forbids
+this. If the links of two gateways have very different delays, a late copy can come
+after the next frame of the device, and it gives a false alarm.
+
+### Bursts of join requests
+
+The rule counts the frames `JOIN_REQUEST` of each gateway. A burst is present if the
+last 10 of them, with the present one, came in less than 10 s. The first join request
+of a burst that fulfils this gives one alarm. The next alarm of this gateway is
+possible after a join request that does not fulfil it.
+
+A burst is not always an attack: after a power cut, many devices join at the same
+time.
+
+### Transmit time
+
+F13 gives the limit. No program of the bench applies it, and the server does not
+calculate it. The program adds the time on air (section 9) of the orders that the
+gateway transmits: the order counts for its uplink (section 9), the gateway accepted
+it, and its radio was not busy (T9). The sums are separate for each gateway (the EUI
+of the uplink) and each band:
+
+| Frequency of the order in MHz | Name in the text | Limit in one hour |
+|---|---|---|
+| 865.0 or more, below 868.0 | `865.0-868.0` | 36 s |
+| 868.0 to 868.6 | `868.0-868.6` | 36 s |
+| 869.4 to 869.65 | `869.4-869.65` | 360 s |
+
+An order in no band does not count. The start of a transmission is the one of
+section 9 (T9), its end is the start plus the time on air. For each transmission, the
+value `used` is the sum of the times on air of this one and of the earlier ones that
+start less than 3600 s before its end. "Earlier" is the order of the starts; two equal
+starts keep the order of the capture.
+
+One alarm is written if `used` is above the limit and the value of the transmission
+before it, in the same gateway and band, was not. `TIME` is the end of the
+transmission. The lines are in the order of `TIME`, then of the gateway, then of the
+band. `used` has three decimals (milliseconds, a half is rounded up):
+
+    3600.107000 ALARM TX_TIME gw=d15c000000000002 band=869.4-869.65 used=360.382s limit=360s
+
+With `-s`, the indicators end with an empty line, then these lines. They come after the
+block of `txnb` (section 11), if there is one, and before the text of `-d` (section 13).
+The value is the highest `used` of all gateways, or 0:
+
+    Alarms: REPLAY 1, JOIN_BURST 0, TX_TIME 0
+    Highest transmit time in one hour
+      865.0-868.0 MHz      0.000 s of  36 s
+      868.0-868.6 MHz     30.912 s of  36 s
+      869.4-869.65 MHz   213.688 s of 360 s
+
+Formats of `printf`: `"  %-16s%10s s of %3d s\n"`, the value as text.
+
+Limit. The law also permits a longer time to a gateway that listens before it
+transmits (LBT with a change of the frequency). The capture does not show this.
+
+### Memory
+
+A hostile sender can invent addresses, so the lists have a limit: 4096 device
+addresses and 256 gateways. A new one replaces the one whose last frame is the
+oldest.
+
 ## 13. Several gateways, and where the time goes
 
 ### Copies of a frame (T15)
