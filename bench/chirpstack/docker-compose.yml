@@ -40,6 +40,11 @@ services:
       - REDIS_HOST=redis
       - POSTGRESQL_HOST=postgres
       - CHIRPSTACK_API_SECRET=${CHIRPSTACK_API_SECRET:?run bench/bench.sh up}
+      # Parameters of the experiments, with the default values of ChirpStack. ChirpStack
+      # replaces $NAME in its files. bench/settings.py changes them, and puts them back.
+      - DLS_REGION_RX1_DELAY=${DLS_REGION_RX1_DELAY:-1}
+      - DLS_DEDUP_DELAY=${DLS_DEDUP_DELAY:-200ms}
+      - DLS_RX_WINDOW=${DLS_RX_WINDOW:-0}
     networks:
       default:
         ipv4_address: 10.10.3.10 # web interface and gRPC on port 8080

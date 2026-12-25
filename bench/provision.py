@@ -49,7 +49,7 @@ def build_application(tenant_id: str) -> api.CreateApplicationRequest:
     )
 
 
-def build_device_profile(tenant_id: str, rx1_delay: int) -> api.CreateDeviceProfileRequest:
+def build_device_profile(tenant_id: str, rx1_delay: int, rx2_dr: int) -> api.CreateDeviceProfileRequest:
     return api.CreateDeviceProfileRequest(
         device_profile=api.DeviceProfile(
             name=PROFILE_NAME,
@@ -71,10 +71,16 @@ def build_device_profile(tenant_id: str, rx1_delay: int) -> api.CreateDeviceProf
             # ABP settings: the device has these values from the start.
             abp_rx1_delay=rx1_delay,
             abp_rx1_dr_offset=0,
-            abp_rx2_dr=0,
+            abp_rx2_dr=rx2_dr,
             abp_rx2_freq=869525000,
         )
     )
+
+
+def build_profile_update(profile_id: str, tenant_id: str, rx1_delay: int, rx2_dr: int) -> api.UpdateDeviceProfileRequest:
+    profile = build_device_profile(tenant_id, rx1_delay, rx2_dr).device_profile
+    profile.id = profile_id
+    return api.UpdateDeviceProfileRequest(device_profile=profile)
 
 
 def build_gateway(tenant_id: str, gateway_eui: str) -> api.CreateGatewayRequest:
@@ -199,9 +205,12 @@ def provision(args: argparse.Namespace, devices: list[dict]) -> None:
         ).result
         profile_id = find_by_name(listed, PROFILE_NAME)
         if profile_id is None:
-            request = build_device_profile(tenant_id, args.rx1_delay)
+            request = build_device_profile(tenant_id, args.rx1_delay, args.rx2_dr)
             profile_id = profiles.Create(request, metadata=metadata).id
-            print(f"device profile    {profile_id} (created, RX1 delay {args.rx1_delay} s)")
+            print(f"device profile    {profile_id} (created, RX1 delay {args.rx1_delay} s, RX2 data rate {args.rx2_dr})")
+        elif args.update:
+            profiles.Update(build_profile_update(profile_id, tenant_id, args.rx1_delay, args.rx2_dr), metadata=metadata)
+            print(f"device profile    {profile_id} (updated, RX1 delay {args.rx1_delay} s, RX2 data rate {args.rx2_dr})")
         else:
             print(f"device profile    {profile_id} (exists, not changed)")
 
@@ -216,16 +225,21 @@ def provision(args: argparse.Namespace, devices: list[dict]) -> None:
             if not exists(device_service.Get, api.GetDeviceRequest(dev_eui=row["dev_eui"]), metadata):
                 device_service.Create(build_device(row, application_id, profile_id), metadata=metadata)
                 created += 1
-            # Activate in each run: this resets the frame counters to 0.
+            # Activate in each run: this resets the frame counters to 0. ChirpStack also copies the
+            # values of the profile into the session here, and only here.
             device_service.Activate(build_activation(row), metadata=metadata)
         print(f"devices           {len(devices)} activated in ABP mode ({created} created)")
 
 
 def dry_run(args: argparse.Namespace, devices: list[dict]) -> None:
     tenant = "00000000-0000-0000-0000-000000000000"
+    if args.update:
+        profile = build_profile_update("<profile-id>", tenant, args.rx1_delay, args.rx2_dr)
+    else:
+        profile = build_device_profile(tenant, args.rx1_delay, args.rx2_dr)
     requests = [
         build_application(tenant),
-        build_device_profile(tenant, args.rx1_delay),
+        profile,
         build_gateway(tenant, args.gateway_eui),
         build_device(devices[0], "<application-id>", "<profile-id>"),
         build_activation({**devices[0], "nwk_s_key": "<hidden>", "app_s_key": "<hidden>"}),
@@ -253,6 +267,8 @@ def main() -> int:
     parser.add_argument("--gateway-eui", type=hex_string(16), default="d15c000000000001", help="gateway EUI")
     parser.add_argument("--devices", type=int, default=1, help="number of devices (default: 1)")
     parser.add_argument("--rx1-delay", type=int, default=1, help="RX1 delay in seconds, 1 to 15 (default: 1)")
+    parser.add_argument("--rx2-dr", type=int, choices=range(6), default=0, help="data rate of RX2: 0 is SF12 (default), 3 is SF9")
+    parser.add_argument("--update", action="store_true", help="give the two values to a profile that exists")
     parser.add_argument("--devices-file", default=str(BENCH_DIR / "devices.csv"), help="device table (CSV)")
     parser.add_argument("--dry-run", action="store_true", help="build and print the requests, send nothing")
     args = parser.parse_args()

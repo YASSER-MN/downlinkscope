@@ -173,10 +173,14 @@
     # 0: RX1 / RX2
     # 1: RX1 only
     # 2: RX2 only
-    rx_window=0
+    #
+    # Experiment parameter: bench.sh up gives the value, 0 by default (docker-compose.yml).
+    rx_window=$DLS_RX_WINDOW
 
     # RX1 delay (1 - 15 seconds).
-    rx1_delay=1
+    #
+    # Experiment parameter: bench.sh up gives the value, 1 by default (docker-compose.yml).
+    rx1_delay=$DLS_REGION_RX1_DELAY
 
     # RX1 data-rate offset
     rx1_dr_offset=0

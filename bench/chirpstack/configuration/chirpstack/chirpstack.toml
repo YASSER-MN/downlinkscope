@@ -33,7 +33,8 @@
   # time p of the timing model (2d + p + m <= R).
   #
   # Time that ChirpStack waits to collect the same uplink from other gateways.
-  deduplication_delay="200ms"
+  # bench.sh up gives the value, 200ms by default (docker-compose.yml).
+  deduplication_delay="$DLS_DEDUP_DELAY"
   # Time between the forward of the uplink to the integrations and the read
   # of the downlink queue.
   get_downlink_data_delay="100ms"
