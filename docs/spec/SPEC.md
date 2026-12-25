@@ -695,3 +695,125 @@ the last empty line:
 Limits. The second line assumes that the two directions of a link have the same delay, and
 that all the gateways are captured with one clock. For gateways in different places,
 `mergecap` makes one file of several captures; their clocks must agree to one millisecond.
+
+## 14. Predictions of E11 to E16, published before their first run
+
+This section is on GitHub since DATE, before the first run of E11, and it does not change after that.
+It uses the values of section 7, without a change: `p`, `e`, `k` and `p2` of that section, `m` = 42.5 ms.
+The limits of E1 were known at this time, but no value of E1 is in this section. The tables here have
+rounded ranges. The comparison uses the files `data/prediction-e11.csv` to `-e15.csv` and
+`data/prediction-limits-2.csv`.
+
+### Two gateways (E11)
+
+`d1` is the delay of the fast gateway, `d2` the delay of the slow one. The slow gateway has the better
+signal, so the server takes it for the answer (F17), if its copy arrives in the 200 ms after the first one:
+
+- `d2 - d1 < 200 ms`: the answer goes by the slow gateway. RX1 if `d1 + d2 + e + p + k + m < R`, else RX2
+  if `d1 + 3 d2 + 2 e + p + p2 + k + m < R + 1 s`, else `LOST`.
+- `d2 - d1 > 200 ms`: the server ignores the late copy, and the answer goes by the fast gateway, as in E1.
+
+| `d1` ; `d2` | RX1 | RX2 | LOST |
+|---|---|---|---|
+| 50 ; 150, 50 ; 240 and 50 ; 260 | 100.0 % | 0.0 % | 0.0 % |
+| 250 ; 350 | 91.8 % (50 to 100) | 8.2 % (0 to 50) | 0.0 % |
+| 250 ; 380 | 11.2 % (0 to 42) | 88.8 % (58 to 100) | 0.0 % |
+| 250 ; 440 | 0.0 % | 99.5 % (86 to 100) | 0.5 % (0 to 14) |
+| **250 ; 460** | **100.0 %** (98 to 100) | 0.0 % (0 to 2) | 0.0 % |
+| 290 ; 330 | 32.7 % (6 to 74) | 67.3 % (26 to 94) | 0.0 % |
+| 290 ; 400 | 0.0 % | 100.0 % (98 to 100) | 0.0 % (0 to 2) |
+| 290 ; 430 | 0.0 % | 98.7 % (74 to 100) | 1.3 % (0 to 26) |
+| 290 ; 440 | 0.0 % | 57.2 % (24 to 94) | 42.8 % (6 to 76) |
+| **290 ; 455 and 290 ; 480** | 0.0 % | 0.0 % | **100.0 %** |
+| **290 ; 500** | **99.0 %** (76 to 100) | 1.0 % (0 to 24) | 0.0 % |
+| 290 alone | 99.0 % (76 to 100) | 1.0 % (0 to 24) | 0.0 % |
+| 290 ; 470, equal signal: one of the two at random | 49.5 % (43 to 56) | 0.5 % (0 to 3) | 50.0 % (44 to 56) |
+| 290 ; 470, equal signal, priority 100 for the fast one and 1 for the slow one | 98.1 % (93 to 100) | 1.0 % (0 to 6) | 1.0 % (0 to 2) |
+
+- With the better signal on the slow link, the second gateway can remove all the answers. A slower link
+  repairs the network: the server does not see its copy any more.
+- All the answers can be lost only if the fast link is slow too: `d1` above 253 ms.
+- For the last two lines, the choice is random: 250 uplinks give 50 % with a standard deviation of 3.2 %,
+  and 1 % with 0.6 %. So the range of these two lines is the range of a campaign, as in E14.
+
+What shows that a fact is wrong: `LOST` at 290 ; 500 (the server keeps a later copy), or RX1 at 290 ; 455
+(it uses the delay, or not the signal).
+
+### Two directions (E12)
+
+One gateway, and a different delay in each direction. For RX1, only the sum counts. The three settings have
+the same sum, 610 ms: to the server and back 100 ; 510, 305 ; 305 and 510 ; 100. Each one gives 65.9 % in
+RX1 (32 to 96) and 34.1 % in RX2 (4 to 68). With other values of `p` from run to run, the three rates can
+differ by up to 24 points (95 % of the cases). The option `-d` gives the same round trip for the three
+settings, 610.8 ms: a program at the gateway cannot see which direction is slow, and it does not need to
+know it.
+
+### The bridge on the gateway (E13)
+
+The refusal of the order for RX1 does not cross the link. RX1 as in E1. RX2 if
+`2 d + e + p + p2 + k + m < R + 1 s`.
+
+| Window | Limit for `d` | Interval |
+|---|---|---|
+| RX1 | 307.2 ms | 300.4 to 314.2 ms |
+| RX1 or RX2 | 806.4 ms | 799.6 to 813.4 ms |
+
+The runs have the steps of 4 ms only at the second limit. At 300 ms: 91.8 % in RX1. At 400 and 600 ms:
+100.0 % in RX2. At 780 ms: 99.7 % in RX2 (90 to 100). `data/prediction-e13.csv` has each delay. The
+prediction assumes that the connection of the bridge to the broker (MQTT, TCP) needs the same time as the
+`PUSH_DATA` and the `PULL_RESP` in E1. If a packet of TCP waits for an acknowledgement, the limit is lower.
+
+### Random delay (E14)
+
+Each packet has its own delay: normal distribution, mean `d`, standard deviation 40 ms in each direction.
+The range contains the result of one campaign of five runs in 95 % of the cases.
+
+| Setting | RX1 | RX2 | LOST |
+|---|---|---|---|
+| 300 ms, 40 ms | 60.3 % (54 to 67) | 39.7 % (33 to 46) | 0.0 % |
+| 343 ms, 40 ms: the satellite link of Stiri et al. (2026) | 11.0 % (7 to 15) | 88.8 % (84 to 93) | 0.2 % (0 to 1) |
+| 400 ms, 40 ms | 0.1 % (0 to 0.4) | 56.1 % (50 to 62) | 43.8 % (37 to 50) |
+| 343 ms, constant | 0.0 % | 100.0 % | 0.0 % |
+
+### A gateway that does not receive while it transmits (E15)
+
+The same simulation as in section 7, with one more rule: an uplink that is on the air during a transmission
+of the gateway is not received. 200 runs of 300 s for each line. The range contains the mean of five runs in
+95 % of the cases.
+
+| RX2 | Devices | `d` | Not received | Accepted | Transmitted |
+|---|---|---|---|---|---|
+| SF12 | 10 | 100 ms | 6.4 % (5 to 8) | 93.2 % (91 to 95) | 92.4 % (90 to 94) |
+| SF12 | 10 | 380 ms | 28.5 % (26 to 31) | 67.9 % (65 to 71) | 48.1 % (46 to 50) |
+| SF12 | 50 | 100 ms | 36.9 % (35 to 38) | 56.9 % (55 to 58) | 49.9 % (48 to 52) |
+| SF12 | 50 | 380 ms | 52.4 % (51 to 54) | 38.0 % (37 to 39) | 17.3 % (17 to 18) |
+| SF9 | 10 | 100 ms | 4.7 % (3 to 6) | 95.2 % (94 to 97) | 95.2 % (94 to 97) |
+| SF9 | 10 | 380 ms | 8.1 % (6 to 10) | 87.5 % (85 to 90) | 84.3 % (82 to 87) |
+| SF9 | 50 | 100 ms | 22.6 % (22 to 24) | 74.8 % (74 to 76) | 74.8 % (74 to 76) |
+| SF9 | 50 | 380 ms | 26.2 % (25 to 28) | 59.4 % (58 to 61) | 51.8 % (51 to 53) |
+
+The rates are parts of the uplinks that the devices send, also of those that the gateway does not receive.
+The tool sees only the others: the first column comes from the log of the gateway. The difference between the
+accepted orders and `txnb` (F20) is equal to the orders that the log of the gateway names as not transmitted,
+except at the two ends of the period.
+
+### A repeated frame (E16)
+
+The device sends each confirmed frame two times, with the same counter, 3 s later. The server gives no order
+for the second one (F21): 0 of 80. At 500 ms, the first one is `LOST`, and at 100 ms it is RX1. In this
+experiment the server checks the frame counter of the devices, as in a real network. In the other
+experiments it does not, because each run starts at the counter 0.
+
+### Rules of the comparison
+
+The program `bench/analyse.py` applies these rules. It is published with them.
+
+- E13: the rules 1 to 3 and 6 of section 7, with 2.5 ms for the two windows, because the delay counts two
+  times in both.
+- E11 and E12: each run is compared with the interval of its setting, as in rule 3. The two settings of E11
+  with a random choice are different: the result of the five runs together is compared with the range of a
+  campaign.
+- E14 and E15: the result of the five runs together is compared with the range.
+- E16: each run must have exactly the predicted result.
+
+A setting that was wrong in a pilot and was corrected is named in the journal.
