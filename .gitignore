@@ -28,3 +28,6 @@ __pycache__/
 /bench/chirpstack/.env
 /bench/.api_key
 /bench/devices.csv
+/bench/tts/.env
+/bench/tts/.api_key
+/bench/tts/devices.csv
