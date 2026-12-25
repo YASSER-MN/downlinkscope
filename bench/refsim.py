@@ -26,12 +26,17 @@ radio_busy is 1 for EMITTING, and airtime_us is its time on air. The packet log
 original code writes a text for each refusal: it goes to the file of --queue-log, or
 to the standard error output.
 
+With --second-gateway, two gateways receive each frame at the same moment. Each one has its own
+address, counter, queue and radio. The two logs then have one line for each copy, and one more
+column, gateway.
+
 Requirements: pip install -r bench/requirements.lock
 """
 
 import argparse
 import base64
 import csv
+import dataclasses
 import json
 import math
 import os
@@ -55,6 +60,9 @@ MAX_ADVANCE_US = 4 * 128 * 10**6
 PULL_PERIOD_S = 10.0
 SPACING_S = 10.0  # smallest time between two uplinks of one device, with --duration
 US_PER_S = 10**6
+# Counter of the second gateway minus that of the first one. Far from each delay R, so that an order can
+# never look like an order for the other gateway.
+SECOND_COUNTER_US = 1_234_567_890
 FIELDS = [
     "dev_addr", "f_cnt", "tmst", "result", "error_rx1", "error_rx2", "lead_us_rx1", "lead_us_rx2", "radio_busy", "radio",
     "airtime_us",
@@ -174,15 +182,30 @@ class Radio:
             item[2]["radio"] = "MISSED"
 
 
+@dataclasses.dataclass
+class Logs:
+    """One line for each copy of an uplink, and one for each datagram. The gateways write into the same logs."""
+
+    rows: list[dict] = dataclasses.field(default_factory=list)
+    packets: list[tuple] = dataclasses.field(default_factory=list)
+
+
 class Gateway:
     """One gateway: its socket, its counter, its radio and its PULL_DATA. The function run() serves it."""
 
-    def __init__(self, args: argparse.Namespace) -> None:
-        self.packets: list[tuple] = []  # the lines of the packet log
-        self.eui = bytes.fromhex(args.gateway_eui)
+    def __init__(self, args: argparse.Namespace, logs: Logs | None = None, eui: str | None = None, source: str | None = None,
+                 counter_us: int = 0, signal: float = 8.0) -> None:  # fmt: skip
+        """source: its address, if it is not the first one of the computer. counter_us: its counter minus
+        clock_us(). signal: signal-to-noise ratio of the uplinks, in dB."""
+        self.logs = logs or Logs()
+        self.eui = bytes.fromhex(eui or args.gateway_eui)
+        self.counter_us = counter_us
+        self.signal = signal
         self.radio = Radio(args.min_lead_us)
         self.rx1_delay = args.rx1_delay
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        if source is not None:
+            self.sock.bind((source, 0))
         self.sock.connect((args.server, args.port))
         self.uplinks: dict[int, dict] = {}
         self.next_pull = 0.0
@@ -190,10 +213,14 @@ class Gateway:
         self.last_pull_answered = False
         self.last_pull = b""
 
+    def clock_us(self) -> int:
+        """The counter of this gateway. Only its last 32 bits go to the server."""
+        return clock_us() + self.counter_us
+
     def note(self, direction: str, data: bytes) -> None:
         """One line of the packet log. The time is the clock of the captures."""
         name = NAMES[data[3]] if len(data) >= 4 and data[3] < len(NAMES) else "UNKNOWN"
-        self.packets.append((time.time_ns() // 1000, direction, name, data[1:3].hex(), len(data)))
+        self.logs.packets.append((time.time_ns() // 1000, direction, name, data[1:3].hex(), len(data), self.eui.hex()))
 
     def send(self, kind: int, body: bytes = b"", token: bytes | None = None) -> None:
         data = b"\x02" + (token or random.randbytes(2)) + bytes([kind]) + self.eui + body
@@ -209,18 +236,20 @@ class Gateway:
 
     def uplink(self, frame: bytes, device: dict, f_cnt: int, moment: int) -> None:
         """The end of a frame arrives at this gateway. moment: from clock_us()."""
-        tmst = moment % 2**32
+        tmst = (moment + self.counter_us) % 2**32
         row = dict.fromkeys(FIELDS, "") | {"dev_addr": device["dev_addr"], "f_cnt": f_cnt, "tmst": tmst}
-        self.uplinks[tmst] = row | {"result": "NO_ORDER", "radio_busy": 0}
+        row |= {"result": "NO_ORDER", "radio_busy": 0, "gateway": self.eui.hex()}
+        self.uplinks[tmst] = row
+        self.logs.rows.append(row)
         rxpk = {
             "tmst": tmst, "freq": 868.1, "chan": 0, "rfch": 0, "stat": 1, "modu": "LORA", "datr": "SF7BW125",
-            "codr": "4/5", "rssi": -60, "lsnr": 8.0, "size": len(frame), "data": base64.b64encode(frame).decode(),
+            "codr": "4/5", "rssi": -60, "lsnr": self.signal, "size": len(frame), "data": base64.b64encode(frame).decode(),
         }  # fmt: skip
         self.send(PUSH_DATA, json.dumps({"rxpk": [rxpk]}).encode())
 
     def order(self, token: bytes, body: bytes) -> None:
         txpk = json.loads(body)["txpk"]
-        now = clock_us()
+        now = self.clock_us()
         window, row = "", {}  # an order that belongs to no uplink is also transmitted
         for name, delay in (("rx1", self.rx1_delay), ("rx2", self.rx1_delay + 1)):
             uplink = self.uplinks.get((txpk["tmst"] - delay * US_PER_S) % 2**32)
@@ -239,9 +268,9 @@ class Gateway:
         """Do all that is due now. The result: the time of the next work, for time.monotonic()."""
         if time.monotonic() >= self.next_pull:
             self.pull()
-        self.radio.looks(clock_us())
+        self.radio.looks(self.clock_us())
         look = self.radio.next_look()
-        return min(self.next_pull, math.inf if look is None else look / US_PER_S)
+        return min(self.next_pull, math.inf if look is None else (look - self.counter_us) / US_PER_S)
 
     def receive(self) -> None:
         """One datagram that is ready."""
@@ -269,7 +298,7 @@ def transmit(gateways: list[Gateway], device: dict, f_cnt: int) -> None:
     """A device sends one frame. All the gateways receive the end of it at the same moment."""
     frame = confirmed_uplink(bytes.fromhex(device["dev_addr"])[::-1], bytes.fromhex(device["nwk_s_key"]), f_cnt)
     moment = clock_us()
-    while any(moment % 2**32 in gateway.uplinks for gateway in gateways):  # the value identifies the uplink
+    while any((moment + gateway.counter_us) % 2**32 in gateway.uplinks for gateway in gateways):  # the value identifies the uplink
         moment = clock_us()
     for gateway in gateways:
         gateway.uplink(frame, device, f_cnt, moment)
@@ -287,6 +316,17 @@ def finish(gateways: list[Gateway], drain: float) -> None:
         gateway.next_pull = math.inf
     run(gateways, drain, lambda: all(gateway.last_pull_answered for gateway in gateways))
     run(gateways, 0.3)
+
+
+def eui_text(text: str) -> str:
+    if not re.fullmatch(r"[0-9a-f]{16}", text):
+        raise argparse.ArgumentTypeError("must have 16 hexadecimal characters")
+    return text
+
+
+def two_numbers(text: str) -> tuple[float, float]:
+    first, second = (float(part) for part in text.split(","))
+    return first, second
 
 
 def redirect_original_texts(path: pathlib.Path | None):
@@ -307,6 +347,12 @@ def main() -> int:
     parser.add_argument("--server", default="10.10.2.2")
     parser.add_argument("--port", type=int, default=1700)
     parser.add_argument("--gateway-eui", default="d15c000000000001")
+    parser.add_argument("--second-gateway", type=eui_text, metavar="EUI", help="a second gateway receives the same frames")
+    parser.add_argument("--second-source", default="10.10.1.3", metavar="ADDRESS", help="its address (default: 10.10.1.3)")
+    parser.add_argument(
+        "--signal", type=two_numbers, metavar="A,B", help="signal-to-noise ratio at the two gateways in dB (default: 8,8). "
+        "With a negative value: --signal=-1,8"
+    )  # fmt: skip
     parser.add_argument("--devices-file", type=pathlib.Path, default=bench / "devices.csv")
     traffic = parser.add_mutually_exclusive_group()
     traffic.add_argument("--count", type=int, default=5, help="number of uplinks (default: 5)")
@@ -327,6 +373,10 @@ def main() -> int:
     args = parser.parse_args()
     if (args.duration is None) != (args.seed is None):
         parser.error("--duration and --seed belong together")
+    if args.signal and not args.second_gateway:
+        parser.error("--signal needs --second-gateway")
+    if args.second_gateway == args.gateway_eui:
+        parser.error("the two gateways have the same EUI")
 
     with args.devices_file.open(newline="", encoding="ascii") as handle:
         devices = list(csv.DictReader(handle))
@@ -346,7 +396,11 @@ def main() -> int:
     standard_output = redirect_original_texts(args.queue_log)
     cmac(bytes(16), b"")  # loads the library now, and not at the first uplink
     try:
-        gateways = [Gateway(args)]
+        logs = Logs()
+        signals = args.signal or (8.0, 8.0)
+        gateways = [Gateway(args, logs, signal=signals[0])]
+        if args.second_gateway:
+            gateways.append(Gateway(args, logs, args.second_gateway, args.second_source, SECOND_COUNTER_US, signals[1]))
         run(gateways, 10.0, lambda: all(gateway.connected for gateway in gateways))
         for gateway in gateways:
             gateway.next_pull = time.monotonic() + PULL_PERIOD_S
@@ -375,16 +429,18 @@ def main() -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    rows = list(gateways[0].uplinks.values())
+    rows = logs.rows
+    gateway_column = ["gateway"] if args.second_gateway else []
     with args.log.open("w", newline="", encoding="ascii") if args.log else standard_output as output:
-        writer = csv.DictWriter(output, FIELDS, lineterminator="\n")
+        writer = csv.DictWriter(output, FIELDS + gateway_column, extrasaction="ignore", lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
     if args.packets:
         with args.packets.open("w", newline="", encoding="ascii") as handle:
             lines = csv.writer(handle, lineterminator="\n")
-            lines.writerow(["time_us", "direction", "type", "token", "bytes"])
-            lines.writerows(gateways[0].packets)
+            columns = ["time_us", "direction", "type", "token", "bytes", *gateway_column]
+            lines.writerow(columns)
+            lines.writerows(packet[: len(columns)] for packet in logs.packets)
     counts = {name: sum(row["result"] == name for row in rows) for name in ("RX1", "RX2", "LOST", "NO_ORDER")}
     ends = {name: sum(row["radio"] == name for row in rows) for name in ("SENT", "EMITTING", "OVERWRITTEN", "MISSED")}
     print(f"{counts}, radio: {ends}", file=sys.stderr)

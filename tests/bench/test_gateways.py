@@ -7,6 +7,7 @@ Usage: test_gateways.py (from the root of the repository)
 """
 
 import contextlib
+import csv
 import ctypes
 import hashlib
 import heapq
@@ -28,7 +29,8 @@ sys.dont_write_bytecode = True
 
 import refsim  # noqa: E402
 
-FIRST = "10.10.1.2"
+FIRST, SECOND = "10.10.1.2", "10.10.1.3"
+EUI, EUI2 = "d15c000000000001", "d15c000000000002"
 US, MS, S = 1_000, 1_000_000, 1_000_000_000  # in ns
 
 
@@ -59,7 +61,8 @@ class World:
     each run gives the same result. The counter of the gateway returns to 0 after 5 s.
 
     The server is a small one: PUSH_ACK and PULL_ACK at once, p ms after an uplink the order for RX1, and
-    1 ms after a refusal the order for RX2, with the same token."""
+    1 ms after a refusal the order for RX2, with the same token. If copies of a frame come in 200 ms, the
+    one with the best signal gets the order, and a later copy gets nothing (F17)."""
 
     AF_INET, SOCK_DGRAM = socket.AF_INET, socket.SOCK_DGRAM
     P_MS = 340
@@ -74,6 +77,7 @@ class World:
         self.tokens = itertools.count(0x1000)
         self.sent = []
         self.second_orders = {}
+        self.copies = {}  # frame: time of the first copy, copies
 
     # The modules
     def monotonic_ns(self):
@@ -112,11 +116,18 @@ class World:
         elif kind == refsim.PUSH_DATA:
             self.answer(endpoint, b"\x02" + token + bytes([refsim.PUSH_ACK]))
             for rxpk in json.loads(data[12:]).get("rxpk", []):
-                self.after(self.P_MS * MS, lambda rxpk=rxpk: self.order(endpoint, rxpk))
+                self.uplink(endpoint, rxpk)
         elif kind == refsim.TX_ACK and data[12:]:
             second = self.second_orders.pop(token, None)
             if second is not None:
                 self.after(1 * MS, lambda: self.answer(endpoint, second))
+
+    def uplink(self, endpoint, rxpk):
+        first, copies = self.copies.setdefault(rxpk["data"], (self.ns, []))
+        if self.ns - first <= 200 * MS:
+            copies.append((endpoint, rxpk))
+        if len(copies) == 1 and self.ns == first:
+            self.after(self.P_MS * MS, lambda: self.order(*max(copies, key=lambda copy: copy[1]["lsnr"])))
 
     def order(self, endpoint, rxpk):
         token = next(self.tokens).to_bytes(2, "big")
@@ -187,6 +198,83 @@ class Unchanged(unittest.TestCase):
                 log, packets = run_program(world, *options)
                 sent = "".join(f"{time} {data.hex()}\n" for time, _, data in world.sent)
                 self.assertEqual(hashlib.sha256((sent + log + packets).encode()).hexdigest(), expected, log)
+
+
+def table(text):
+    return list(csv.DictReader(io.StringIO(text)))
+
+
+def uplinks_of(world):
+    """Each PUSH_DATA with an uplink: time in us, address, EUI, token, rxpk."""
+    return [
+        (time, source, data[4:12].hex(), data[1:3], json.loads(data[12:])["rxpk"][0])
+        for time, source, data in world.sent
+        if data[3] == refsim.PUSH_DATA and b"rxpk" in data
+    ]
+
+
+class TwoGateways(unittest.TestCase):
+    OPTIONS = ("--count", 10, "--gap", 2.2, "--second-gateway", EUI2)
+
+    def run_two(self, fast_ms, slow_ms, *options):
+        world = World({FIRST: fast_ms, SECOND: slow_ms})
+        log, packets = run_program(world, *self.OPTIONS, *options)
+        return world, table(log), table(packets)
+
+    def test_one_frame_two_copies(self):
+        """The same bytes at the same moment, from two addresses, with two counters."""
+        world, _, _ = self.run_two(50, 240, "--signal=-1,8")
+        copies = uplinks_of(world)
+        self.assertEqual(len(copies), 20)
+        differences = set()
+        for left, right in zip(copies[::2], copies[1::2], strict=True):
+            self.assertEqual(left[0], right[0])
+            self.assertEqual((left[1:3], right[1:3]), ((FIRST, EUI), (SECOND, EUI2)))
+            self.assertNotEqual(left[3], right[3])
+            self.assertEqual((left[4]["lsnr"], right[4]["lsnr"]), (-1, 8))
+            differences.add((right[4]["tmst"] - left[4]["tmst"]) % 2**32)
+            for rxpk in (left[4], right[4]):
+                del rxpk["lsnr"], rxpk["tmst"]
+            self.assertEqual(left[4], right[4])
+        self.assertEqual(differences, {1_234_567_890})
+
+    def test_normal_signal(self):
+        world, _, _ = self.run_two(50, 60)
+        self.assertEqual({copy[4]["lsnr"] for copy in uplinks_of(world)}, {8})
+
+    def test_log(self):
+        """One line for each copy. The lead of the order: 1000 - fast - 340 - the gateway of the order."""
+        for fast, slow, answering, lead_ms in ((50, 240, EUI2, 370), (50, 260, EUI, 560), (290, 330, EUI2, 40)):
+            with self.subTest(fast=fast, slow=slow):
+                _, log, _ = self.run_two(fast, slow, "--signal=-1,8")
+                self.assertEqual([row["gateway"] for row in log], [EUI, EUI2] * 10)
+                self.assertEqual([row["f_cnt"] for row in log[::2]], [row["f_cnt"] for row in log[1::2]])
+                for row in log:
+                    if row["gateway"] != answering:
+                        self.assertEqual((row["result"], row["error_rx1"], row["radio"]), ("NO_ORDER", "", ""))
+                    elif lead_ms > 42.5:
+                        self.assertEqual((row["result"], row["lead_us_rx1"], row["radio"]), ("RX1", str(lead_ms * 1000), "SENT"))
+                    else:
+                        self.assertEqual((row["result"], row["error_rx1"], row["error_rx2"]), ("RX2", "TOO_LATE", "NONE"))
+
+    def test_packet_log(self):
+        """Each datagram with its gateway, in the order of each gateway."""
+        world, _, packets = self.run_two(50, 240)
+        self.assertEqual({row["gateway"] for row in packets}, {EUI, EUI2})
+        for source, eui in ((FIRST, EUI), (SECOND, EUI2)):
+            sent = [(data[1:3].hex(), str(len(data))) for _, address, data in world.sent if address == source]
+            rows = [(row["token"], row["bytes"]) for row in packets if row["gateway"] == eui and row["direction"] == "sent"]
+            self.assertEqual(rows, sent)
+            kinds = [row["type"] for row in packets if row["gateway"] == eui]
+            self.assertEqual(kinds.count("PULL_DATA"), kinds.count("PULL_ACK"))
+            self.assertGreater(kinds.count("PULL_DATA"), 2)
+
+    def test_wrong_options(self):
+        for options in (("--signal", "1,2"), ("--second-gateway", EUI), ("--second-gateway", "12"),
+                        ("--second-gateway", EUI2, "--signal", "1"), ("--second-gateway", EUI2, "--signal", "a,b")):  # fmt: skip
+            with self.subTest(options=options), self.assertRaises(SystemExit) as stop:
+                run_program(World({FIRST: 0, SECOND: 0}), "--count", 1, *options)
+            self.assertEqual(stop.exception.code, 2)
 
 
 if __name__ == "__main__":
