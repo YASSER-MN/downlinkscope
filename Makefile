@@ -1,5 +1,5 @@
 # DownlinkScope build file.
-# Targets: all, test, asan, fuzz, lint, format, compdb, verify-fast, verify, bench-lib,
+# Targets: all, test, asan, coverage, fuzz, lint, format, compdb, verify-fast, verify, bench-lib,
 # predictions, reproduce, bench-up, bench-down, clean, help.
 
 CC      ?= cc
@@ -60,7 +60,7 @@ GATEWAY_FLAGS := -O2 -fPIC -Ibench/gateway -isystem $(SEMTECH_DIR)
 LINT_SRC := $(wildcard src/*.c include/dls/*.h tests/unit/*.c tests/fuzz/*.c)
 GATEWAY_LINT := $(wildcard bench/gateway/*.[ch])
 
-.PHONY: all test asan fuzz lint format compdb verify-fast verify bench-lib predictions reproduce \
+.PHONY: all test asan coverage fuzz lint format compdb verify-fast verify bench-lib predictions reproduce \
         bench-up bench-down clean help
 
 all: $(TARGET)
@@ -122,6 +122,13 @@ test: $(TEST_BIN) $(TARGET) $(GATEWAY_LIB)
 asan:
 	$(MAKE) test BUILD=build/asan OPT="$(SAN)" LDFLAGS="-fsanitize=address,undefined" HARDEN=""
 
+# The same tests with the counters of gcov, then a table: lines and branches of each file, and
+# the lines that no test reaches. Start from zero: the counters of two runs are added. Needs gcc.
+coverage:
+	rm -rf build/coverage
+	$(MAKE) test BUILD=build/coverage OPT="-O0 -g --coverage" LDFLAGS="--coverage" HARDEN=""
+	python3 -B tests/coverage.py build/coverage/obj
+
 # Two targets, FUZZ_TIME seconds for each one: the decoders with one datagram, then
 # the linker and the report with a sequence of datagrams. New inputs and findings:
 # build/fuzz.
@@ -153,7 +160,7 @@ lint: $(TARGET)
 	  --std=c11 --inline-suppr -Iinclude src include tests/unit tests/fuzz
 	clang-tidy --quiet $(filter %.c,$(LINT_SRC)) -- $(CPPFLAGS) -I$(UNITY_DIR) -isystem $(CJSON_DIR) $(CSTD) $(PKG_CFLAGS)
 	shellcheck bench/*.sh tests/*.sh tests/golden/*.sh
-	PYTHONPYCACHEPREFIX=$(BUILD)/pycache python3 -m py_compile bench/*.py tests/bench/*.py tests/fuzz/*.py tests/golden/*.py
+	PYTHONPYCACHEPREFIX=$(BUILD)/pycache python3 -m py_compile bench/*.py tests/*.py tests/bench/*.py tests/fuzz/*.py tests/golden/*.py
 	! grep -nE '\<($(SEND_FUNCTIONS))[[:space:]]*\(' src/*.c include/dls/*.h
 	nm -D --undefined-only $(TARGET) >$(BUILD)/symbols.txt
 	grep -q 'pcap_next_ex' $(BUILD)/symbols.txt
@@ -199,6 +206,7 @@ help:
 	@echo "make         build $(TARGET)"
 	@echo "make test    unit tests, then tests of the program (files, live capture)"
 	@echo "make asan    the same tests with sanitizers"
+	@echo "make coverage    the same tests, then the lines and branches that they reach"
 	@echo "make fuzz    fuzz the decoders, then the linker, with clang (FUZZ_TIME=60 seconds each)"
 	@echo "make lint    clang-format check, cppcheck, clang-tidy, shellcheck, passive program"
 	@echo "make format  format the sources in place"

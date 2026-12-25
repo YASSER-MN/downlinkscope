@@ -32,6 +32,7 @@ import validate  # noqa: E402
 
 # The Makefile starts only this file: these tests are a part of it.
 from event_bytes import ack, down  # noqa: E402
+from test_coverage import Coverage  # noqa: E402, F401
 from test_diagnose import Delay, Name, Path, Service  # noqa: E402, F401
 from test_gateways import (  # noqa: E402, F401
     Compared, HalfDuplex, Pause, Repeated, Status, TokensOfTwoGateways, TwoGateways, Unchanged,
