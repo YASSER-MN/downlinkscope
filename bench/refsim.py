@@ -31,6 +31,9 @@ to the standard error output.
 With --half-duplex, a gateway receives nothing while its radio transmits, as a real one. An uplink that
 is on air at the same time as an order gives one line NOT_RECEIVED in the log, and no datagram.
 
+With --stat, a gateway sends its report each 30 s. An order that comes after the last report is in no
+report. With --repeat, a device sends the same frame again, with the same counter.
+
 With --second-gateway, two gateways receive each frame at the same moment. Each one has its own
 address, counter, queue and radio. The two logs then have one line for each copy, and one more
 column, gateway.
@@ -42,6 +45,7 @@ import argparse
 import base64
 import csv
 import dataclasses
+import datetime
 import json
 import math
 import os
@@ -63,6 +67,8 @@ PUSH_DATA, PUSH_ACK, PULL_DATA, PULL_RESP, PULL_ACK, TX_ACK = range(6)
 QUEUE_LEAD_US = 42_500  # the constants of jitqueue.c: 1.5 ms + 1 ms + 40 ms
 MAX_ADVANCE_US = 4 * 128 * 10**6
 PULL_PERIOD_S = 10.0
+STAT_PERIOD_S = 30.0
+PUSH_ACK_WAIT_S = 0.1  # the original gateway waits two times 50 ms for the answer (F27)
 SPACING_S = 10.0  # smallest time between two uplinks of one device, with --duration
 US_PER_S = 10**6
 # Counter of the second gateway minus that of the first one. Far from each delay R, so that an order can
@@ -137,6 +143,7 @@ class Radio:
         # can have met the frame before this one. A third one is too old: two starts are 83.5 ms apart or more.
         self.frame_before = self.frame
         self.planned_look = 0
+        self.taken = 0  # frames that the radio got, also those that another one replaced: txnb of the report
 
     def order(self, now: int, txpk: dict, row: dict) -> tuple[str, int]:
         """An order from the server: the text for the TX_ACK, and the lead time. NONE: accepted."""
@@ -190,6 +197,7 @@ class Radio:
                     self.frame_before = self.frame
                 row["radio"] = "SENT"
                 self.frame = item
+                self.taken += 1
         # The queue dropped each order whose start is over.
         for item in [item for item in self.waiting if item[0] < now - self.shift_us]:
             self.waiting.remove(item)
@@ -227,6 +235,11 @@ class Gateway:
         self.connected = False
         self.last_pull_answered = False
         self.last_pull = b""
+        # Counts since the last report, and the PUSH_DATA that wait for their answer: token, time.
+        self.next_stat = time.monotonic() + STAT_PERIOD_S if getattr(args, "stat", False) else math.inf
+        self.received = self.orders = self.reported_frames = 0
+        self.waiting: dict[bytes, float] = {}
+        self.answered: list[bool] = []
 
     def clock_us(self) -> int:
         """The counter of this gateway. Only its last 32 bits go to the server."""
@@ -239,6 +252,8 @@ class Gateway:
 
     def send(self, kind: int, body: bytes = b"", token: bytes | None = None) -> None:
         data = b"\x02" + (token or random.randbytes(2)) + bytes([kind]) + self.eui + body
+        if kind == PUSH_DATA:
+            self.waiting[data[1:3]] = time.monotonic()
         self.note("sent", data)
         self.sock.send(data)
 
@@ -248,6 +263,24 @@ class Gateway:
         self.last_pull_answered = False
         self.send(PULL_DATA, token=self.last_pull)
         self.next_pull = time.monotonic() + (PULL_PERIOD_S if self.connected else 1.0)
+
+    def stat(self) -> None:
+        """The report of lora_pkt_fwd.c, in its own datagram: the original adds it to an uplink that is ready.
+        A PUSH_DATA whose wait is not over counts in the next report."""
+        now = time.monotonic()
+        self.answered += [False for sent in self.waiting.values() if now - sent > PUSH_ACK_WAIT_S]
+        self.waiting = {token: sent for token, sent in self.waiting.items() if now - sent <= PUSH_ACK_WAIT_S}
+        report = {
+            "time": f"{datetime.datetime.fromtimestamp(time.time_ns() // 10**9, datetime.UTC):%Y-%m-%d %H:%M:%S} GMT",
+            "rxnb": self.received, "rxok": self.received, "rxfw": self.received,
+            "ackr": round(100 * sum(self.answered) / len(self.answered), 1) if self.answered else 0.0,
+            "dwnb": self.orders, "txnb": self.radio.taken - self.reported_frames,
+        }  # fmt: skip
+        self.received = self.orders = 0
+        self.reported_frames = self.radio.taken
+        self.answered = []
+        self.next_stat += STAT_PERIOD_S
+        self.send(PUSH_DATA, json.dumps({"stat": report}).encode())
 
     def uplink(self, frame: bytes, device: dict, f_cnt: int, moment: int) -> None:
         """The end of a frame arrives at this gateway. moment: from clock_us()."""
@@ -263,6 +296,7 @@ class Gateway:
                 row["result"] = "NOT_RECEIVED"
                 return
         self.uplinks[tmst] = row
+        self.received += 1
         rxpk = {
             "tmst": tmst, "freq": 868.1, "chan": 0, "rfch": 0, "stat": 1, "modu": "LORA", "datr": "SF7BW125",
             "codr": "4/5", "rssi": -60, "lsnr": self.signal, "size": len(frame), "data": base64.b64encode(frame).decode(),
@@ -271,6 +305,7 @@ class Gateway:
 
     def order(self, token: bytes, body: bytes) -> None:
         txpk = json.loads(body)["txpk"]
+        self.orders += 1
         now = self.clock_us()
         window, row = "", {}  # an order that belongs to no uplink is also transmitted
         for name, delay in (("rx1", self.rx1_delay), ("rx2", self.rx1_delay + 1)):
@@ -291,8 +326,10 @@ class Gateway:
         if time.monotonic() >= self.next_pull:
             self.pull()
         self.radio.looks(self.clock_us())
+        if time.monotonic() >= self.next_stat:
+            self.stat()
         look = self.radio.next_look()
-        return min(self.next_pull, math.inf if look is None else (look - self.counter_us) / US_PER_S)
+        return min(self.next_pull, self.next_stat, math.inf if look is None else (look - self.counter_us) / US_PER_S)
 
     def receive(self) -> None:
         """One datagram that is ready."""
@@ -300,6 +337,10 @@ class Gateway:
         self.note("received", data)
         if len(data) >= 4 and data[0] == 2 and data[3] == PULL_RESP:
             self.order(data[1:3], data[4:])
+        elif len(data) >= 4 and data[3] == PUSH_ACK:
+            sent = self.waiting.pop(data[1:3], None)
+            if sent is not None:
+                self.answered.append(time.monotonic() - sent <= PUSH_ACK_WAIT_S)
         elif len(data) >= 4 and data[3] == PULL_ACK:
             self.connected = True
             self.last_pull_answered = self.last_pull_answered or data[1:3] == self.last_pull
@@ -316,14 +357,34 @@ def run(gateways: list[Gateway], seconds: float, done: Callable[[], bool] = lamb
                 gateway.receive()
 
 
-def transmit(gateways: list[Gateway], device: dict, f_cnt: int) -> None:
+def uplink_frame(device: dict, f_cnt: int) -> bytes:
+    return confirmed_uplink(bytes.fromhex(device["dev_addr"])[::-1], bytes.fromhex(device["nwk_s_key"]), f_cnt)
+
+
+def transmit(gateways: list[Gateway], frame: bytes, device: dict, f_cnt: int) -> None:
     """A device sends one frame. All the gateways receive the end of it at the same moment."""
-    frame = confirmed_uplink(bytes.fromhex(device["dev_addr"])[::-1], bytes.fromhex(device["nwk_s_key"]), f_cnt)
     moment = clock_us()
-    while any((moment + gateway.counter_us) % 2**32 in gateway.uplinks for gateway in gateways):  # the value identifies the uplink
+    while any((moment + gateway.counter_us) % 2**32 in gateway.uplinks for gateway in gateways):  # it identifies the uplink
         moment = clock_us()
     for gateway in gateways:
         gateway.uplink(frame, device, f_cnt, moment)
+
+
+def send_at(gateways: list[Gateway], devices: list[dict], times: list[tuple[int, int]], first_f_cnt: int, repeat: int,
+            repeat_after_us: int) -> None:  # fmt: skip
+    """times: (time in us, number of the device), sorted. Each frame is sent again repeat times, with the same bytes."""
+    f_cnt = [first_f_cnt] * len(devices)
+    moments = []  # time, number of the uplink, device, counter
+    for number, (moment, device) in enumerate(times):
+        moments += [(moment + again * repeat_after_us, number, device, f_cnt[device]) for again in range(repeat + 1)]
+        f_cnt[device] += 1
+    frames: dict[int, bytes] = {}
+    start = clock_us()
+    for moment, number, device, counter in sorted(moments):
+        run(gateways, (start + moment - clock_us()) / US_PER_S)
+        if number not in frames:
+            frames[number] = uplink_frame(devices[device], counter)
+        transmit(gateways, frames[number], devices[device], counter)
 
 
 def finish(gateways: list[Gateway], drain: float) -> None:
@@ -335,7 +396,7 @@ def finish(gateways: list[Gateway], drain: float) -> None:
     run(gateways, drain)
     for gateway in gateways:
         gateway.pull()
-        gateway.next_pull = math.inf
+        gateway.next_pull = gateway.next_stat = math.inf
     run(gateways, drain, lambda: all(gateway.last_pull_answered for gateway in gateways))
     run(gateways, 0.3)
 
@@ -375,6 +436,7 @@ def main() -> int:
         "--signal", type=two_numbers, metavar="A,B", help="signal-to-noise ratio at the two gateways in dB (default: 8,8). "
         "With a negative value: --signal=-1,8"
     )  # fmt: skip
+    parser.add_argument("--stat", action="store_true", help="send the report of the gateway each 30 s")
     parser.add_argument("--half-duplex", action="store_true", help="a gateway receives nothing while it transmits")
     parser.add_argument("--devices-file", type=pathlib.Path, default=bench / "devices.csv")
     traffic = parser.add_mutually_exclusive_group()
@@ -383,6 +445,8 @@ def main() -> int:
     parser.add_argument("--gap", type=float, default=1.2, help="with --count: seconds between two uplinks (default: 1.2)")
     parser.add_argument("--period", type=int, default=20, metavar="SECONDS", help="with --duration (default: 20)")
     parser.add_argument("--seed", type=int, help="necessary with --duration: the same seed gives the same times")
+    parser.add_argument("--repeat", type=int, metavar="N", help="each device ignores the answer and sends the same frame N times more")
+    parser.add_argument("--repeat-after", type=float, metavar="S", help="with --repeat: seconds between two of them")
     parser.add_argument("--rx1-delay", type=int, choices=range(1, 16), default=1, metavar="R", help="1 to 15 s (default: 1)")
     parser.add_argument(
         "--min-lead-us", type=int, choices=(42500, 32500), default=42500, help="42500: sx1302_hal, 32500: packet_forwarder"
@@ -396,6 +460,10 @@ def main() -> int:
     args = parser.parse_args()
     if (args.duration is None) != (args.seed is None):
         parser.error("--duration and --seed belong together")
+    if (args.repeat is None) != (args.repeat_after is None) or (args.repeat and args.duration):
+        parser.error("--repeat and --repeat-after belong together, with --count")
+    if args.repeat is not None and (args.repeat < 1 or args.repeat_after <= args.rx1_delay + 1):
+        parser.error("--repeat: 1 or more, and --repeat-after: after the start of the second window, R + 1 s")
     if args.signal and not args.second_gateway:
         parser.error("--signal needs --second-gateway")
     if args.second_gateway == args.gateway_eui:
@@ -413,6 +481,8 @@ def main() -> int:
             times = uplink_times(len(devices), args.duration, args.period, random.Random(args.seed))
         except ValueError as exc:
             parser.error(str(exc))
+    elif args.repeat:
+        times = [(round(index * args.gap * US_PER_S), index % len(devices)) for index in range(args.count)]
     elif len(devices) * args.gap < args.rx1_delay + 1.5 and args.count > len(devices):
         print(f"warning: a device sends again before its RX2 window ends ({len(devices)} devices)", file=sys.stderr)
 
@@ -432,15 +502,11 @@ def main() -> int:
             return 1
         if times is None:
             for index in range(args.count):
-                transmit(gateways, devices[index % len(devices)], args.first_fcnt + index // len(devices))
+                device, f_cnt = devices[index % len(devices)], args.first_fcnt + index // len(devices)
+                transmit(gateways, uplink_frame(device, f_cnt), device, f_cnt)
                 run(gateways, args.gap)
         else:
-            start = clock_us()
-            f_cnt = [args.first_fcnt] * len(devices)
-            for moment, device in times:
-                run(gateways, (start + moment - clock_us()) / US_PER_S)
-                transmit(gateways, devices[device], f_cnt[device])
-                f_cnt[device] += 1
+            send_at(gateways, devices, times, args.first_fcnt, args.repeat or 0, round((args.repeat_after or 0) * US_PER_S))
         finish(gateways, args.rx1_delay + 3 if args.drain is None else args.drain)
     except FileNotFoundError as exc:
         print(f"error: {exc}", file=sys.stderr)
