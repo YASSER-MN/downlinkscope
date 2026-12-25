@@ -86,6 +86,7 @@ Versions: ChirpStack 4.20.1, Gateway Bridge 4.1.2, `sx1302_hal` 2.1.0.
 | F12 | The setting `rx_window` of a region selects the orders of an answer: 0 for RX1 and RX2, 1 for RX1, 2 for RX2. ChirpStack does not measure the round trip to the gateway. Its configuration file only says that the round trip must be less than the first window | `downlink/data.rs`, `set_tx_info`; `cmd/configfile.rs`, `deduplication_delay` |
 | F13 | The European rules limit the transmit time of a gateway that does not listen first: in one hour, 1 % (36 s) in 865 to 868 MHz and in 868.0 to 868.6 MHz (RX1), and 10 % (360 s) in 869.4 to 869.65 MHz (RX2). The Semtech program does not apply this limit. ChirpStack only stores the values that its own gateway program sends | ERC Recommendation 70-03, annex 1 (h1.4, h1.5, h1.7) and appendix 5; no such code in `packet_forwarder/src`; `uplink/stats.rs`, `gw.proto` ("Concentratord only") |
 | F14 | Before the answer, the server waits `get_downlink_data_delay`, and also the difference if the RX1 delay of the device is longer than `rx1_delay` of the region. The purpose is more time for the application, not for the link | `uplink/data.rs`, `start_downlink_data_flow`, `rx1_delay_increase` |
+| F15 | `jit_peek()` reads outside of its array when it drops the only order of the queue. The answer is correct in each case: there is no order to take | `jitqueue.c`, `jit_peek`, index -1. The adapter of the bench puts one node before the queue (`bench/gateway/queue.c`) |
 
 F6 and F7 decide the second ground truth (requirement V2). F8 is the reason
 for `mac_commands_disabled` in the bench configuration. F9 means that the
@@ -444,6 +445,11 @@ radio. It takes the accepted orders that count, sorted by their start
 comes first. If `start - 35 ms` is before the end of the last transmitted order,
 the radio is busy, and the order is not transmitted. Else it is transmitted,
 and its end is `start + time on air`.
+
+The gateway looks at its queue each 10 ms, so it takes an order at an unknown moment
+between 40 and 30 ms before the start, and the program uses 35 ms. If a frame ends in
+this interval, the two can decide differently, and each one is correct with its own last
+frame. The validation counts such an order as `boundary` and not as a difference.
 
 The time on air is the calculation of the gateway (`loragw_aux.c`), in whole
 microseconds:
