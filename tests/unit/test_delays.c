@@ -90,7 +90,7 @@ static void send_frame(int64_t time_us, enum dls_semtech_type type, uint8_t gate
 static void uplink(int64_t time_us, uint8_t gateway, uint8_t f_cnt, int64_t round_trip_us)
 {
     token++;
-    send_frame(time_us, DLS_PUSH_DATA, gateway, (uint32_t)(time_us + gateway * 100 * S), f_cnt);
+    send_frame(time_us, DLS_PUSH_DATA, gateway, (uint32_t)(time_us + gateway * (100 * S)), f_cnt);
     if (round_trip_us >= 0) {
         msg.n_packets = 0;
         send_message(time_us + round_trip_us, DLS_PUSH_ACK, gateway);
@@ -103,7 +103,7 @@ static void order(int64_t uplink_us, uint8_t gateway, int64_t lead_us, int64_t a
 {
     token++;
     send_frame(uplink_us + arrival_us, DLS_PULL_RESP, gateway,
-               (uint32_t)(uplink_us + gateway * 100 * S + lead_us), 1);
+               (uint32_t)(uplink_us + gateway * (100 * S) + lead_us), 1);
     msg.n_packets = 0;
     msg.tx_result = accepted ? DLS_TX_ACCEPTED : DLS_TX_TOO_LATE;
     send_message(uplink_us + arrival_us + 10, DLS_TX_ACK, gateway);

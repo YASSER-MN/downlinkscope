@@ -8,6 +8,7 @@
 
 #include "dls/delays.h"
 #include "dls/tmst.h"
+#include "dls/txnb.h"
 
 #include <ctype.h>
 #include <inttypes.h>
@@ -327,11 +328,35 @@ static void write_not_used(FILE *out, const struct dls_linker *linker)
             linker->answers_without_order);
 }
 
+/* --- Indicators: orders that the gateway transmitted --------------------- */
+
+static void write_transmitted(FILE *out, const struct dls_transmitted *lines, size_t count)
+{
+    if (count == 0) {
+        return;
+    }
+    fputs("\nOrders that the gateway transmitted (txnb)\n", out);
+    fprintf(out, "  %-16s%11s%13s%10s%10s%12s\n", "gateway", "reports", "period_s", "accepted",
+            "txnb", "difference");
+    for (size_t i = 0; i < count; i++) {
+        const struct dls_transmitted *line = &lines[i];
+        char period[NUMBER_TEXT];
+        fputs("  ", out);
+        write_gateway(out, line->gateway);
+        fprintf(out, "%11zu%13s%10" PRIu64 "%10" PRIu64 "%12" PRId64 "\n", line->reports,
+                decimal(period, line->last_us - line->first_us, DLS_US_PER_S, 6), line->accepted,
+                line->txnb, (int64_t)line->accepted - (int64_t)line->txnb);
+    }
+}
+
 bool dls_report_summary(const struct dls_linker *linker, FILE *out)
 {
+    struct dls_transmitted *transmitted = NULL;
+    size_t n_transmitted = 0;
     /* One more element: an allocation of 0 bytes can give NULL. */
     int64_t *margins = reallocarray(NULL, linker->n_uplinks + 1, sizeof *margins);
-    if (margins == NULL) {
+    if (margins == NULL || !dls_transmitted_list(linker, &transmitted, &n_transmitted)) {
+        free(margins);
         return false;
     }
     write_classes(out, linker);
@@ -343,7 +368,9 @@ bool dls_report_summary(const struct dls_linker *linker, FILE *out)
     write_margins(out, linker, DLS_WINDOW_RX2, margins);
     write_sign(out, linker);
     write_not_used(out, linker);
+    write_transmitted(out, transmitted, n_transmitted);
     free(margins);
+    free(transmitted);
     return true;
 }
 

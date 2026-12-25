@@ -1231,7 +1231,7 @@ static void test_copy_best_class(void)
 {
     const uint32_t tmst[4] = {100, 5 * S, 9 * S, 13 * S};
     for (uint8_t i = 0; i < 4; i++) {
-        receive(10 * i, (uint8_t)(i + 1), tmst[i], 0);
+        receive(INT64_C(10) * i, (uint8_t)(i + 1), tmst[i], 0);
     }
     order(100, DEVICE, tmst[1] + S, 1);
     answer(200, 1, DLS_TX_TOO_LATE);
@@ -1240,7 +1240,7 @@ static void test_copy_best_class(void)
 
     restart(S);
     for (uint8_t i = 0; i < 4; i++) {
-        receive(10 * i, (uint8_t)(i + 1), tmst[i], 0);
+        receive(INT64_C(10) * i, (uint8_t)(i + 1), tmst[i], 0);
     }
     order(100, DEVICE, tmst[0] + S, 1);
     answer(200, 1, DLS_TX_TOO_LATE);
@@ -1255,7 +1255,7 @@ static void test_copy_best_class(void)
 
     restart(S);
     for (uint8_t i = 0; i < 4; i++) {
-        receive(10 * i, (uint8_t)(i + 1), tmst[i], 0);
+        receive(INT64_C(10) * i, (uint8_t)(i + 1), tmst[i], 0);
     }
     order(100, DEVICE, tmst[2] + 2 * S, 1);
     answer(200, 1, DLS_TX_ACCEPTED);

@@ -22,3 +22,22 @@ closed 1 02000203 {"txpk":{"tmst":5,"freq":868.1,"modu":"LORA","datr":"SF7BW125"
 closed 1 02000205d15c000000000001 {"txpk_ack":{"error":"=,\""}}
 closed 9 02000105d15c000000000001
 closed 14 01
+
+# One frame from two gateways, two round trips. The order through the first one is refused:
+# lost, but in time through the second one.
+copies 0 02000100d15c000000000001 {"rxpk":[{"tmst":100,"freq":868.1,"stat":1,"modu":"LORA","datr":"SF7BW125","codr":"4/5","size":12,"data":"gABQ0QAAAAABAgME"}]}
+copies 1 02000200d15c000000000002 {"rxpk":[{"tmst":7000,"freq":868.1,"stat":1,"modu":"LORA","datr":"SF7BW125","codr":"4/5","size":12,"data":"gABQ0QAAAAABAgME"}]}
+copies 2 02000201
+copies 4 02000101
+copies 4 02ab0103 {"txpk":{"imme":false,"tmst":1000100,"freq":868.1,"modu":"LORA","datr":"SF7BW125","codr":"4/5","size":12,"data":"YABQ0QAAAAABAgME"}}
+copies 5 02ab0105d15c000000000001 {"txpk_ack":{"error":"TOO_LATE"}}
+
+# Reports before, with and after an uplink. The accepted order is between the first and the last.
+reports 0 02000100d15c000000000001 {"stat":{"time":"2026-12-25 12:00:00 GMT","rxnb":1,"rxok":1,"rxfw":1,"ackr":100.0,"dwnb":1,"txnb":5}}
+reports 0 02000200d15c000000000002 {"stat":{"time":"2026-12-25 12:00:00 GMT","rxnb":1,"rxok":1,"rxfw":1,"ackr":100.0,"dwnb":1,"txnb":1.5}}
+reports 7 02000300d15c000000000001 {"rxpk":[{"tmst":100,"freq":868.1,"stat":1,"modu":"LORA","datr":"SF7BW125","codr":"4/5","size":12,"data":"gABQ0QAAAAABAgME"}],"stat":{"time":"2026-12-25 12:00:00 GMT","rxnb":1,"rxok":1,"rxfw":1,"ackr":100.0,"dwnb":1,"txnb":0}}
+reports 1 02000301
+reports 4 02ab0103 {"txpk":{"imme":false,"tmst":1000100,"freq":868.1,"modu":"LORA","datr":"SF7BW125","codr":"4/5","size":12,"data":"YABQ0QAAAAABAgME"}}
+reports 2 02ab0105d15c000000000001
+reports 9 02000400d15c000000000001 {"stat":{"time":"2026-12-25 12:00:00 GMT","rxnb":1,"rxok":1,"rxfw":1,"ackr":100.0,"dwnb":1,"txnb":1}}
+reports 0 02000500d15c000000000002 {"stat":{"time":"2026-12-25 12:00:00 GMT","rxnb":1,"rxok":1,"rxfw":1,"ackr":100.0,"dwnb":1,"txnb":4294967295}}

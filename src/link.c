@@ -17,7 +17,6 @@
 #define MAX_ORDER_AGE_US (INT64_C(1) << 31) /* after this, a counter value is ambiguous */
 #define MAX_ANSWER_AGE_US (INT64_C(10) * DLS_US_PER_S)
 #define SAME_RECEPTION_US 100000 /* two receptions of one transmission by one gateway */
-#define QUEUE_DELAY_US 35000     /* the gateway takes an order 30 to 40 ms before its start */
 
 /* --- Arrays ------------------------------------------------------------- */
 
@@ -516,7 +515,7 @@ static void replay_radio(struct dls_linker *linker, const struct transmission *l
     for (size_t i = 0; i < count; i++) {
         struct dls_order *order = &linker->orders[list[i].order];
         bool first = i == 0 || memcmp(list[i].gateway, list[i - 1].gateway, 8) != 0;
-        order->radio_busy = !first && list[i].start_us - QUEUE_DELAY_US < end_us;
+        order->radio_busy = !first && list[i].start_us - DLS_QUEUE_DELAY_US < end_us;
         if (!order->radio_busy) {
             end_us = list[i].start_us + order->airtime_us;
         }

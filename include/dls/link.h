@@ -18,6 +18,9 @@
 
 #define DLS_NO_INDEX UINT32_MAX
 
+/* The gateway takes an order from its queue 30 to 40 ms before the start (F9). */
+#define DLS_QUEUE_DELAY_US 35000
+
 /* RX1 opens R after the uplink, and RX2 one second later. */
 enum dls_window { DLS_WINDOW_RX1 = 0, DLS_WINDOW_RX2, DLS_WINDOW_COUNT };
 

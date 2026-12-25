@@ -5,8 +5,10 @@
  * bits select the time after the datagram before it, and the 12 low bits give
  * the length. The direction comes from the type of the message.
  */
+#include "dls/delays.h"
 #include "dls/link.h"
 #include "dls/report.h"
+#include "dls/txnb.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -63,14 +65,14 @@ static void link_message(struct dls_linker *linker, int64_t time_us,
                          const struct dls_semtech_msg *msg)
 {
     const size_t n_uplinks_before = linker->n_uplinks;
-    bool down = msg->type == DLS_PULL_RESP;
+    bool down = msg->type == DLS_PULL_RESP || msg->type == DLS_PUSH_ACK;
     struct dls_datagram datagram = {.ip_version = 4,
                                     .src = {10, 0, 0, down ? 2 : 1},
                                     .dst = {10, 0, 0, down ? 1 : 2},
                                     .src_port = 1700,
                                     .dst_port = 1700};
     require(dls_linker_message(linker, time_us, &datagram, msg), "memory");
-    if (down) {
+    if (msg->type == DLS_PULL_RESP) {
         check_new_order(linker, n_uplinks_before);
     }
 }
@@ -201,6 +203,53 @@ static void check_orders(const struct dls_linker *linker, const struct totals *t
     require(without_uplink == linker->orders_without_uplink, "orders without an uplink");
 }
 
+static void check_spread(const struct dls_spread *spread, size_t most)
+{
+    require(spread->count <= most, "length of a list");
+    for (size_t i = 1; i < DLS_SPREAD_VALUES; i++) {
+        require(spread->values_us[i - 1] <= spread->values_us[i], "the values go up");
+    }
+}
+
+static void check_delays(const struct dls_linker *linker)
+{
+    struct dls_delays delays;
+    require(dls_delays_calculate(linker, &delays), "memory");
+    size_t uplinks = 0;
+    size_t answers = 0;
+    for (size_t i = 0; i < delays.n_gateways; i++) {
+        const struct dls_gateway_delays *gateway = &delays.gateways[i];
+        uplinks += gateway->uplinks;
+        answers += gateway->answers;
+        require(gateway->with_order <= gateway->uplinks, "uplinks with an order");
+        check_spread(&gateway->round_trip, gateway->uplinks);
+        check_spread(&gateway->server, gateway->with_order);
+        require(gateway->rx1_limit_us >= 0, "no negative limit");
+        require(gateway->rx2_limit_us >= gateway->rx1_limit_us, "RX2 is later than RX1");
+    }
+    require(uplinks == linker->n_uplinks, "each uplink has one gateway");
+    require(answers <= delays.frames, "one answer for each frame");
+    require(delays.in_time <= delays.lost && delays.lost <= delays.frames, "lost frames");
+    dls_delays_free(&delays);
+}
+
+static void check_transmitted(const struct dls_linker *linker, const struct totals *totals)
+{
+    struct dls_transmitted *lines = NULL;
+    size_t count = 0;
+    uint64_t accepted = 0;
+    size_t reports = 0;
+    require(dls_transmitted_list(linker, &lines, &count), "memory");
+    for (size_t i = 0; i < count; i++) {
+        accepted += lines[i].accepted;
+        reports += lines[i].reports;
+        require(lines[i].reports >= 2, "two reports");
+    }
+    require(accepted <= totals->accepting, "each accepted order has one gateway");
+    require(reports <= linker->n_reports, "each report has one gateway");
+    free(lines);
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     static FILE *out;
@@ -213,6 +262,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     require(dls_linker_finish(&linker), "memory");
     check_uplinks(&linker, &totals);
     check_orders(&linker, &totals);
+    check_delays(&linker);
+    check_transmitted(&linker, &totals);
     dls_report_csv(&linker, out);
     require(dls_report_summary(&linker, out), "memory");
     require(dls_report_delays(&linker, true, out), "memory");
