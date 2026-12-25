@@ -27,6 +27,8 @@
 #             save the log of ChirpStack since a time (2026-12-24T21:30:00Z)
 #        bench/run.sh steps FILE [--from TIME] [--to TIME] [--csv FILE]
 #             time of each step of the server, from this log (bench/steps.py)
+#        bench/run.sh steps --compare FOLDER
+#             compare p of the tool with these steps, for a stored campaign
 #
 # Before: 'netns.sh up', 'bench.sh up', 'provision.py --devices 8', 'make' and
 # 'make bench-lib'.
@@ -337,7 +339,7 @@ main() {
 
 scenario() {
     [[ $# -eq 1 || ($# -eq 2 && $1 =~ ^(validate|compare|store)$) ]] || {
-        sed -n '3,34p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '3,36p' "$0" | sed 's/^# \{0,1\}//'
         exit 2
     }
     if [[ $1 == compare || $1 == store ]]; then

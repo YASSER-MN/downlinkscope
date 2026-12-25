@@ -147,6 +147,7 @@ section 7). They use only the measured times of the server in `data/e0`.
 
 ```sh
 make predictions        # makes data/prediction-*.csv again. Expected: 'git diff data' shows nothing
+python3 bench/steps.py --compare data/e0        # p of the tool and the log of the server, for each uplink
 python3 bench/analyse.py e1     # after the campaign: data/e1/points.csv and data/e1/limits.csv
 ```
 

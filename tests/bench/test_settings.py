@@ -21,6 +21,7 @@ sys.dont_write_bytecode = True
 import campaign  # noqa: E402
 import plan  # noqa: E402
 import settings  # noqa: E402
+import steps  # noqa: E402
 import validate  # noqa: E402
 
 PROGRAM = ROOT / os.environ.get("DLS_PROGRAM", "build/downlinkscope")
@@ -334,6 +335,55 @@ class Environment(unittest.TestCase):
         run = plan.complete(dict.fromkeys(plan.FIELDS[:8], "1")) | {"rx_window": "2"}
         content = json.loads(campaign.settings_text(run))
         self.assertEqual((content["rx_window"], content["devices"], content["duration_s"]), (2, 1, None))
+
+
+class CompareSteps(unittest.TestCase):
+    """Two runs of 6 uplinks. The capture and the log of the server have different clocks."""
+
+    P_MS = (330.0, 341.5, 336.25, 352.0, 345.0, 338.5)
+    REST_MS = (205.0, 209.0, 207.0, 212.0, 210.0, 206.0)  # p minus the four steps
+    GAPS_S = (0.0, 2.201, 4.402, 6.604, 8.804, 11.006)
+
+    def setUp(self):
+        self.folder = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (self.folder / "runs").mkdir()
+        runs, lines = ["run,date,round_trip_avg_ms"], []
+        for name, minute in (("a", 0), ("b", 2)):
+            runs.append(f"{name},2026-12-24T21:{minute:02}:00Z,200.500")
+            rows = ["time_s,rx1_arrival_ms"]
+            for gap, p, rest in zip(self.GAPS_S, self.P_MS, self.REST_MS, strict=True):
+                rows.append(f"{gap + 0.5:.6f},{p + 200.5:.3f}")
+                lines.append(f"2026-12-24T21:{minute:02}:{gap + 14.3:09.6f}Z,8.000,100.000,{p - rest - 108.1:.3f},0.100")
+            (self.folder / f"runs/{name}.tool.csv").write_text("\n".join(rows) + "\n", encoding="ascii")
+        self.write("runs.csv", runs)
+        self.lines = ["time_utc,a_b_ms,b_c_ms,c_d_ms,d_e_ms", *lines]
+        self.write("steps.csv", self.lines)
+
+    def write(self, name, lines):
+        (self.folder / name).write_text("\n".join(lines) + "\n", encoding="ascii")
+
+    def test_each_uplink_with_its_line(self):
+        pairs = steps.compare(self.folder)
+        expected = [(round(p * 1000), round((p - rest) * 1000)) for p, rest in zip(self.P_MS, self.REST_MS, strict=True)]
+        self.assertEqual(pairs, expected * 2)
+
+    def test_output(self):
+        command = [sys.executable, "-B", ROOT / "bench/steps.py", "--compare", self.folder]
+        text = subprocess.run(command, check=True, capture_output=True, text=True).stdout
+        self.assertIn("12 uplinks, correlation 0.98", text)
+        self.assertIn("p minus the four steps in ms: 5 % 205.000, 50 % 207.000, 95 % 212.000", text)
+
+    def test_missing_line(self):
+        """The other uplinks keep their lines, and the number shows the missing one."""
+        self.write("steps.csv", self.lines[:3] + self.lines[4:])
+        self.assertEqual(len(steps.compare(self.folder)), 11)
+
+    def test_wrong_folder(self):
+        for name in ("steps.csv", "runs.csv"):
+            self.setUp()
+            (self.folder / name).unlink()
+            command = [sys.executable, "-B", ROOT / "bench/steps.py", "--compare", self.folder]
+            self.assertEqual(subprocess.run(command, capture_output=True, check=False).returncode, 2)
 
 
 if __name__ == "__main__":

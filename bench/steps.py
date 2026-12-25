@@ -2,6 +2,7 @@
 """steps.py - time of each step of ChirpStack between an uplink and its order.
 
 Usage: steps.py LOG [--from TIME] [--to TIME] [--csv FILE]     (TIME: 2026-12-24T21:30:00Z)
+       steps.py --compare FOLDER     (a stored campaign: runs.csv, runs/*.tool.csv, steps.csv)
 
 LOG comes from 'bench.sh log'. ChirpStack 4.20.1 writes five lines for each
 confirmed uplink:
@@ -13,18 +14,22 @@ confirmed uplink:
 Not in these steps: the deduplication before a (a wait of about 200 ms), and the
 gateway bridge. An uplink that has not exactly these five lines, or that starts
 before the order of another one leaves, is counted as not used.
+--compare is a validation of the tool: p of each uplink, from the capture, and the sum of its
+four steps, from the log of the server, are two measurements of the same work.
 Only the standard library is necessary.
 """
 
 import argparse
+import bisect
 import csv
 import datetime
 import itertools
 import pathlib
 import re
+import statistics
 import sys
 
-from measures import five_numbers
+from measures import five_numbers, read_csv, to_us
 
 TEXTS = {
     "Uplink received": "a", "Device partially updated": "write", "Downlink-frame saved": "c",
@@ -98,21 +103,85 @@ def write_csv(path: pathlib.Path, uplinks: list[list[int]]) -> None:
             writer.writerow([time.strftime("%Y-%m-%dT%H:%M:%S.%fZ"), *steps])
 
 
+# --- Comparison with the tool ---------------------------------------------
+
+START_US = 60 * 10**6  # the first uplink of a run comes less than 60 s after the date of the run
+NEAR_US = 10**6  # the uplinks of e0 are 2.2 s apart
+
+
+def nearest(times: list[int], time: int) -> int:
+    at = bisect.bisect_left(times, time)
+    return min(range(max(0, at - 1), min(len(times), at + 1)), key=lambda index: abs(times[index] - time))
+
+
+def pair_run(uplinks: list[int], log: list[int]) -> list[int | None]:
+    """The line of the log for each uplink of one run, or None. The two clocks differ by one constant: the one
+    that gives the smallest sum of the distances. An uplink without a near line counts as NEAR_US."""
+    if not log:
+        return [None] * len(uplinks)
+    best: tuple[int, list[int | None]] | None = None
+    for constant in sorted({line - uplink for line in log for uplink in uplinks[:3]}):
+        total, found = 0, []
+        for uplink in uplinks:
+            index = nearest(log, uplink + constant)
+            distance = abs(log[index] - uplink - constant)
+            total += min(distance, NEAR_US)
+            found.append(index if distance < NEAR_US else None)
+        if best is None or total < best[0]:
+            best = total, found
+    return best[1]
+
+
+def compare(folder: pathlib.Path) -> list[tuple[int, int]]:
+    """(p of the tool, sum of the four steps) in us, for each uplink that has its line in the log."""
+    lines = read_csv(folder / "steps.csv")
+    times = [to_time_us(line["time_utc"]) for line in lines]
+    pairs, used = [], set()
+    for run in read_csv(folder / "runs.csv"):
+        rows = read_csv(folder / "runs" / f"{run['run']}.tool.csv")
+        uplinks = [to_us(row["time_s"] + "e3") for row in rows]
+        start = to_time_us(run["date"])
+        first = bisect.bisect_left(times, start)
+        last = bisect.bisect_right(times, start + START_US + uplinks[-1] - uplinks[0])
+        for row, index in zip(rows, pair_run(uplinks, times[first:last]), strict=True):
+            if index is None or not row["rx1_arrival_ms"]:
+                continue
+            if first + index in used:
+                raise ValueError(f"{run['run']}: two uplinks with one line of the log")
+            used.add(first + index)
+            steps = sum(to_us(lines[first + index][name]) for name in ("a_b_ms", "b_c_ms", "c_d_ms", "d_e_ms"))
+            pairs.append((to_us(row["rx1_arrival_ms"]) - to_us(run["round_trip_avg_ms"]), steps))
+    return pairs
+
+
+def comparison(pairs: list[tuple[int, int]]) -> list[str]:
+    _, low, middle, high, _ = five_numbers([p - steps for p, steps in pairs])
+    return [
+        f"{len(pairs)} uplinks, correlation {statistics.correlation(*zip(*pairs, strict=True)):.3f}",
+        f"p minus the four steps in ms: 5 % {low / 1000:.3f}, 50 % {middle / 1000:.3f}, 95 % {high / 1000:.3f}",
+    ]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Time of each step of ChirpStack, from its log")
-    parser.add_argument("log", type=pathlib.Path)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("log", type=pathlib.Path, nargs="?")
+    source.add_argument("--compare", type=pathlib.Path, metavar="FOLDER", help="compare a stored campaign with the tool")
     parser.add_argument("--from", dest="start", metavar="TIME", help="first time that is used")
     parser.add_argument("--to", dest="end", metavar="TIME", help="first time that is not used any more")
     parser.add_argument("--csv", type=pathlib.Path, metavar="FILE", help="also write one line for each used uplink")
     args = parser.parse_args()
     try:
+        if args.compare:
+            print("\n".join(comparison(compare(args.compare))))
+            return 0
         start, end = (None if text is None else to_time_us(text) for text in (args.start, args.end))
         uplinks, unused = read_log(args.log.read_text(encoding="utf-8"), start, end)
         if not uplinks:
             raise ValueError(f"no complete uplink, {unused} not used")
         if args.csv:
             write_csv(args.csv, uplinks)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, KeyError) as exc:
         print(f"steps.py: error: {exc}", file=sys.stderr)
         return 2
     print(f"{len(uplinks)} uplinks used, {unused} not used")

@@ -28,7 +28,9 @@ import steps  # noqa: E402
 import validate  # noqa: E402
 
 # The Makefile starts only this file: these tests are a part of it.
-from test_settings import Columns, Commands, Environment, Lists, Provision, Seen, Server, Times  # noqa: E402, F401
+from test_settings import (  # noqa: E402, F401
+    Columns, Commands, CompareSteps, Environment, Lists, Provision, Seen, Server, Times,
+)  # fmt: skip
 
 PROGRAM = ROOT / os.environ.get("DLS_PROGRAM", "build/downlinkscope")
 CAPTURE = ROOT / "tests/golden/smoke-d380.pcap"
