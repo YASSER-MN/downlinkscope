@@ -344,6 +344,31 @@ run 1 -r "${work}/far" -v
 grep -q "impossible time" "${work}/err" || die "impossible time: $(cat "${work}/err")"
 last_line_is "1 datagrams, 0 malformed; 0 packets, 0 malformed"
 
+# The same file format can count in seconds (option 9 of the interface: 10^0), and 2^63 s is a negative number of 64 bits.
+python3 -B - "${golden}" >"${work}/negative" <<'END'
+import struct
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import make_samples as samples
+
+
+def block(kind, body):
+    body += bytes(-len(body) % 4)
+    size = struct.pack("<I", len(body) + 12)
+    return struct.pack("<I", kind) + size + body + size
+
+
+frame = samples.ipv4(samples.semtech(samples.PULL_ACK), to_server=False)
+unit = struct.pack("<HHBxxxHH", 9, 1, 0, 0, 0)
+data = block(0x0A0D0D0A, struct.pack("<IHHq", 0x1A2B3C4D, 1, 0, -1)) + block(1, struct.pack("<HHI", samples.RAW, 0, 262144) + unit)
+data += block(6, struct.pack("<IIIII", 0, 2**31, 0, len(frame), len(frame)) + frame)
+sys.stdout.buffer.write(data)
+END
+run 1 -r "${work}/negative" -v
+[[ ! -s ${work}/out ]] || die "negative time: $(cat "${work}/out")"
+grep -q "impossible time" "${work}/err" || die "negative time: $(cat "${work}/err")"
+
 # The output fails: a full disk, and a pipe that is closed.
 for arguments in "-r ${good} -v" "-r ${good} -s" "-r ${good} -d" "--help"; do
     state=0

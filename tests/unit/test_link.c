@@ -340,6 +340,19 @@ static void test_link_clock_goes_back(void)
     expect_answer(0, DLS_TX_ACCEPTED);
 }
 
+/* The clock goes back, then returns: the uplink of this moment is too old, the one before it is
+ * not. */
+static void test_link_clock_goes_back_and_returns(void)
+{
+    const int64_t limit = INT64_C(1) << 31;
+    uplink(limit, OTHER_DEVICE, 500);
+    uplink(0, DEVICE, 100);
+    order(limit + 1, DEVICE, 100 + S, 1);
+    order(limit + 2, OTHER_DEVICE, 500 + S, 2);
+    expect_uplink_of(0, DLS_NO_INDEX);
+    expect_uplink_of(1, 0);
+}
+
 /* The counter returns to zero between the uplink and its order. */
 static void test_link_wrap_order(void)
 {
@@ -468,6 +481,17 @@ static void test_link_answer_10s_limit(void)
     expect_no_answer(0);
     TEST_ASSERT_EQUAL_UINT64(1, linker.answers_without_order);
     answer(7 + 10 * S, 1, DLS_TX_ACCEPTED);
+    expect_answer(0, DLS_TX_ACCEPTED);
+}
+
+/* The same limit if the clock goes back, then returns. */
+static void test_link_answer_10s_limit_clock_goes_back(void)
+{
+    order(100 * S, OTHER_DEVICE, 1, 2);
+    order(90 * S, DEVICE, 1, 1);
+    answer(100 * S + 1, 1, DLS_TX_ACCEPTED);
+    expect_no_answer(1);
+    answer(100 * S + 1, 2, DLS_TX_ACCEPTED);
     expect_answer(0, DLS_TX_ACCEPTED);
 }
 
@@ -1010,6 +1034,17 @@ static void test_delays_clock_goes_back(void)
     expect_round_trip(1, 5);
 }
 
+/* The clock goes back, then returns: this PUSH_DATA is too old, the one before it is not. */
+static void test_delays_limit_10s_clock_goes_back(void)
+{
+    uplink_with_token(100 * S, 2);
+    uplink_with_token(90 * S, 1);
+    push_ack(100 * S + 1, 1);
+    push_ack(100 * S + 1, 2);
+    expect_round_trip(0, 1);
+    expect_no_round_trip(1);
+}
+
 static void test_delays_addresses(void)
 {
     uplink_with_token(0, 1);
@@ -1193,6 +1228,18 @@ static void test_copy_first_of_the_gateway(void)
     expect_classes("-cc-");
 }
 
+/* Between two copies, their gateway receives another frame: it is not the first copy of this
+ * gateway. */
+static void test_copy_other_frame_between(void)
+{
+    receive(0, 1, 100, 0);
+    receive(10, 2, 100, 1);
+    receive(200000, 3, 7, 0);
+    receive(200010, 2, 200100, 0);
+    finish_at(20 * S);
+    expect_classes("--cc");
+}
+
 /* A repetition is a new frame, and a later copy belongs to it. */
 static void test_copy_of_repetition(void)
 {
@@ -1297,6 +1344,7 @@ int main(void)
     RUN_TEST(test_link_two_uplinks_1s_apart);
     RUN_TEST(test_link_limit_2_31);
     RUN_TEST(test_link_clock_goes_back);
+    RUN_TEST(test_link_clock_goes_back_and_returns);
     RUN_TEST(test_link_wrap_order);
     RUN_TEST(test_link_wrap_same_value);
     RUN_TEST(test_link_arrays_grow);
@@ -1305,6 +1353,7 @@ int main(void)
     RUN_TEST(test_link_answer_closes_older);
     RUN_TEST(test_link_answer_closes_very_old);
     RUN_TEST(test_link_answer_10s_limit);
+    RUN_TEST(test_link_answer_10s_limit_clock_goes_back);
     RUN_TEST(test_link_answer_other_address);
     RUN_TEST(test_link_answer_two_gateway_addresses);
     RUN_TEST(test_link_answer_other_server_port);
@@ -1341,6 +1390,7 @@ int main(void)
     RUN_TEST(test_delays_same_token);
     RUN_TEST(test_delays_limit_10s);
     RUN_TEST(test_delays_clock_goes_back);
+    RUN_TEST(test_delays_limit_10s_clock_goes_back);
     RUN_TEST(test_delays_addresses);
     RUN_TEST(test_delays_datagrams);
     RUN_TEST(test_delays_first_order);
@@ -1350,6 +1400,7 @@ int main(void)
     RUN_TEST(test_copy_other_frame);
     RUN_TEST(test_copy_same_gateway);
     RUN_TEST(test_copy_first_of_the_gateway);
+    RUN_TEST(test_copy_other_frame_between);
     RUN_TEST(test_copy_of_repetition);
     RUN_TEST(test_copy_chain);
     RUN_TEST(test_copy_clock_goes_back);
