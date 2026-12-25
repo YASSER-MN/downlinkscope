@@ -215,6 +215,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     check_orders(&linker, &totals);
     dls_report_csv(&linker, out);
     require(dls_report_summary(&linker, out), "memory");
+    require(dls_report_delays(&linker, true, out), "memory");
     dls_linker_free(&linker);
     return 0;
 }

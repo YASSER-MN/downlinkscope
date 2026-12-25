@@ -1,10 +1,12 @@
 /*
- * report.c - the CSV file (option -o) and the indicators (option -s).
+ * report.c - the CSV file (option -o), the indicators (option -s) and the delays
+ * (option -d).
  *
  * The numbers are calculated without "double": the texts are exact.
  */
 #include "dls/report.h"
 
+#include "dls/delays.h"
 #include "dls/tmst.h"
 
 #include <ctype.h>
@@ -69,6 +71,13 @@ static void write_answer(FILE *out, const struct dls_order *order)
     }
 }
 
+static void write_gateway(FILE *out, const uint8_t *gateway)
+{
+    for (size_t i = 0; i < 8; i++) {
+        fprintf(out, "%02x", gateway[i]);
+    }
+}
+
 /* "arrival,margin,answer," */
 static void write_order(FILE *out, const struct dls_linker *linker, const struct dls_order *order)
 {
@@ -90,9 +99,7 @@ static void write_uplink(FILE *out, const struct dls_linker *linker,
 {
     char text[NUMBER_TEXT];
     fprintf(out, "%s,", decimal(text, uplink->time_us - linker->first_us, DLS_US_PER_S, 6));
-    for (size_t i = 0; i < sizeof uplink->gateway; i++) {
-        fprintf(out, "%02x", uplink->gateway[i]);
-    }
+    write_gateway(out, uplink->gateway);
     fprintf(out, ",%08" PRIx32 ",%u,%d,%" PRIu32 ",%s,", uplink->dev_addr, uplink->f_cnt,
             uplink->confirmed, uplink->tmst, decimal(text, uplink->freq_hz, 1000000, 6));
     if (uplink->modu == DLS_MODU_LORA) {
@@ -250,16 +257,22 @@ static void write_answers(FILE *out, const struct dls_linker *linker)
 
 /* --- Indicators: margins ------------------------------------------------ */
 
-static int compare_margins(const void *left, const void *right)
+/* The five values, or five times "-". */
+static void write_spread(FILE *out, const struct dls_spread *spread)
 {
-    const int64_t *a = left;
-    const int64_t *b = right;
-    return (*a > *b) - (*a < *b);
+    for (size_t i = 0; i < DLS_SPREAD_VALUES; i++) {
+        char text[NUMBER_TEXT] = "-";
+        if (spread->count > 0) {
+            milliseconds(text, spread->values_us[i]);
+        }
+        fprintf(out, "%11s", text);
+    }
+    fputc('\n', out);
 }
 
-/* Sorted margins of the orders that count. The array has place for one value of each uplink. */
-static size_t sort_margins(const struct dls_linker *linker, enum dls_window window,
-                           int64_t *margins)
+/* The orders that count. The array has place for one value of each uplink. */
+static void write_margins(FILE *out, const struct dls_linker *linker, enum dls_window window,
+                          int64_t *margins)
 {
     size_t count = 0;
     for (size_t i = 0; i < linker->n_uplinks; i++) {
@@ -268,25 +281,9 @@ static size_t sort_margins(const struct dls_linker *linker, enum dls_window wind
             margins[count++] = dls_order_margin(linker, order);
         }
     }
-    qsort(margins, count, sizeof *margins, compare_margins);
-    return count;
-}
-
-static void write_margins(FILE *out, const struct dls_linker *linker, enum dls_window window,
-                          int64_t *margins)
-{
-    static const size_t percents[] = {0, 5, 50, 95, 100}; /* 0: the smallest value */
-    size_t count = sort_margins(linker, window, margins);
+    struct dls_spread spread = dls_spread_of(margins, count);
     fprintf(out, "  %-4s%10zu", window == DLS_WINDOW_RX1 ? "RX1" : "RX2", count);
-    for (size_t i = 0; i < sizeof percents / sizeof percents[0]; i++) {
-        char text[NUMBER_TEXT] = "-";
-        if (count > 0) {
-            size_t position = (percents[i] * count + 99) / 100; /* rounded up, from 1 */
-            milliseconds(text, margins[position > 0 ? position - 1 : 0]);
-        }
-        fprintf(out, "%11s", text);
-    }
-    fputc('\n', out);
+    write_spread(out, &spread);
 }
 
 /* --- Indicators: checks ------------------------------------------------- */
@@ -347,5 +344,59 @@ bool dls_report_summary(const struct dls_linker *linker, FILE *out)
     write_sign(out, linker);
     write_not_used(out, linker);
     free(margins);
+    return true;
+}
+
+/* --- Delays ------------------------------------------------------------- */
+
+static void write_gateway_delays(FILE *out, const struct dls_gateway_delays *gateway)
+{
+    char rx1[NUMBER_TEXT];
+    char rx2[NUMBER_TEXT];
+    fputs("Gateway ", out);
+    write_gateway(out, gateway->gateway);
+    fprintf(out, ": %zu uplinks, %zu with a round trip, %zu with an order\n", gateway->uplinks,
+            gateway->round_trip.count, gateway->with_order);
+    fprintf(out, "  %-17s%11s%11s%11s%11s%11s\n", "", "min", "5 %", "50 %", "95 %", "max");
+    fprintf(out, "  %-17s", "Round trip in ms");
+    write_spread(out, &gateway->round_trip);
+    fprintf(out, "  %-17s", "Server in ms");
+    write_spread(out, &gateway->server);
+    if (gateway->server.count == 0) {
+        fputs("  No time of the server: no limit\n\n", out);
+        return;
+    }
+    fprintf(out, "  RX1 in time up to a round trip of %s ms, RX2 up to %s ms\n\n",
+            milliseconds(rx1, gateway->rx1_limit_us), milliseconds(rx2, gateway->rx2_limit_us));
+}
+
+static void write_frames(FILE *out, const struct dls_delays *delays)
+{
+    fprintf(out, "Frames of several gateways: %zu, answer through ", delays->frames);
+    for (size_t i = 0; i < delays->n_gateways; i++) {
+        fputs(i > 0 ? ", " : "", out);
+        write_gateway(out, delays->gateways[i].gateway);
+        fprintf(out, ": %zu", delays->gateways[i].answers);
+    }
+    fprintf(out, "\nLOST: %zu, in time through another gateway: %zu\n", delays->lost,
+            delays->in_time);
+}
+
+bool dls_report_delays(const struct dls_linker *linker, bool after_summary, FILE *out)
+{
+    struct dls_delays delays;
+    if (!dls_delays_calculate(linker, &delays)) {
+        return false;
+    }
+    if (after_summary && delays.n_gateways > 0) {
+        fputc('\n', out);
+    }
+    for (size_t i = 0; i < delays.n_gateways; i++) {
+        write_gateway_delays(out, &delays.gateways[i]);
+    }
+    if (delays.frames > 0) {
+        write_frames(out, &delays);
+    }
+    dls_delays_free(&delays);
     return true;
 }

@@ -345,7 +345,7 @@ grep -q "impossible time" "${work}/err" || die "impossible time: $(cat "${work}/
 last_line_is "1 datagrams, 0 malformed; 0 packets, 0 malformed"
 
 # The output fails: a full disk, and a pipe that is closed.
-for arguments in "-r ${good} -v" "-r ${good} -s" "--help"; do
+for arguments in "-r ${good} -v" "-r ${good} -s" "-r ${good} -d" "--help"; do
     state=0
     # shellcheck disable=SC2086  # the words are the arguments
     "${program}" ${arguments} >/dev/full 2>"${work}/err" || state=$?
@@ -408,6 +408,32 @@ cmp "${work}/example" "${work}/out" || die "-s is not equal to the example of th
 run 0 -v -s -o "${work}/all.csv" -r "${golden}/smoke-d380.pcap"
 head -n 66 "${golden}/smoke-d380.verbose.txt" | cat - "${work}/example" | cmp - "${work}/out" || die "-v -s: the output is not equal"
 cmp "${work}/smoke-d380.csv" "${work}/all.csv" || die "-v changes the CSV file"
+
+# -d: one block for each gateway, after an empty line if there is a text of -s.
+run 0 -d -r "${golden}/smoke-d380.pcap"
+cat >"${work}/delays" <<'END'
+Gateway d15c000000000001: 10 uplinks, 10 with a round trip, 10 with an order
+                           min        5 %       50 %       95 %        max
+  Round trip in ms     761.008    761.008    762.316    762.472    762.472
+  Server in ms         331.227    331.227    339.095    342.526    342.526
+  RX1 in time up to a round trip of 618.405 ms, RX2 up to 809.202 ms
+
+END
+cmp "${work}/delays" "${work}/out" || die "-d: $(cat "${work}/out")"
+run 0 --delays -v -s -o "${work}/all.csv" -r "${golden}/smoke-d380.pcap"
+{
+    head -n 66 "${golden}/smoke-d380.verbose.txt"
+    cat "${work}/example"
+    echo
+    cat "${work}/delays"
+} | cmp - "${work}/out" || die "-v -s -d: the output is not equal"
+cmp "${work}/smoke-d380.csv" "${work}/all.csv" || die "-d changes the CSV file"
+run 0 -v -d -r "${golden}/smoke-d380.pcap"
+head -n 66 "${golden}/smoke-d380.verbose.txt" | cat - "${work}/delays" | cmp - "${work}/out" || die "-v -d: the output is not equal"
+run 0 -s -r "${work}/zero"
+mv "${work}/out" "${work}/zero.txt"
+run 0 -s -d -r "${work}/zero"
+cmp "${work}/zero.txt" "${work}/out" || die "-d writes a text without an uplink"
 
 # The limits of -R and -m. Without -o or -s, they have no effect. With R = 15 s, no
 # order has an uplink, and the capture ends less than 16 s after the first uplink.

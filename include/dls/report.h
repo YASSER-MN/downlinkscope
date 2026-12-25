@@ -1,7 +1,8 @@
 /*
- * report.h - the CSV file (option -o) and the indicators (option -s).
+ * report.h - the CSV file (option -o), the indicators (option -s) and the delays
+ * (option -d).
  *
- * The texts are defined in docs/spec/SPEC.md, sections 10 and 11. The functions
+ * The texts are defined in docs/spec/SPEC.md, sections 10, 11 and 13. The functions
  * read a linker after dls_linker_finish(), and write to the FILE of the caller.
  * The caller must check it for write errors.
  */
@@ -18,5 +19,11 @@ void dls_report_csv(const struct dls_linker *linker, FILE *out);
 
 /* false: no memory, and nothing was written. */
 bool dls_report_summary(const struct dls_linker *linker, FILE *out);
+
+/*
+ * The round trip and the time of the server, one block for each gateway. After the
+ * text of -s, an empty line comes first. false: no memory, and nothing was written.
+ */
+bool dls_report_delays(const struct dls_linker *linker, bool after_summary, FILE *out);
 
 #endif /* DLS_REPORT_H */

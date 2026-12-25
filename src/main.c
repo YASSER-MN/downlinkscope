@@ -36,6 +36,7 @@ struct options {
     uint32_t rx1_delay_us;
     int64_t lead_time_us;
     bool summary;
+    bool delays;
     bool verbose;
     bool help;
     bool version;
@@ -45,8 +46,9 @@ struct options {
 
 static void print_usage(void)
 {
-    printf("Usage: downlinkscope -r FILE [-v] [-s] [-o FILE] [-R SECONDS] [-m MS]\n"
-           "       downlinkscope -i NAME [-w FILE] [-v] [-s] [-o FILE] [-R SECONDS] [-m MS]\n"
+    printf("Usage: downlinkscope -r FILE [-v] [-s] [-d] [-o FILE] [-R SECONDS] [-m MS]\n"
+           "       downlinkscope -i NAME [-w FILE] [-v] [-s] [-d] [-o FILE] [-R SECONDS]\n"
+           "                     [-m MS]\n"
            "Passive measurement of LoRaWAN downlink losses on the\n"
            "Semtech UDP link between a gateway and a network server.\n"
            "\n"
@@ -55,6 +57,8 @@ static void print_usage(void)
            "  -w, --write FILE      with -i: write the captured packets to this file\n"
            "  -o, --output FILE     write one CSV line for each uplink to this file, at the end\n"
            "  -s, --summary         write the indicators at the end\n"
+           "  -d, --delays          write the round trip of the link and the time of the\n"
+           "                        server at the end, for each gateway\n"
            "  -R, --rx1-delay SECONDS\n"
            "                        delay of the window RX1, 1 to 15 (default 1)\n"
            "  -m, --lead-time MS    time that the gateway needs before a transmission,\n"
@@ -168,6 +172,9 @@ static bool set_option(struct options *options, int option)
     case 's':
         options->summary = true;
         return true;
+    case 'd':
+        options->delays = true;
+        return true;
     case 'v':
         options->verbose = true;
         return true;
@@ -184,19 +191,15 @@ static bool set_option(struct options *options, int option)
 
 static bool parse_options(int argc, char **argv, struct options *options)
 {
-    static const struct option names[] = {{"read", required_argument, NULL, 'r'},
-                                          {"interface", required_argument, NULL, 'i'},
-                                          {"write", required_argument, NULL, 'w'},
-                                          {"output", required_argument, NULL, 'o'},
-                                          {"rx1-delay", required_argument, NULL, 'R'},
-                                          {"lead-time", required_argument, NULL, 'm'},
-                                          {"summary", no_argument, NULL, 's'},
-                                          {"verbose", no_argument, NULL, 'v'},
-                                          {"help", no_argument, NULL, 'h'},
-                                          {"version", no_argument, NULL, 'V'},
-                                          {NULL, 0, NULL, 0}};
+    static const struct option names[] = {
+        {"read", required_argument, NULL, 'r'},      {"interface", required_argument, NULL, 'i'},
+        {"write", required_argument, NULL, 'w'},     {"output", required_argument, NULL, 'o'},
+        {"rx1-delay", required_argument, NULL, 'R'}, {"lead-time", required_argument, NULL, 'm'},
+        {"summary", no_argument, NULL, 's'},         {"delays", no_argument, NULL, 'd'},
+        {"verbose", no_argument, NULL, 'v'},         {"help", no_argument, NULL, 'h'},
+        {"version", no_argument, NULL, 'V'},         {NULL, 0, NULL, 0}};
     int option = 0;
-    while ((option = getopt_long(argc, argv, "r:i:w:o:R:m:svhV", names, NULL)) != -1) {
+    while ((option = getopt_long(argc, argv, "r:i:w:o:R:m:sdvhV", names, NULL)) != -1) {
         if (!set_option(options, option)) {
             return false;
         }
@@ -358,7 +361,7 @@ static bool close_csv(FILE *file, const char *path)
     return false;
 }
 
-/* Write the CSV file (csv can be NULL) and the indicators. */
+/* Write the CSV file (csv can be NULL), the indicators and the delays. */
 static bool write_reports(struct dls_linker *linker, const struct options *options, FILE *csv)
 {
     if (!dls_linker_finish(linker)) {
@@ -368,7 +371,8 @@ static bool write_reports(struct dls_linker *linker, const struct options *optio
     if (csv != NULL) {
         dls_report_csv(linker, csv);
     }
-    if (options->summary && !dls_report_summary(linker, stdout)) {
+    if ((options->summary && !dls_report_summary(linker, stdout)) ||
+        (options->delays && !dls_report_delays(linker, options->summary, stdout))) {
         fputs(NO_MEMORY, stderr);
         return false;
     }
@@ -422,7 +426,8 @@ static int run(const struct options *options)
     struct dls_linker linker = {.lead_time_us = options->lead_time_us,
                                 .rx1_delay_us = options->rx1_delay_us};
     struct outputs outputs = {.display = {.out = options->verbose ? stdout : NULL},
-                              .linker = csv != NULL || options->summary ? &linker : NULL};
+                              .linker = csv != NULL || options->summary || options->delays ? &linker
+                                                                                           : NULL};
     bool success = read_packets(capture, &outputs);
     uint64_t dropped = 0;
     bool has_dropped = dls_capture_dropped(capture, &dropped);
