@@ -197,7 +197,70 @@ que `m` : 0,7 ms de plus sur le banc d'essai, le temps entre l'arrivée de l'ord
 Code de retour : 0 si tout va bien, 1 si la source ou le fichier de sortie a un
 problème, 2 si les options sont fausses.
 
-## 8. Limites
+## 8. Diagnostiquer la liaison
+
+La passerelle ne marche pas, et personne ne sait pourquoi. `bench/diagnose.py` dit quelle partie est en
+panne : le nom, le chemin ou le service. Lancez-le sur la passerelle, ou sur un ordinateur du même réseau, avec
+l'adresse ou le nom du serveur qui est dans la configuration de la passerelle :
+
+```sh
+python3 bench/diagnose.py chirpstack.example.org
+```
+
+Il lui faut Python 3.11 et les fichiers du dossier `bench/`, sans droits d'administrateur. Il fait quatre étapes et s'arrête à la première qui échoue :
+
+1. **Le nom** : une question DNS (le service qui donne l'adresse d'un nom).
+2. **Le chemin** : `ping`. Certains serveurs n'y répondent pas. Ce n'est une panne que si l'étape 3 échoue aussi.
+3. **Le service** : un message `PULL_DATA`, comme une vraie passerelle. Le serveur doit répondre `PULL_ACK`.
+4. **Le délai** : l'aller-retour, comparé aux limites de RX1 et de RX2 (section 5, « Où passe le temps »).
+
+La dernière ligne est la conclusion. Un nom mal écrit :
+
+```
+1. Name: FAIL, question to the DNS server 127.0.0.1
+The name does not exist (NXDOMAIN). Check its spelling in the configuration of the gateway.
+```
+
+Un mauvais port :
+
+```
+1. Name: OK, chirpstack.example.org is 127.0.0.1 (DNS server 127.0.0.1, 0.6 ms)
+2. Path: OK, 3 of 3 answers to ping, round trip 0.1 ms
+3. Service: FAIL, UDP port 1701 is closed (ICMP port unreachable)
+The name is correct and the computer answers, but nothing listens on UDP port 1701.
+```
+
+| Code de retour | Conclusion | Que faire |
+|---|---|---|
+| 0 | `... can arrive in time for RX1` | rien : la liaison est bonne |
+| 0 | `... in time only for RX2` | réduire le délai, ou changer un des trois réglages ci-dessous |
+| 3 | `The name does not exist` | corriger le nom dans la configuration de la passerelle |
+| 3 | `The DNS server ... does not answer` | vérifier le réseau de la passerelle, puis essayer `--dns 9.9.9.9` |
+| 3 | `... REFUSED`, `... SERVFAIL` | essayer un autre serveur DNS avec `--dns` |
+| 3 | `... no IPv4 address` | ajouter un enregistrement A au nom, ou utiliser l'adresse |
+| 4 | `... cannot be reached` | vérifier le câble, l'adresse et le routeur |
+| 5 | `... nothing listens on UDP port` | démarrer le service (Gateway Bridge), ou corriger le port |
+| 5 | `... but not on UDP port` | ouvrir le port UDP 1700 dans le pare-feu, puis vérifier le service |
+| 6 | `... no answer to a device can arrive in time` | changer un des trois réglages ci-dessous |
+
+Trois réglages de ChirpStack augmentent le délai possible. Les limites sont calculées pour le temps de
+serveur du banc d'essai, 341 ms, avec le même délai dans chaque sens :
+
+| Réglage | Limite dans un sens |
+|---|---|
+| par défaut | 307 ms pour RX1, 403 ms pour RX2 |
+| `rx1_delay` = 5 s, dans la région **et** dans le capteur | 2307 ms pour RX1 |
+| `rx_window` = 2 : seulement RX2, envoyée directement | 807 ms pour RX2 |
+| `deduplication_delay` = 50 ms au lieu de 200 | 382 ms pour RX1, 440 ms pour RX2 |
+
+- `-R` et `-m` ont le même sens que pour `downlinkscope` (section 6). `--server-time` change le temps du
+  serveur. `downlinkscope -d` donne cette valeur pour votre serveur.
+- N'utilisez jamais `--gateway-eui` avec l'identifiant d'une passerelle en service. Le serveur envoie les
+  réponses à la dernière adresse qui a utilisé cet identifiant : la vraie passerelle ne les recevrait plus, jusqu'à
+  son prochain `PULL_DATA`.
+- Le programme ne lit pas `/etc/hosts`. Si le nom y est écrit, donnez l'adresse au programme.
+
+## 9. Limites
 
 - Le protocole Semtech UDP seulement. L'outil ne lit pas Basics Station, qui utilise
   WebSocket, en général avec TLS (le chiffrement est une option de ce protocole).
