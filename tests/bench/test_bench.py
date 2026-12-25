@@ -29,7 +29,7 @@ import validate  # noqa: E402
 
 # The Makefile starts only this file: these tests are a part of it.
 from test_settings import (  # noqa: E402, F401
-    Causes, Columns, Commands, CompareSteps, Environment, Figures, Lists, Provision, Seen, Server, Times,
+    Causes, Columns, Commands, CompareSteps, Environment, Figures, Lists, Provision, Secondary, Seen, Server, Times,
 )  # fmt: skip
 
 PROGRAM = ROOT / os.environ.get("DLS_PROGRAM", "build/downlinkscope")

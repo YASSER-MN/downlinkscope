@@ -395,6 +395,21 @@ order left the server about 0.65 s after the first uplink, before the client was
 to this order is its first line. The tool and the gateway are not the cause. The run was measured
 again and accepted. No run was refused because of two equal tokens (F16).
 
+**A second analysis: how much time does the gateway need?** `bench/secondary.py` does not count the
+orders in time. It measures, for each uplink, how much time was left when its order arrived
+(`data/e1/secondary.csv`). The equation says that the gateway needs `m` + `k` = 43.20 ms. The capture
+gives **43.37 ms near the limit of RX1 and 43.21 ms near the limit of RX1 or RX2**: confirmed for both (rule of
+the program: 0.5 ms). The limits of this method are 307.2 ms (306.7 to 307.8) and 402.9 ms (402.5 to
+403.3). The program was written while E1 was running, before anybody saw its data. It came into this
+repository after the campaign. The published method stays the main result.
+
+**The answers of the gateway** (`bench/causes.py`, `data/e1/causes.csv`). All the lost orders came too
+late, but the gateway gives two different codes. For RX1, nearly all the refused orders have `TOO_LATE` from
+290 to 320 ms, and all have `TOO_EARLY` from 350 ms. For RX2, the same change is between 412 ms (178 `TOO_LATE`, 72
+`TOO_EARLY`) and 450 ms (only `TOO_EARLY`). `TOO_LATE` needs a lead time between 0 and 42.5 ms. Below 0, the
+gateway subtracts two unsigned 32-bit numbers, and the late order looks like one far in the future.
+No order had a collision, a busy radio or no answer.
+
 ## 2026-12-25: one more validation of `p`, with the log of the server
 
 **The tool and the log of ChirpStack agree about `p` for each uplink.** `p` is the time of the

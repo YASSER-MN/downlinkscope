@@ -533,5 +533,83 @@ class Causes(unittest.TestCase):
         self.assertEqual([line[f"rx2_margin_{part}_ms"] for part in (5, 50, 95)], [""] * 3)
 
 
+class Secondary(unittest.TestCase):
+    """bench/secondary.py, on runs where the limit of each uplink and the need of the gateway are known."""
+
+    NEED_MS = 43.2
+    DELAYS = (304, 306, 308, 310, 400, 402, 404, 406)
+
+    def setUp(self):
+        self.folder = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (self.folder / "runs").mkdir()
+
+    def uplink(self, left1, left2, need):
+        """One line of the tool. left1, left2: time from the arrival of the order to the start of RX1 and of RX2."""
+        answers = ["NONE" if left >= need else "TOO_LATE" if left >= 0 else "TOO_EARLY" for left in (left1, left2)]
+        row = {"confirmed": "1", "complete": "1", "class": "LOST", "m_ms": "42.500", "rx1_delay_s": "1"}
+        row |= {"rx1_arrival_ms": f"{1000 - left1:.3f}", "rx1_answer": answers[0], "rx2_arrival_ms": "", "rx2_answer": ""}
+        if answers[0] == "NONE":
+            return row | {"class": "RX1"}
+        row |= {"rx2_arrival_ms": f"{2000 - left2:.3f}", "rx2_answer": answers[1]}
+        return row | {"class": "RX2"} if answers[1] == "NONE" else row
+
+    def store(self, need=NEED_MS, lead_time="42.500"):
+        """3 repetitions. The limits of their uplinks have the medians 306.25, 307.25, 308.25 and 401.125, 403.125, 405.125."""
+        lines = []
+        for repetition in (1, 2, 3):
+            for delay in self.DELAYS:
+                rows = []
+                for step in range(-5, 6):
+                    limit1, limit2 = 305.25 + repetition + step * 0.5, 399.125 + 2 * repetition + step * 0.25
+                    rows.append(self.uplink(need + 2 * (limit1 - delay), need + 4 * (limit2 - delay), need))
+                # One uplink that is never in time and one that is always in time: the median does not change.
+                nothing = dict.fromkeys(("rx1_arrival_ms", "rx1_answer", "rx2_arrival_ms", "rx2_answer"), "")
+                rows += [rows[0] | nothing | {"class": "NO_ORDER"}, self.uplink(500, 0, need)]
+                # These two do not count: they would change the time that the gateway needs.
+                rows += [self.uplink(1, 1, 0) | {"confirmed": "0"}, self.uplink(1, 1, 0) | {"complete": "0"}]
+                rows[-1]["m_ms"] = lead_time
+                name = f"d{delay}-r{repetition}"
+                with (self.folder / f"runs/{name}.tool.csv").open("w", newline="", encoding="ascii") as handle:
+                    writer = csv.DictWriter(handle, list(rows[0]), lineterminator="\n")
+                    writer.writeheader()
+                    writer.writerows(rows)
+                lines.append(f"{name},{delay},{repetition}\n")
+        (self.folder / "runs.csv").write_text("run,delay_ms,repetition\n" + "".join(lines), encoding="ascii")
+
+    def analyse(self, folder, *options):
+        command = [sys.executable, "-B", ROOT / "bench/secondary.py", folder, *options]
+        return subprocess.run(command, check=False, capture_output=True, text=True)
+
+    def test_known_limits(self):
+        self.store()
+        result = self.analyse(self.folder)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # Student for 2 degrees of freedom: 4.303. Standard deviations of the three medians: 1 and 2 ms.
+        for line, window, limit, half in zip(csv.DictReader(result.stdout.splitlines()), ("RX1", "in_time"),
+                                             (307.25, 403.125), (4.303 / 3**0.5, 2 * 4.303 / 3**0.5), strict=True):  # fmt: skip
+            self.assertEqual((line["window"], line["runs"], line["uplinks"], line["without_order"]), (window, "12", "156", "12"))
+            self.assertEqual((line["need_ms"], line["need_expected_ms"], line["need_confirmed"]), ("43.20", "43.20", "1"))
+            for name, expected in (("limit_ms", limit), ("limit_low_ms", limit - half), ("limit_high_ms", limit + half)):
+                self.assertAlmostEqual(float(line[name]), expected, delta=0.011, msg=(window, name))
+
+    def test_another_gateway(self):
+        """A gateway that needs 50 ms: a result, not an error. The program finds the value without knowing it."""
+        self.store(need=50)
+        result = self.analyse(self.folder)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for line in csv.DictReader(result.stdout.splitlines()):
+            self.assertEqual((line["need_ms"], line["need_expected_ms"], line["need_confirmed"]), ("50.00", "43.20", "0"))
+
+    def test_refused_data(self):
+        """Two values of m, or no run near the limit: no result."""
+        self.store(lead_time="30.000")
+        for options in ((), ("--rx1", "100:200")):
+            result = self.analyse(self.folder, *options)
+            self.assertEqual((result.returncode, result.stdout), (2, ""), options)
+
+    def test_stored_experiment(self):
+        self.assertEqual(self.analyse(ROOT / "data/e1").stdout, (ROOT / "data/e1/secondary.csv").read_text(encoding="ascii"))
+
+
 if __name__ == "__main__":
     unittest.main()
