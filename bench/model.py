@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """model.py - prediction of the losses for a delay of the network, from measured values.
 
-Usage: model.py FOLDER... [-m 42.5] [-R 1] [--delays START:STOP:STEP ...]
+Usage: model.py FOLDER... [-m 42.5] [-R 1] [--rx-window 0] [--p-shift 0] [--delays START:STOP:STEP ...]
 
 An uplink leaves the gateway at 0. The network has the delay d in each direction,
 and each round trip needs the time e more. The server needs the time p. So the
@@ -13,6 +13,13 @@ and this order arrives after one more round trip:
   RX1   if 2 d + e + p + m + k < R
   RX2   else, if 4 d + 2 e + p + p2 + m + k < R + 1 s
   lost  else
+
+This is the default setting of the server. With --rx-window 2 (rx_window of ChirpStack),
+there is only the order for RX2, and it leaves directly:
+
+  RX2   if 2 d + e + p + m + k < R + 1 s
+
+--p-shift is for another waiting time of the server: it is added to each value of p.
 
 p is not one number: each measured value of p gives one result, and the output is
 the part of the values with each result. p2, e and k are medians. The interval is
@@ -42,6 +49,8 @@ class Times:
     k: int
     lead_time: int
     rx1_delay: int
+    rx_window: int = 0  # of ChirpStack. 0: RX1, then RX2 after a refusal. 2: only RX2
+    p_shift: int = 0  # added to each value of p: another waiting time of the server
 
 
 class Measured:
@@ -88,8 +97,11 @@ def shares(samples: list[int], delay: int, times: Times) -> tuple[int, int, int]
     """Number of samples with the result RX1, RX2 and lost."""
     gateway = times.lead_time + times.k
     rx1 = rx2 = 0
-    for p in samples:
-        if 2 * delay + times.e + p + gateway < times.rx1_delay:
+    for sample in samples:
+        p = sample + times.p_shift
+        if times.rx_window == 2:
+            rx2 += 2 * delay + times.e + p + gateway < times.rx1_delay + US_PER_S
+        elif 2 * delay + times.e + p + gateway < times.rx1_delay:
             rx1 += 1
         elif 4 * delay + 2 * times.e + p + times.p2 + gateway < times.rx1_delay + US_PER_S:
             rx2 += 1
@@ -100,9 +112,11 @@ def half_delays_us(samples: list[int], times: Times) -> tuple[int, int]:
     """The first delay where fewer than half of the uplinks get their order in time for RX1, and
     the first one where fewer than half get it in time for RX1 or RX2. With R of 2 s or more,
     the two are equal: the round trip of the refusal is longer than the second between the windows."""
-    rest = times.rx1_delay - times.lead_time - times.k - times.e - median(samples)
+    rest = times.rx1_delay - times.lead_time - times.k - times.e - median(samples) - times.p_shift
     rest_rx2 = rest + US_PER_S - times.e - times.p2
     # Rounded up: at the result, the order is late.
+    if times.rx_window == 2:
+        return 0, max(0, -(-(rest + US_PER_S) // 2))
     rx1, rx2 = max(0, -(-rest // 2)), max(0, -(-rest_rx2 // 4))
     return rx1, max(rx1, rx2)
 
@@ -140,6 +154,8 @@ def print_values(runs: list[list[int]], times: Times) -> None:
     print(f"e {times.e / 1000:.3f} ms, p2 {times.p2 / 1000:.3f} ms, k {times.k / 1000:.3f} ms", file=sys.stderr)
     alone = [half_delays_us(run, times) for run in runs]
     for window, limit in enumerate(half_delays_us(samples, times)):
+        if times.rx_window == 2 and window == 0:
+            continue
         values = [limits[window] / 1000 for limits in alone]
         print(
             f"RX{window + 1}: fewer than 50 % in time from {limit / 1000:.3f} ms "
@@ -153,6 +169,8 @@ def main() -> int:
     parser.add_argument("folders", nargs="+", type=pathlib.Path, metavar="FOLDER")
     parser.add_argument("-m", "--lead-time", default="42.5", help="lead time of the gateway in ms (default: 42.5)")
     parser.add_argument("-R", "--rx1-delay", type=int, default=1, help="delay of the window RX1 in s (default: 1)")
+    parser.add_argument("--rx-window", type=int, choices=(0, 2), default=0, help="0: RX1, then RX2 (default). 2: only RX2")
+    parser.add_argument("--p-shift", default="0", metavar="MS", help="another waiting time of the server: added to each p")
     parser.add_argument("--delays", nargs="+", default=["0:1000:50"], metavar="START:STOP:STEP",
                         help="delays in one direction, in ms (default: 0:1000:50)")  # fmt: skip
     for name in ("e", "p2", "k"):
@@ -173,6 +191,8 @@ def main() -> int:
             k=one_value("k", args.k, measured.k),
             lead_time=to_us(args.lead_time),
             rx1_delay=args.rx1_delay * US_PER_S,
+            rx_window=args.rx_window,
+            p_shift=to_us(args.p_shift),
         )
         delays = delays_us(args.delays)
     except (OSError, ValueError, KeyError) as exc:

@@ -53,6 +53,8 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 | `measures.py` | times of one run, used by the programs above |
 | `gateway/`, `semtech_queue.py` | the original queue of the Semtech gateway (`third_party/semtech`), for Python. `make bench-lib` builds it |
 | `load.py` | simulation of several devices with this queue |
+| `predict.sh` | makes all the files `data/prediction-*.csv` again |
+| `analyse.py` | compares the runs of an experiment with its published prediction |
 | `plan.py` | list of the runs of a campaign, in `campaigns/` |
 | `campaign.sh`, `campaign.py` | measure and check all the runs of a campaign, and continue after a stop |
 | `steps.py` | time of each step of ChirpStack, from its log (`run.sh server-log`, then `run.sh steps`) |
@@ -130,6 +132,17 @@ runs. The columns `low` and `high` are the interval between the runs:
 
 ```sh
 bench/run.sh predict FILE data/validation data/server-time
+```
+
+## Predictions and analysis
+
+The predictions of all the experiments were published before the first run of E1,
+together with the rules and the program of the analysis (`docs/spec/SPEC.md`,
+section 7). They use only the measured times of the server in `data/e0`.
+
+```sh
+make predictions        # makes data/prediction-*.csv again. Expected: 'git diff data' shows nothing
+python3 bench/analyse.py e1     # after the campaign: data/e1/points.csv and data/e1/limits.csv
 ```
 
 ## Campaigns

@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+#
+# predict.sh - write all the predictions again, from the measured times of the server.
+#
+# Usage: bench/predict.sh [FOLDER]
+#   FOLDER  the runs of the campaign e0 (default: data/e0/runs)
+#
+# The files data/prediction-*.csv were published before the first run of E1 (see
+# docs/spec/SPEC.md, section 7). This script makes the same files: 'git diff data'
+# then shows no difference.
+
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+readonly RUNS="${1:-data/e0/runs}"
+# Median of data/validation and data/server-time: e0 has no order for RX2.
+readonly P2_MS=1.604
+
+# model NAME OPTION...: the rates of one experiment for each delay
+model() {
+    python3 bench/model.py "${RUNS}" --p2 "${P2_MS}" "${@:2}" >"data/prediction-$1.csv"
+}
+
+make --silent bench-lib
+model e1 --delays 0:1000:50 290:320:2 390:415:1
+model e4 -R 5 --delays 0:1000:50 2200:2250:50 2285:2330:5 2400:2400:1
+model e5 -m 32.5 --delays 295:325:2 394:416:2
+model e7 --rx-window 2 --delays 0:1000:100 790:820:2
+# R = 5 s only in the device: the server waits 4 s more (F14 of the specification).
+model e9 -R 5 --p-shift 4000 --delays 250:250:1 290:320:5 350:350:1 392:412:5 500:500:1
+# deduplication_delay of 50 ms and not of 200 ms.
+model e10 --p-shift=-150 --delays 366:396:2 430:450:2
+python3 bench/load.py "${RUNS}" --p2 "${P2_MS}" >data/prediction-load.csv
+python3 bench/load.py "${RUNS}" --p2 "${P2_MS}" --curves >data/prediction-load-curves.csv
+python3 bench/analyse.py --limits "${RUNS}" --p2 "${P2_MS}" >data/prediction-limits.csv

@@ -1,6 +1,6 @@
 # DownlinkScope build file.
 # Targets: all, test, asan, fuzz, lint, format, compdb, verify-fast, verify, bench-lib,
-# bench-up, bench-down, clean, help.
+# predictions, bench-up, bench-down, clean, help.
 
 CC      ?= cc
 BUILD   := build
@@ -60,7 +60,8 @@ GATEWAY_FLAGS := -O2 -fPIC -Ibench/gateway -isystem $(SEMTECH_DIR)
 LINT_SRC := $(wildcard src/*.c include/dls/*.h tests/unit/*.c tests/fuzz/*.c)
 GATEWAY_LINT := $(wildcard bench/gateway/*.[ch])
 
-.PHONY: all test asan fuzz lint format compdb verify-fast verify bench-lib bench-up bench-down clean help
+.PHONY: all test asan fuzz lint format compdb verify-fast verify bench-lib predictions \
+        bench-up bench-down clean help
 
 all: $(TARGET)
 
@@ -92,12 +93,18 @@ $(GATEWAY_LIB): $(GATEWAY_OBJ)
 
 bench-lib: $(GATEWAY_LIB)
 
+# The published predictions of the experiments, again from the measured values of data/e0.
+# 'git diff data' must then show nothing.
+predictions: $(GATEWAY_LIB)
+	bench/predict.sh
+
 # Unit tests, then the Python tools of the bench, then the program of the same
 # build from outside.
 test: $(TEST_BIN) $(TARGET) $(GATEWAY_LIB)
 	@set -e; for t in $(TEST_BIN); do echo "== $$t"; $$t; done
 	DLS_PROGRAM=$(TARGET) python3 tests/bench/test_bench.py
 	python3 tests/bench/test_queue.py
+	python3 tests/bench/test_analyse.py
 	bash tests/cli.sh $(TARGET)
 	tests/golden/check.sh $(TARGET)
 	tests/golden/live.sh $(TARGET)
@@ -191,6 +198,7 @@ help:
 	@echo "make verify       verify-fast, lint and sanitizers (each finished step)"
 	@echo "make compdb  write compile_commands.json for the IDE"
 	@echo "make bench-lib   build the original queue of the gateway for the bench"
+	@echo "make predictions  calculate the published predictions again (data/prediction-*.csv)"
 	@echo "make bench-up    start the test bench (see bench/README.md)"
 	@echo "make bench-down  stop the test bench"
 
