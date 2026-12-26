@@ -547,8 +547,16 @@ store() {
         cp -- "$1"/validation.csv "$1"/*.json "$1"/*.tool.csv data/server-time/
         ;;
     *-server-load | *-server-load/)
-        mkdir -p data/server-load
-        cp -- "$1"/validation.csv "$1"/load.csv "$1"/*.json "$1"/*.tool.csv "$1"/*.steps.csv "$1"/*.steps.txt data/server-load/
+        # The second measurement goes to its own folder: a stored result is never replaced.
+        local place found=""
+        for place in data/server-load data/server-load-2; do
+            [[ ! -e ${place}/load.csv ]] || cmp -s "$1/load.csv" "${place}/load.csv" || continue
+            found="${place}"
+            break
+        done
+        [[ -n ${found} ]] || die "data/ already has two other measurements of server-load"
+        mkdir -p "${found}"
+        cp -- "$1"/validation.csv "$1"/load.csv "$1"/*.json "$1"/*.tool.csv "$1"/*.steps.csv "$1"/*.steps.txt "${found}/"
         ;;
     *-diagnose | *-diagnose/)
         mkdir -p data/diagnose

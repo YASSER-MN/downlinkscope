@@ -145,6 +145,30 @@ class ServerLoad(unittest.TestCase):
         parts = ("json", "tool.csv", "steps.csv", "steps.txt")
         self.assertEqual(names, {"validation.csv", "load.csv", *(f"{name}.{part}" for name in NAMES for part in parts)})
 
+    def test_store_a_second_measurement(self):
+        """It goes to its own folder: a stored result is never replaced. The same call again writes to the same folder."""
+        _, first = self.scenario()
+        (self.root / "data").mkdir()
+        others = []
+        for number in (2, 3):
+            others.append(first.with_name(f"{number}-server-load"))
+            shutil.copytree(first, others[-1])
+            (others[-1] / "load.csv").write_text(f"measurement {number}\n", encoding="ascii")
+
+        def store(folder, code=0):
+            output = self.command("store", str(folder.relative_to(self.root)), code=code)
+            return output, {path.name: (path / "load.csv").read_bytes() for path in (self.root / "data").iterdir() if path.is_dir()}
+
+        content = [(folder / "load.csv").read_bytes() for folder in (first, others[0])]
+        self.assertEqual(store(first)[1], {"server-load": content[0]})
+        self.assertEqual(store(first)[1], {"server-load": content[0]})
+        both = {"server-load": content[0], "server-load-2": content[1]}
+        for folder in (others[0], others[0], first):
+            self.assertEqual(store(folder)[1], both)
+        output, stored = store(others[1], code=1)
+        self.assertIn("two other measurements", output)
+        self.assertEqual(stored, both)
+
 
 class Background(unittest.TestCase):
     """The real program."""
