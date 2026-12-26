@@ -14,6 +14,8 @@
 #   diagnose  four real cases of bench/diagnose.py on the gateway: a good link, a slow one, a
 #             closed port and a name that does not exist. PASS if each exit code and each
 #             conclusion are the expected ones. It needs the server, and no device
+#   server-load  9 runs of 50 uplinks at 0 ms on a quiet computer, with a busy processor or with a
+#             busy disk (bench/background.py): does the time p of the server change? 13 minutes
 #
 #        bench/run.sh campaign NAME [MAX_RUNS]
 #             measure the runs of bench/campaigns/NAME.csv that are not finished,
@@ -197,8 +199,33 @@ stop_dns() {
     DNS_PID=""
 }
 
+# The program of the background of the scenario server-load. Empty: a quiet computer.
+BACKGROUND_PID=""
+
+# start_background KIND LOG: quiet, processor or disk
+start_background() {
+    [[ $1 != quiet ]] || return 0
+    local target=() i
+    [[ $1 != disk ]] || target=(build/background.tmp)
+    python3 bench/background.py "$1" "${target[@]}" >"$2" 2>&1 &
+    BACKGROUND_PID=$!
+    for i in {1..50}; do
+        [[ ! -s $2 ]] || break
+        sleep 0.1
+    done
+    [[ $(cat "$2") == "background: $1" ]] || die "the program of the background is not ready after $((i / 10)) s: $(cat "$2")"
+}
+
+stop_background() {
+    [[ -n ${BACKGROUND_PID} ]] || return 0
+    kill "${BACKGROUND_PID}" 2>/dev/null || true
+    wait "${BACKGROUND_PID}" || true
+    BACKGROUND_PID=""
+}
+
 # For the end of the script, also after an error.
 leave_network() {
+    stop_background
     stop_listeners
     stop_bridge
     stop_dns
@@ -454,6 +481,35 @@ scenario_server_time() {
     validate_run "$1" 0 0 100 1.2 6-d0-g1.2
 }
 
+# Is p larger on a quiet computer, because the processor or the disk sleeps between two uplinks? Each
+# kind of background comes early, in the middle and late, so a slow change with the time is visible.
+# scenario_server_load DIR
+scenario_server_load() {
+    require_build
+    trap leave_network EXIT
+    local kind name before since names=() i end
+    since="$(date -u +%FT%TZ)"
+    echo "run,background,load_before,load_after" >"$1/load.csv"
+    for kind in quiet processor disk disk processor quiet quiet processor disk; do
+        name="$((${#names[@]} + 1))-${kind}"
+        names+=("${name}")
+        before="$(cut -d' ' -f1 /proc/loadavg)"
+        start_background "${kind}" "$1/${name}.background.log"
+        validate_run "$1" 0 0 50 1.2 "${name}"
+        [[ -z ${BACKGROUND_PID} ]] || kill -0 "${BACKGROUND_PID}" 2>/dev/null || die "the program of the background stopped before the end of the run"
+        echo "${name},${kind},${before},$(cut -d' ' -f1 /proc/loadavg)" >>"$1/load.csv"
+        stop_background
+    done
+    # The steps of the server: a run has the uplinks from its date to the date of the next one.
+    bench/bench.sh log "$1/server.log" "${since}"
+    for i in "${!names[@]}"; do
+        end=()
+        [[ -z ${names[i + 1]:-} ]] || end=(--to "$(jq -r .date "$1/${names[i + 1]}.json")")
+        python3 bench/steps.py "$1/server.log" --csv "$1/${names[i]}.steps.csv" \
+            --from "$(jq -r .date "$1/${names[i]}.json")" "${end[@]}" >"$1/${names[i]}.steps.txt"
+    done
+}
+
 # store DIR: copy the measured values to data/
 store() {
     case "$1" in
@@ -468,6 +524,10 @@ store() {
         mkdir -p data/server-time
         cp -- "$1"/validation.csv "$1"/*.json "$1"/*.tool.csv data/server-time/
         ;;
+    *-server-load | *-server-load/)
+        mkdir -p data/server-load
+        cp -- "$1"/validation.csv "$1"/load.csv "$1"/*.json "$1"/*.tool.csv "$1"/*.steps.csv "$1"/*.steps.txt data/server-load/
+        ;;
     *-diagnose | *-diagnose/)
         mkdir -p data/diagnose
         cp -- "$1"/cases.csv "$1"/environment.json "$1"/[1-4]-*.txt data/diagnose/
@@ -481,7 +541,7 @@ store() {
         cp -- "$1"/runs.csv "${target}/"
         cp -- "$1"/d*/*.json "$1"/d*/*.tool.csv "$1"/d*/*.gateway.csv "${target}/runs/"
         ;;
-    *) die "not a folder of validate, of live, of server-time, of diagnose or of a campaign: $1" ;;
+    *) die "not a folder of validate, of live, of server-time, of server-load, of diagnose or of a campaign: $1" ;;
     esac
     python3 bench/data_sums.py
 }
@@ -549,7 +609,7 @@ main() {
 
 scenario() {
     [[ $# -eq 1 || ($# -eq 2 && $1 =~ ^(validate|compare|store)$) ]] || {
-        sed -n '3,41p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '3,43p' "$0" | sed 's/^# \{0,1\}//'
         exit 2
     }
     if [[ $1 == compare || $1 == store ]]; then
@@ -592,6 +652,13 @@ scenario() {
         mkdir -p "${dir}"
         scenario_server_time "${dir}"
         python3 bench/validate.py "${dir}"
+        ;;
+    server-load)
+        mkdir -p "${dir}"
+        scenario_server_load "${dir}"
+        python3 bench/validate.py "${dir}"
+        cat "${dir}/load.csv"
+        grep -F "(a to b) + (c to d)" "${dir}"/*.steps.txt || true
         ;;
     *) die "unknown scenario: $1" ;;
     esac

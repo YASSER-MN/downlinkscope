@@ -41,6 +41,7 @@ from test_gateways import (  # noqa: E402, F401
 )  # fmt: skip
 from test_relay import Relay, SecondPlace  # noqa: E402, F401
 from test_second_machine import SecondMachine  # noqa: E402, F401
+from test_server_load import Background, ServerLoad  # noqa: E402, F401
 from test_settings import (  # noqa: E402, F401
     Causes, Columns, Commands, CompareSteps, Environment, Execute, Figures, Lists, Night, Provision, RealRun, Secondary, Seen,
     Server, Stored, Times,
