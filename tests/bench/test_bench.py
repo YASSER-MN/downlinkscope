@@ -7,6 +7,7 @@ Usage: test_bench.py (from the root of the repository)
 
 import contextlib
 import copy
+import csv
 import dataclasses
 import io
 import json
@@ -28,6 +29,7 @@ import campaign  # noqa: E402
 import model  # noqa: E402
 import plan  # noqa: E402
 import steps  # noqa: E402
+import trial  # noqa: E402
 import validate  # noqa: E402
 
 # The Makefile starts only this file: these tests are a part of it.
@@ -675,6 +677,60 @@ class Plan(unittest.TestCase):
             expected = [{key: str(value) for key, value in run.items()} for run in plan.plan(content)]
             stored = validate.read_csv(ROOT / f"bench/campaigns/{name}.csv")
             self.assertEqual([plan.complete(run) for run in stored], expected)
+
+
+class Trial(unittest.TestCase):
+    """trial.py: the runs of two trials go to the folders of their experiments."""
+
+    EXPECTED = {
+        "e2": {"d100-l5-R1-n8-01"}, "e8": {"d100-l0-R1-n10-w1-t60-01"},
+        "e11": {f"d{first}-l0-R1-n8-g{second}-01" for first, second in (
+            (50, "150-em1x8"), (250, "460-em1x8"), (290, "400-em1x8"), (290, "500-em1x8"), (290, "470"), (290, "470-v100x1"))},
+        "e12": {"d100-l0-R1-n8-b510-01", "d510-l0-R1-n8-b100-01"}, "e13": {"d600-l0-R1-n8-igateway-01"},
+        "e14": {"d400-l0-R1-n8-j40-01"}, "e15": {"d380-l0-R1-n50-t60-h1-c1-01", "d100-l0-R1-n50-s9-t60-h1-c1-01"},
+        "e16": {"d100-l0-R1-n8-a1-o3-f1-01", "d500-l0-R1-n8-a1-o3-f1-01"},
+        "": {"d100-l0-R1-n8-a1-o3-01"},  # repeated frames without the check of the counter: only in the trial
+    }  # fmt: skip
+
+    def setUp(self):
+        self.root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name in ("pilot2", "pilot6"):
+            lines = []
+            for run in plan.plan(plan.CAMPAIGNS[name]):
+                (self.root / name / run["run"]).mkdir(parents=True)
+                for ending in (*trial.FILES, ".pcap"):
+                    (self.root / name / run["run"] / f"{run['run']}{ending}").write_text(run["run"], encoding="ascii")
+                lines.append(dict.fromkeys(campaign.FIELDS, "7") | run)
+            with (self.root / name / "runs.csv").open("w", encoding="ascii", newline="") as handle:
+                writer = csv.DictWriter(handle, campaign.FIELDS, lineterminator="\n")
+                writer.writeheader()
+                writer.writerows(lines)
+
+    def test_sort(self):
+        target = self.root / "target"
+        names = trial.sort_runs(target, [self.root / "pilot2", self.root / "pilot6"], ROOT / "data")
+        self.assertEqual({name: set(runs) for name, runs in names.items()}, self.EXPECTED)
+        self.assertEqual({path.name for path in target.iterdir() if path.is_dir()}, set(self.EXPECTED) - {""})
+        for name in set(self.EXPECTED) - {""}:
+            rows = validate.read_csv(target / name / "runs.csv")
+            self.assertEqual({row["run"] for row in rows}, self.EXPECTED[name])
+            self.assertEqual({row["tries"] for row in rows}, {"7"})
+            files = {path.name for path in (target / name / "runs").iterdir()}
+            self.assertEqual(files, {run + ending for run in self.EXPECTED[name] for ending in trial.FILES})
+        self.assertTrue((target / "prediction-e11.csv").exists())
+
+    def test_refused(self):
+        with self.assertRaises(ValueError):  # the same trial two times
+            trial.sort_runs(self.root / "target", [self.root / "pilot6"] * 2, ROOT / "data")
+        self.assertFalse((self.root / "target").exists())
+        with self.assertRaises(FileExistsError):
+            trial.sort_runs(self.root / "pilot2", [self.root / "pilot6"], ROOT / "data")
+        with (
+            unittest.mock.patch.object(sys, "argv", ["trial.py", "data/e11", str(self.root / "pilot6")]),
+            contextlib.redirect_stderr(io.StringIO()) as output,
+        ):
+            self.assertEqual(trial.main(), 2)
+        self.assertIn("not a folder in results/", output.getvalue())
 
 
 class Checks(unittest.TestCase):

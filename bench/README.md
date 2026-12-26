@@ -60,6 +60,7 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 | `secondary.py` | measures from the capture how much time the gateway really needs, and the two limits again (`secondary.py data/e1`) |
 | `figures.py` | figures of the report, from `data/` (`make reproduce`) |
 | `plan.py` | list of the runs of a campaign, in `campaigns/` |
+| `trial.py` | puts the runs of a trial in the folders of their experiments, to test `analyse.py` and `causes.py` with real files |
 | `campaign.sh`, `campaign.py` | measure and check all the runs of a campaign, and continue after a stop |
 | `relay.py` | TCP relay to the MQTT broker, for the runs with the bridge on the gateway |
 | `settings.py` | gives the server the settings that a run needs, and checks them in the run |
@@ -255,7 +256,8 @@ The program does not trust this file. A run is refused if one of these shows ano
 - the windows that ChirpStack gave to MQTT. They show the data rate of RX2 also when no
   order goes to RX2;
 - the median of `p`: 300 to 400 ms with the default settings, 1 s more for each second that
-  the device has more than the region, and less with a shorter deduplication delay;
+  the device has more than the region, and less with a shorter deduplication delay. With random delays
+  (`jitter_ms`), the range is wider: 269 to 431 ms for 50 uplinks and 40 ms;
 - `m`, `R` and the time from the first to the last uplink, in the result of the tool.
 
 In `runs.csv`, the columns `seen_capture` and `seen_mqtt` keep the first two. With
