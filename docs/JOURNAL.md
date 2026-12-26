@@ -531,3 +531,34 @@ the database explain this difference. This is only a small part of the 26 ms.
   runs "quiet", and the processor was perhaps never asleep. So this hypothesis is **not tested** for a quiet computer.
 - **Open:** the same nine runs with a load below 0.5. The runs "quiet" must then be near 341 ms, or the load is not the
   cause of the difference.
+
+## 2026-12-26: one hour of random inputs for each fuzz program
+
+[LAPTOP] The two programs of `make fuzz` with a limit of 3600 s, commit `a0b38a3`, built with the sanitizers for memory
+and for undefined behaviour. They worked at the same time and not one after the other. The numbers are in `data/fuzz.csv`.
+
+| Program | Inputs | Coverage | Findings |
+|---|---|---|---|
+| decoders, one datagram | 12 769 970 | 517 of 3141 | 0 |
+| linker and report, a sequence of datagrams | 12 598 390 | 1028 of 3228 | 0 |
+
+Coverage is the number of places in the code that at least one input reached. The total also has the code of the other
+source files and of cJSON, which are in the same program. "No finding" is not a proof that there is no error: it
+says that these inputs found none.
+
+## 2026-12-26: a review of the bench scripts, and other computers
+
+A review of the scripts and tests on other computers found these faults. None of them changed a stored result:
+
+- **Programs and delays that stayed.** SIGTERM to `run.sh` or to `link.py` only did not stop the simulated gateway, or the
+  emulator and its capture. After an error in `run.sh smoke`, the delay of 380 ms stayed. In a folder with a special
+  character in its path, `run.sh` waited for ever for the DNS server or for the bridge.
+- **Language.** In French, `awk` writes `3,4` and reads `2.2` as 2, so the captures were too short. The results come from a
+  computer in English.
+- **Ubuntu 24.04** permits no network namespace to a normal user: three new tests are skipped there, and `elora.sh` gives the
+  cause and the command.
+- **A folder with a space in its path:** two tests failed. The program and the scripts were right.
+
+The new stop functions were then checked on the real bench: `run.sh diagnose` and `run.sh smoke` are good. A run at 600 ms with the
+bridge on the gateway gave 10 uplinks in RX2, as in the trial, and no program stayed. `run.sh refused` passed. At 412 ms it had
+5 `TOO_LATE` for RX2, and on 25 December 4 and 1 `TOO_EARLY`: this delay is near the limit between the two texts.

@@ -16,7 +16,7 @@ Last update: 26 December 2026.
 | Private Docker Engine for a WSL 2 bench (`bench/engine.sh`) | done, used on the laptop | the same entry |
 | Reference captures and a second reader (`tests/golden/`) | done | `tests/golden/README.md` |
 | Original Semtech queue in the simulated gateway, `R` and `N` as parameters | done, run on the laptop with `R` = 1 s and 8 devices | `tests/bench/test_queue.py`, `data/validation/*.gateway.log`: the texts of the original program |
-| Decoders: Semtech messages, base64, LoRaWAN header | done | 53 unit tests, `make fuzz` |
+| Decoders: Semtech messages, base64, LoRaWAN header | done | 53 unit tests. `make fuzz`, one hour for each of its two programs, with sanitizers: 25.4 million random inputs, no finding (`data/fuzz.csv`) |
 | Capture source and display (`-r`, `-i`, `-w`, `-v`) | done | `make test`: 7 reference captures equal byte for byte, 2000 random datagrams equal to the second reader, live capture with a stop directly after the last packet: 66 of 66 datagrams. On the bench: `data/live/`, 484 datagrams, 0 lost |
 | Linker, margin, classes, busy radio, CSV file, indicators (`-o`, `-s`, `-R`, `-m`) | done | 77 unit tests, `make fuzz` with sequences of datagrams. `make test`: the classes, the answers and the busy radio of the two real captures are equal to the log of the simulated gateway, and a live capture gives the CSV file of its own capture file |
 | Copies of a frame from several gateways, time of the link and of the server (`-d`), transmitted orders (`txnb`) | done, not used on the bench yet | sections 11 and 13 of the specification, unit tests `test_copy`, `test_delays`, `test_stat`, `make fuzz`. The reference captures with several gateways are not in `tests/golden/` yet |
