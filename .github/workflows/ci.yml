@@ -12,14 +12,22 @@ jobs:
   build-test-lint:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      # The commit of v7.0.1: a tag can be moved, a commit cannot.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
+      # libclang-rt: the library of the fuzz targets. clang only recommends it.
       - name: Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config libpcap-dev libssl-dev \
-            clang clang-tidy clang-format cppcheck shellcheck
+            build-essential pkg-config libpcap-dev libssl-dev python3-venv \
+            clang clang-tidy clang-format cppcheck shellcheck libclang-rt-18-dev
+
+      # Before the tests: with these libraries, the tests of bench/provision.py run too.
+      - name: Install the Python libraries of the bench
+        run: |
+          python3 -m venv bench/.venv
+          bench/.venv/bin/pip install -r bench/requirements.lock
 
       - name: Build
         run: make all
@@ -32,3 +40,12 @@ jobs:
 
       - name: Lint
         run: make lint
+
+      - name: Fuzz, 60 seconds for each target
+        run: make fuzz FUZZ_TIME=60
+
+      # The stored predictions and results, calculated again, must be equal byte for byte.
+      - name: Reproduce the analysis and the figures
+        run: |
+          make reproduce
+          git diff --exit-code data
