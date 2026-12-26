@@ -304,6 +304,9 @@ bench/tts.sh versions       # also the sha256 of the copy
 `tts/full_rtt.py` replaces 20 bytes in the copy. It refuses a program that does not have these instructions exactly one
 time. The image does not change, and neither the program nor the copy is in the repository.
 
+During the first start of this server, the password of its administrator is visible in the list of the processes of this
+computer. It is random, and only for this bench.
+
 ### The emulator ELoRa
 
 [ELoRa](https://github.com/Orange-OpenSource/elora) simulates devices, a radio channel and gateways on ns-3, and
