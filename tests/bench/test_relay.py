@@ -150,12 +150,13 @@ class SecondPlace(unittest.TestCase):
         self.assertEqual(len(found), 3)
 
     def test_addresses(self):
-        """The bridge listens only on the address of the gateway, and its broker is the relay, behind the slow link."""
+        """The bridge listens only on the address of the gateway, and its broker is the relay, behind the slow link.
+        The port of the relay is not 1883: with the mirrored network of WSL 2, a broker on Windows can have it."""
         content = tomllib.loads(self.CONFIGURATION.read_text(encoding="utf-8"))
         self.assertEqual(content["backend"]["semtech_udp"]["udp_bind"], "10.10.1.2:1700")
-        self.assertEqual(content["integration"]["mqtt"]["auth"]["generic"]["servers"], ["tcp://10.10.2.2:1883"])
+        self.assertEqual(content["integration"]["mqtt"]["auth"]["generic"]["servers"], ["tcp://10.10.2.2:21883"])
         script = (ROOT / "bench/run.sh").read_text(encoding="utf-8")
-        self.assertIn("--listen 10.10.2.2:1883 --connect 10.10.3.11:1883", script)
+        self.assertIn("--listen 10.10.2.2:21883 --connect 10.10.3.11:1883", script)
         compose = (ROOT / "bench/chirpstack/docker-compose.yml").read_text(encoding="utf-8")
         self.assertIn("ipv4_address: 10.10.3.11 # MQTT on port 1883", compose)
 

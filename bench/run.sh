@@ -151,7 +151,7 @@ stop_listeners() {
 # link. A new process for each run, so that a run does not depend on the one before.
 start_bridge() {
     [[ -x ${BRIDGE_PROGRAM} ]] || die "no ${BRIDGE_PROGRAM}: run 'bench/bench.sh up'"
-    python3 bench/relay.py --listen 10.10.2.2:1883 --connect 10.10.3.11:1883 >"$1.relay.log" 2>&1 &
+    python3 bench/relay.py --listen 10.10.2.2:21883 --connect 10.10.3.11:1883 >"$1.relay.log" 2>&1 &
     RELAY_PID=$!
     local i
     for i in {1..50}; do

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """relay.py - a TCP relay from the bench network to the MQTT broker, without root rights.
 
-Usage: relay.py --listen 10.10.2.2:1883 --connect 10.10.3.11:1883
+Usage: relay.py --listen 10.10.2.2:21883 --connect 10.10.3.11:1883
 
 For the experiment with the Gateway Bridge on the gateway. The broker has an address only in the network of
 the containers, and the gateway only knows the bench network. So the MQTT connection of the bridge goes over

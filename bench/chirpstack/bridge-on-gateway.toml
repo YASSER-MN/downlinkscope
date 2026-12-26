@@ -17,8 +17,9 @@ event_topic_template="eu868/gateway/{{ .GatewayID }}/event/{{ .EventType }}"
 state_topic_template="eu868/gateway/{{ .GatewayID }}/state/{{ .StateType }}"
 command_topic_template="eu868/gateway/{{ .GatewayID }}/command/#"
 
-# bench/relay.py, on the other side of the slow link.
+# bench/relay.py, on the other side of the slow link. Not the port 1883: with the mirrored network of WSL 2, a port
+# that opens in Linux must also be free in Windows, and a broker can use 1883 there.
 [integration.mqtt.auth.generic]
-servers=["tcp://10.10.2.2:1883"]
+servers=["tcp://10.10.2.2:21883"]
 username=""
 password=""
