@@ -35,6 +35,7 @@ from event_bytes import ack, down  # noqa: E402
 from test_coverage import Coverage  # noqa: E402, F401
 from test_data_sums import DataReadme, DataSums  # noqa: E402, F401
 from test_diagnose import Delay, Name, Path, Service  # noqa: E402, F401
+from test_diagnose_cases import DiagnoseCases, DnsProgram  # noqa: E402, F401
 from test_gateways import (  # noqa: E402, F401
     Compared, HalfDuplex, Pause, Repeated, Status, TokensOfTwoGateways, TwoGateways, Unchanged,
 )  # fmt: skip

@@ -68,6 +68,7 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 | `wrong_setting.py` | test on the bench: a run with a wrong setting must be refused |
 | `steps.py` | time of each step of ChirpStack, from its log (`run.sh server-log`, then `run.sh steps`) |
 | `diagnose.py` | says which part of the link to a server is broken: name, path, service or delay (`docs/NOTICE.md`, section 8) |
+| `small_dns.py` | DNS server with a few names, for `run.sh diagnose`: `diagnose.py` on the gateway in four real cases, 1 minute. PASS if each exit code and each conclusion are correct |
 | `data_sums.py` | checksums of `data/` (`make data-sums`, `make check-data`) |
 | `provision.py` | creates the application, device profile, gateway and devices |
 | `chirpstack/` | Docker Compose file and configuration, see `chirpstack/UPSTREAM.md` |

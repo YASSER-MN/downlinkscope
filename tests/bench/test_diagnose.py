@@ -19,7 +19,6 @@ import unittest.mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "bench"))
-sys.path.insert(0, str(ROOT / "tests/bench"))
 sys.dont_write_bytecode = True
 
 import diagnose  # noqa: E402

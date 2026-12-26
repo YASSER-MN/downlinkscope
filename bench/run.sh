@@ -11,6 +11,9 @@
 #             compared with the output for the file that it writes (T8, T14)
 #   refused   5 uplinks at 500 ms and 5 at 412 ms: the gateway refuses the two orders. PASS if
 #             ChirpStack gives the application one error event for each uplink (F6)
+#   diagnose  four real cases of bench/diagnose.py on the gateway: a good link, a slow one, a
+#             closed port and a name that does not exist. PASS if each exit code and each
+#             conclusion are the expected ones. It needs the server, and no device
 #
 #        bench/run.sh campaign NAME [MAX_RUNS]
 #             measure the runs of bench/campaigns/NAME.csv that are not finished,
@@ -22,7 +25,7 @@
 #             only compare a folder of validate again. It needs no network
 #        bench/run.sh store FOLDER
 #             copy the measured values to data/. With the captures for validate
-#             and live, without them for the others
+#             and live, without them for the others. For diagnose: the texts
 #        bench/run.sh predict FILE FOLDER... [OPTION...]
 #             write the prediction from the runs in the folders (bench/model.py)
 #        bench/run.sh server-log FILE SINCE
@@ -126,6 +129,7 @@ SECOND_CAPTURE_FILE=""
 EVENTS_PID=""
 RELAY_PID=""
 BRIDGE_PID=""
+DNS_PID=""
 # The program that captures: tcpdump, or the tool itself in the scenario live.
 LISTENER="tcpdump"
 
@@ -170,10 +174,34 @@ stop_bridge() {
     RELAY_PID=""
 }
 
+# The DNS server of the scenario diagnose, on the address of gw0. The port 53 would need root rights.
+readonly DNS_ADDRESS="10.10.1.2:5353"
+
+# start_dns LOG
+start_dns() {
+    "${NETNS[@]}" exec "${PWD}/${PYTHON}" "${PWD}/bench/small_dns.py" "${DNS_ADDRESS}" chirpstack.bench=10.10.2.2 >"$1" 2>&1 &
+    DNS_PID=$!
+    local i
+    for i in {1..50}; do
+        [[ ! -s $1 ]] || break
+        sleep 0.1
+    done
+    [[ $(cat "$1") == "small_dns: "* ]] || die "the DNS server is not ready after $((i / 10)) s: $(cat "$1")"
+}
+
+stop_dns() {
+    [[ -n ${DNS_PID} ]] || return 0
+    # As in stop_bridge: $! is the process of sudo.
+    pkill -TERM -u "$(id -u)" -f "^${PWD}/${PYTHON} ${PWD}/bench/small_dns.py ${DNS_ADDRESS}" || true
+    wait "${DNS_PID}" || true
+    DNS_PID=""
+}
+
 # For the end of the script, also after an error.
 leave_network() {
     stop_listeners
     stop_bridge
+    stop_dns
     "${NETNS[@]}" set --delay 0 --loss 0
 }
 
@@ -383,6 +411,35 @@ scenario_refused() {
     echo "refused: one error event for each uplink, with the answer for RX2: PASS"
 }
 
+WRONG_CASES=()
+
+# diagnose_case DIR NAME DELAY CODE TEXT ARGUMENT...: one call of diagnose.py on the gateway, with the expected exit
+# code and a part of the expected conclusion. A wrong case does not stop the others.
+diagnose_case() {
+    local file="$1/$2.txt" code=0
+    "${NETNS[@]}" set --delay "$3" --loss 0
+    "${NETNS[@]}" exec "${PWD}/${PYTHON}" "${PWD}/bench/diagnose.py" "${@:6}" >"${file}" 2>&1 || code=$?
+    echo "--- $2: delay $3 ms, diagnose.py ${*:6}"
+    cat "${file}"
+    echo "exit code ${code}, expected $4"
+    echo "$2,$3,${*:6},$4,${code}" >>"$1/cases.csv"
+    [[ ${code} -eq $4 && $(cat "${file}") == *"$5"* ]] || WRONG_CASES+=("$2")
+}
+
+# scenario_diagnose DIR: with 380 ms, the round trip of 760 ms is between the limits of RX1 and of RX2 (616.5 and 808.25 ms).
+scenario_diagnose() {
+    trap leave_network EXIT
+    print_env 0 0 0 | jq 'del(.delay_ms, .uplinks, .gap_s)' >"$1/environment.json"
+    echo "case,delay_ms,arguments,expected_code,exit_code" >"$1/cases.csv"
+    diagnose_case "$1" 1-good 0 0 "in time for RX1" 10.10.2.2
+    diagnose_case "$1" 2-only-rx2 380 0 "only for RX2" 10.10.2.2
+    diagnose_case "$1" 3-closed-port 0 5 "UDP port 1701" 10.10.2.2 --port 1701
+    start_dns "$1/dns.log"
+    diagnose_case "$1" 4-unknown-name 0 3 "NXDOMAIN" nothere.example --dns "${DNS_ADDRESS}"
+    [[ ${#WRONG_CASES[@]} -eq 0 ]] || die "diagnose: not the expected conclusion and exit code: ${WRONG_CASES[*]}"
+    echo "diagnose: 4 cases, the expected conclusion and exit code in each one: PASS"
+}
+
 # Why does the time p of the server change? The settings go forward and then back,
 # so a slow change with the time, the gap and the delay have different effects.
 # scenario_server_time DIR
@@ -411,6 +468,10 @@ store() {
         mkdir -p data/server-time
         cp -- "$1"/validation.csv "$1"/*.json "$1"/*.tool.csv data/server-time/
         ;;
+    *-diagnose | *-diagnose/)
+        mkdir -p data/diagnose
+        cp -- "$1"/cases.csv "$1"/environment.json "$1"/[1-4]-*.txt data/diagnose/
+        ;;
     results/e[0-9]*)
         # A campaign: a reader sees runs.csv first, the files of the runs are in runs/.
         # The log of the gateway gives k.
@@ -420,7 +481,7 @@ store() {
         cp -- "$1"/runs.csv "${target}/"
         cp -- "$1"/d*/*.json "$1"/d*/*.tool.csv "$1"/d*/*.gateway.csv "${target}/runs/"
         ;;
-    *) die "not a folder of validate, of live, of server-time or of a campaign: $1" ;;
+    *) die "not a folder of validate, of live, of server-time, of diagnose or of a campaign: $1" ;;
     esac
     python3 bench/data_sums.py
 }
@@ -488,7 +549,7 @@ main() {
 
 scenario() {
     [[ $# -eq 1 || ($# -eq 2 && $1 =~ ^(validate|compare|store)$) ]] || {
-        sed -n '3,38p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '3,41p' "$0" | sed 's/^# \{0,1\}//'
         exit 2
     }
     if [[ $1 == compare || $1 == store ]]; then
@@ -522,6 +583,10 @@ scenario() {
     refused)
         mkdir -p "${dir}"
         scenario_refused "${dir}"
+        ;;
+    diagnose)
+        mkdir -p "${dir}"
+        scenario_diagnose "${dir}"
         ;;
     server-time)
         mkdir -p "${dir}"

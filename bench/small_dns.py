@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""small_dns.py - a DNS server that knows a few names, for the tests of bench/diagnose.py.
+"""small_dns.py - a DNS server that knows a few names, for 'run.sh diagnose' and the tests of diagnose.py.
 
 Usage: small_dns.py ADDRESS:PORT NAME=ADDRESS...
   small_dns.py 10.10.1.2:5353 chirpstack.bench=10.10.2.2
 
-It answers only questions for the type A. All the other names do not exist. Ctrl-C stops it.
+It answers only questions for the type A. All the other names do not exist. The first line on the standard output shows that
+it is ready. With the port 0, the system chooses a free port, and this line has it. Ctrl-C stops it.
 Only the standard library is necessary.
 """
 
@@ -37,7 +38,7 @@ def main() -> int:
     names = {encoded(name): socket.inet_aton(address) for name, _, address in (text.partition("=") for text in sys.argv[2:])}
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.bind((host, int(port)))
-        print(f"small_dns: {host}:{port}, {len(names)} names", flush=True)
+        print("small_dns: {}:{}, {} names".format(*sock.getsockname(), len(names)), flush=True)
         while True:
             query, client = sock.recvfrom(512)
             found = names.get(query[12:-4])
