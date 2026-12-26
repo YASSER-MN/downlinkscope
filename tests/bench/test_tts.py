@@ -673,11 +673,12 @@ class SecondOptions(unittest.TestCase):
         command = ["bash", ROOT / "bench/run.sh", "options", campaign.settings_text(run)]
         result = subprocess.run(command, check=False, capture_output=True, text=True)
         self.assertEqual(result.returncode, code, result.stderr)
-        return result.stdout.splitlines()[-1].split()[1:] if code == 0 else result.stderr
+        return result.stdout.splitlines()[-1] if code == 0 else result.stderr
 
     def test_options(self):
+        """The complete line: the path of this folder can have a space."""
         for server in ("tts", "tts-full-rtt"):
-            expected = ["--devices-file", str(ROOT / "bench/tts/devices.csv"), "--gateway-eui", "d15c000000000102"]
+            expected = f"gateway: --devices-file {ROOT}/bench/tts/devices.csv --gateway-eui d15c000000000102"
             self.assertEqual(self.options(server=server), expected)
 
     def test_errors(self):

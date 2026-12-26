@@ -387,12 +387,13 @@ run 1 -r "${work}/negative" -v
 grep -q "impossible time" "${work}/err" || die "negative time: $(cat "${work}/err")"
 
 # The output fails: a full disk, and a pipe that is closed.
-for arguments in "-r ${good} -v" "-r ${good} -s" "-r ${good} -d" "--help"; do
+for option in -v -s -d --help; do
+    arguments=(-r "${good}" "${option}")
+    [[ ${option} != --help ]] || arguments=(--help)
     state=0
-    # shellcheck disable=SC2086  # the words are the arguments
-    "${program}" ${arguments} >/dev/full 2>"${work}/err" || state=$?
-    [[ ${state} -eq 1 ]] || die "${arguments} >/dev/full: exit code ${state}"
-    grep -q "output" "${work}/err" || die "${arguments} >/dev/full: no text: $(cat "${work}/err")"
+    "${program}" "${arguments[@]}" >/dev/full 2>"${work}/err" || state=$?
+    [[ ${state} -eq 1 ]] || die "${arguments[*]} >/dev/full: exit code ${state}"
+    grep -q "output" "${work}/err" || die "${arguments[*]} >/dev/full: no text: $(cat "${work}/err")"
 done
 mkfifo "${work}/pipe"
 : <"${work}/pipe" & # opens the pipe and closes it
