@@ -14,6 +14,7 @@
 #   3. without the times and the addresses, the output is the reference text
 
 set -euo pipefail
+export LC_ALL=C
 
 die() {
     echo "live: FAIL: $*" >&2

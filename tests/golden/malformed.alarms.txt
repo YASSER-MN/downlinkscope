@@ -1,0 +1,6 @@
+
+Alarms: REPLAY 0, JOIN_BURST 0, TX_TIME 0
+Highest transmit time in one hour
+  865.0-868.0 MHz      0.000 s of  36 s
+  868.0-868.6 MHz      0.000 s of  36 s
+  869.4-869.65 MHz     0.000 s of 360 s

@@ -1,0 +1,60 @@
+Gateway d15c000000000001: 33 uplinks, 0 with a round trip, 33 with an order
+                           min        5 %       50 %       95 %        max
+  Round trip in ms           -          -          -          -          -
+  Server in ms               -          -          -          -          -
+  No time of the server: no limit
+
+Gateway d15c000000000002: 42 uplinks, 0 with a round trip, 42 with an order
+                           min        5 %       50 %       95 %        max
+  Round trip in ms           -          -          -          -          -
+  Server in ms               -          -          -          -          -
+  No time of the server: no limit
+
+Gateway d15c000000000003: 10 uplinks, 0 with a round trip, 10 with an order
+                           min        5 %       50 %       95 %        max
+  Round trip in ms           -          -          -          -          -
+  Server in ms               -          -          -          -          -
+  No time of the server: no limit
+
+Gateway d15c000000000004: 11 uplinks, 0 with a round trip, 11 with an order
+                           min        5 %       50 %       95 %        max
+  Round trip in ms           -          -          -          -          -
+  Server in ms               -          -          -          -          -
+  No time of the server: no limit
+
+Gateway d15c000000000005: 4 uplinks, 0 with a round trip, 4 with an order
+                           min        5 %       50 %       95 %        max
+  Round trip in ms           -          -          -          -          -
+  Server in ms               -          -          -          -          -
+  No time of the server: no limit
+
+Gateway d15c000000000006: 4 uplinks, 0 with a round trip, 4 with an order
+                           min        5 %       50 %       95 %        max
+  Round trip in ms           -          -          -          -          -
+  Server in ms               -          -          -          -          -
+  No time of the server: no limit
+
+Gateway d15c000000000007: 10 uplinks, 0 with a round trip, 10 with an order
+                           min        5 %       50 %       95 %        max
+  Round trip in ms           -          -          -          -          -
+  Server in ms               -          -          -          -          -
+  No time of the server: no limit
+
+Gateway d15c000000000008: 7 uplinks, 0 with a round trip, 7 with an order
+                           min        5 %       50 %       95 %        max
+  Round trip in ms           -          -          -          -          -
+  Server in ms               -          -          -          -          -
+  No time of the server: no limit
+
+Gateway d15c000000000009: 4 uplinks, 0 with a round trip, 4 with an order
+                           min        5 %       50 %       95 %        max
+  Round trip in ms           -          -          -          -          -
+  Server in ms               -          -          -          -          -
+  No time of the server: no limit
+
+Gateway d15c00000000000a: 4 uplinks, 0 with a round trip, 4 with an order
+                           min        5 %       50 %       95 %        max
+  Round trip in ms           -          -          -          -          -
+  Server in ms               -          -          -          -          -
+  No time of the server: no limit
+

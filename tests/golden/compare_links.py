@@ -1,26 +1,28 @@
 #!/usr/bin/env python3
-"""compare_links.py - compare the CSV file and the indicators of the C program on random traffic.
+"""compare_links.py - compare the CSV file, the indicators and the delays of the C program on random traffic.
 
-For each run, traffic.py makes a capture and knows the truth. Three things are
-compared: the CSV file and the indicators of the program with those of
-linker.py, byte for byte, and the class of each uplink with the truth.
+For each run, traffic.py makes a capture and knows the truth. The three texts of
+the program are compared with those of linker.py, byte for byte. The class of
+each uplink, and the number of accepted orders that the gateway never sent, are
+compared with the truth.
 
 Usage: compare_links.py PROGRAM [RUNS] [SEED]      (default: 10 runs of 300 uplinks, seed 1)
 A difference gives exit code 1. The capture stays in build/compare_links.pcap.
 """
 
 import collections
+import contextlib
 import csv
 import io
 import pathlib
 import random
+import re
 import subprocess
 import sys
 
+import linker
 import make_samples as samples
 import traffic
-
-HERE = pathlib.Path(__file__).parent
 
 
 def first_difference(ours: str, expected: str) -> str:
@@ -40,19 +42,30 @@ def run(program: str, seed: int, results: collections.Counter) -> str | None:
     samples.write(capture, samples.ETHERNET, [(data, length) for _, data, length in frames], [time_us for time_us, _, _ in frames])
     options = ["-R", str(delay_s), "-m", str(lead_us / 1000)]
 
-    ours = subprocess.run([program, "-r", str(capture), "-o", str(table), "-s", *options], capture_output=True, text=True, check=False)
-    if ours.returncode != 0:
-        return f"exit code {ours.returncode}\n{ours.stderr}"
-    for output, text in (("csv", table.read_text(encoding="ascii")), ("summary", ours.stdout)):
-        second = subprocess.run([sys.executable, str(HERE / "linker.py"), output, str(capture), *options],
-                                capture_output=True, text=True, check=True).stdout
-        if text != second:
-            return f"{output}, {first_difference(text, second)}"
+    texts = []
+    for output in ("-s", "-d"):
+        ours = subprocess.run([program, "-r", str(capture), "-o", str(table), output, *options], capture_output=True, text=True, check=False)
+        if ours.returncode != 0:
+            return f"{output}: exit code {ours.returncode}\n{ours.stderr}"
+        texts.append(ours.stdout)
+    second = linker.Capture(linker.read_lines(str(capture)), delay_s * 1_000_000)
+    for output, text in (("csv", table.read_text(encoding="ascii")), ("summary", texts[0]), ("delays", texts[1])):
+        expected = io.StringIO()
+        with contextlib.redirect_stdout(expected):
+            linker.WRITERS[output](second, lead_us)
+        if text != expected.getvalue():
+            return f"{output}, {first_difference(text, expected.getvalue())}"
     rows = list(csv.DictReader(io.StringIO(table.read_text(encoding="ascii"))))
-    for row, truth in zip(rows, simulation.truth, strict=True):
-        if row["class"] != truth.result() or int(row["tmst"]) != truth.tmst:
-            return f"class {row['class']}, the truth is {truth.result()}: {row}"
-        results[row["class"]] += 1
+    for row, truth, name in zip(rows, simulation.truth, simulation.classes(), strict=True):
+        if row["class"] != name or int(row["tmst"]) != truth.tmst:
+            return f"class {row['class']}, the truth is {name}: {row}"
+        results[name] += 1
+    shown = dict(re.findall(r"^  ([0-9a-f]{16}) .* (-?\d+)$", texts[0], re.MULTILINE))
+    for gateway, count in simulation.never_sent().items():
+        if int(shown[gateway]) != count:
+            return f"{gateway}: {shown[gateway]} orders not sent, the truth is {count}"
+        results["never sent"] += count
+        results["with reports"] += 1
     return None
 
 
@@ -66,8 +79,10 @@ def main() -> int:
         if difference:
             print(f"compare_links: seed {seed}: {difference}")
             return 1
-    counts = ", ".join(f"{name} {results[name]}" for name in ("RX1", "RX2", "LOST", "NO_ORDER"))
-    print(f"compare_links: {runs} captures, {sum(results.values())} uplinks ({counts}): equal to linker.py and to the truth")
+    names = ("RX1", "RX2", "LOST", "NO_ORDER", "COPY")
+    counts = ", ".join(f"{name} {results[name]}" for name in names)
+    print(f"compare_links: {runs} captures, {sum(results[name] for name in names)} uplinks ({counts}), "
+          f"{results['never sent']} orders never sent by {results['with reports']} gateways: equal to linker.py and to the truth")
     return 0
 
 

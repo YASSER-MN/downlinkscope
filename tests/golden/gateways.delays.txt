@@ -1,0 +1,20 @@
+Gateway d15c000000000001: 47 uplinks, 42 with a round trip, 7 with an order
+                           min        5 %       50 %       95 %        max
+  Round trip in ms      -0.003    150.000    200.000   1000.101  10000.000
+  Server in ms         320.000    320.000    360.000    900.000    900.000
+  RX1 in time up to a round trip of 597.500 ms, RX2 up to 798.750 ms
+
+Gateway d15c000000000002: 29 uplinks, 28 with a round trip, 16 with an order
+                           min        5 %       50 %       95 %        max
+  Round trip in ms     200.000    200.000    200.000   1400.001   1400.001
+  Server in ms        -243.052   -243.052    340.000   1257.000   1257.000
+  RX1 in time up to a round trip of 617.500 ms, RX2 up to 808.750 ms
+
+Gateway d15c000000000003: 6 uplinks, 6 with a round trip, 1 with an order
+                           min        5 %       50 %       95 %        max
+  Round trip in ms      50.000     50.000    200.000    200.000    200.000
+  Server in ms         790.000    790.000    790.000    790.000    790.000
+  RX1 in time up to a round trip of 167.500 ms, RX2 up to 583.750 ms
+
+Frames of several gateways: 24, answer through d15c000000000001: 2, d15c000000000002: 15, d15c000000000003: 0
+LOST: 11, in time through another gateway: 6

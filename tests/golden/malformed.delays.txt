@@ -1,0 +1,6 @@
+Gateway d15c000000000001: 1 uplinks, 1 with a round trip, 0 with an order
+                           min        5 %       50 %       95 %        max
+  Round trip in ms       3.000      3.000      3.000      3.000      3.000
+  Server in ms               -          -          -          -          -
+  No time of the server: no limit
+

@@ -5,7 +5,11 @@ It writes the text that "downlinkscope -r FILE -v" must write. The two
 programs follow the same specification (docs/spec/SPEC.md, section 8), but
 they share no code: this file uses only the standard library of Python.
 
-Usage: reader.py FILE.pcap > FILE.verbose.txt
+Usage: reader.py FILE.pcap [--more] > FILE.verbose.txt
+
+With --more, three fields follow that the option -v does not show, for linker.py:
+"n" (number of the datagram) for each line of a PUSH_DATA, "txnb" for the first line
+of a PUSH_DATA with a status, and "mic" for each LoRaWAN data frame.
 """
 
 import base64
@@ -23,6 +27,7 @@ LORAWAN = ["JOIN_REQUEST", "JOIN_ACCEPT", "UNCONFIRMED_UP", "UNCONFIRMED_DOWN", 
 CODES = ["TOO_LATE", "TOO_EARLY", "COLLISION_PACKET", "COLLISION_BEACON", "TX_FREQ", "TX_POWER", "GPS_UNLOCKED"]
 CODING_RATES = {"4/5": "4/5", "4/6": "4/6", "2/3": "4/6", "4/7": "4/7", "4/8": "4/8", "1/2": "4/8"}
 UINT32 = 2**32 - 1
+SHOW_MORE = "--more" in sys.argv[2:]
 # The order of the names in the last line of the output.
 DATAGRAM_ERRORS = ["TRUNCATED", "NOT_UDP", "FRAGMENT", "BAD_HEADER", "SHORT", "BAD_VERSION", "BAD_TYPE", "BAD_JSON",
                    "MISSING_FIELD", "WRONG_FIELD_TYPE", "BAD_VALUE", "TOO_MANY_PACKETS"]
@@ -151,7 +156,8 @@ def lorawan_text(payload: bytes) -> str:
         raise Malformed("LORAWAN_BAD_OPTIONS")
     port = payload[8 + options] if rest else "none"
     text = f"lorawan={LORAWAN[kind]} addr={address:08x} fcnt={counter} ack={control >> 5 & 1} port={port}"
-    return text + (f" opts={options}" if options else "")
+    text += f" opts={options}" if options else ""
+    return text + (f" mic={payload[-4:].hex()}" if SHOW_MORE else "")
 
 
 def payload_text(item: dict, counts: collections.Counter) -> str:
@@ -234,6 +240,14 @@ def result_text(data: bytes) -> str:
     return line
 
 
+def sent_text(status: dict) -> str:
+    """The number of packets that the gateway transmitted. A wrong value does not refuse the message."""
+    try:
+        return f" txnb={integer(status, 'txnb', 0, UINT32)}"
+    except Malformed:
+        return " txnb=none"
+
+
 def message(data: bytes, counts: collections.Counter) -> tuple[str, list[str]]:
     """Give the name of the message, and one text for each line of the output."""
     if len(data) < 4:
@@ -257,12 +271,12 @@ def message(data: bytes, counts: collections.Counter) -> tuple[str, list[str]]:
     if name == "TX_ACK":
         return name, [f"{start} {result_text(data[12:])}"]
     root = json_object(data[12:])
-    if "stat" in root:
-        field(root, "stat", dict)
+    more = sent_text(field(root, "stat", dict)) if "stat" in root else ""
     packets = [] if "rxpk" not in root and "stat" in root else field(root, "rxpk", list)
     if len(packets) > 255:
         raise Malformed("TOO_MANY_PACKETS")
-    return name, [f"{start} {packet_text(item, False, counts)}" for item in packets] or [f"{start} rxpk=0"]
+    lines = [f"{start} {packet_text(item, False, counts)}" for item in packets] or [f"{start} rxpk=0"]
+    return name, [lines[0] + (more if SHOW_MORE else ""), *lines[1:]]
 
 
 # --- Output ----------------------------------------------------------------------
@@ -296,8 +310,9 @@ def main() -> None:
             name, lines = "MALFORMED", [f"error={error} bytes={size}"]
             counts = collections.Counter([str(error)])  # the packets of a refused message do not count
         first = time_us if first is None else first
+        number = f" n={totals['datagrams']}" if SHOW_MORE and name == "PUSH_DATA" else ""
         for line in lines:
-            print(f"{seconds(time_us - first):>11} {name:<9} {place}{line}")
+            print(f"{seconds(time_us - first):>11} {name:<9} {place}{line}{number}")
         totals += counts
         totals["datagrams"] += 1
     print(f"downlinkscope: {total_text(totals['datagrams'], 'datagrams', DATAGRAM_ERRORS, totals)}; "

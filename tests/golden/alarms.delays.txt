@@ -1,0 +1,14 @@
+Gateway d15c000000000001: 96 uplinks, 0 with a round trip, 0 with an order
+                           min        5 %       50 %       95 %        max
+  Round trip in ms           -          -          -          -          -
+  Server in ms               -          -          -          -          -
+  No time of the server: no limit
+
+Gateway d15c000000000002: 3 uplinks, 0 with a round trip, 0 with an order
+                           min        5 %       50 %       95 %        max
+  Round trip in ms           -          -          -          -          -
+  Server in ms               -          -          -          -          -
+  No time of the server: no limit
+
+Frames of several gateways: 1, answer through d15c000000000001: 0, d15c000000000002: 0
+LOST: 0, in time through another gateway: 0

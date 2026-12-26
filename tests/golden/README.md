@@ -1,8 +1,8 @@
 # Reference files
 
 A program can only be trusted if its result is compared with a result that
-it did not make. This folder has captures, and the three texts that the program
-must write for each of them (`docs/spec/SPEC.md`, sections 8, 10 and 11).
+it did not make. This folder has captures, and the five texts that the program
+must write for each of them (`docs/spec/SPEC.md`, sections 8 and 10 to 13).
 
 | File | Origin |
 |---|---|
@@ -13,23 +13,30 @@ must write for each of them (`docs/spec/SPEC.md`, sections 8, 10 and 11).
 | `link-*.pcap` | artificial: one exchange with other network headers (raw IP, the two Linux "cooked" headers, IPv6) |
 | `orders.pcap` | artificial: 49 cases of the linking (section 9). The device address ends with the number of the case, and `make_samples.py` describes each one |
 | `orders-r5.pcap`, `orders-r5.options` | artificial: the same with RX1 after 5 s and a lead time of 32.5 ms. The second file has the options for the program |
+| `gateways.pcap` | artificial: 41 cases with three gateways that receive the same frames (section 13): the copies of a frame, the round trips, the answer through another gateway. Both sides of each limit |
+| `status.pcap` | artificial: nine gateways that report the number of packets that they transmitted (section 11) |
+| `alarms.pcap` | artificial: 13 cases of repeated frames and of join requests (section 12), each one with its own device or gateway |
+| `alarms-time.pcap` | artificial: 10 cases of the transmit time of a gateway, more than one hour of traffic (section 12). Both sides of each limit and of each edge of a band |
 | `*.verbose.txt` | the expected output of `-v`, written by `reader.py` |
-| `*.expected.csv`, `*.summary.txt` | the expected file of `-o` and the expected output of `-s`, written by `linker.py` |
+| `*.expected.csv`, `*.summary.txt`, `*.delays.txt` | the expected file of `-o` and the expected outputs of `-s` and `-d`, written by `linker.py` |
+| `*.alarms.txt` | the expected output of `-a`, then the lines that `-a` adds to the output of `-s`, written by `alarms.py` |
 
 | Program | Use |
 |---|---|
 | `reader.py` | second reader of the captures. It follows the same specification and shares no code with the C program |
-| `linker.py` | second implementation of the linking, the CSV file and the indicators. It reads the text of `reader.py` |
+| `linker.py` | second implementation of the linking, the CSV file, the indicators and the delays. It reads the text of `reader.py` |
+| `alarms.py` | second implementation of the alarms. It uses the decoders of `reader.py` and the orders of `linker.py` |
 | `make_samples.py` | builds the artificial captures, always the same bytes |
 | `compare.py` | makes a random capture with valid and damaged datagrams, and compares the C program with `reader.py` |
-| `traffic.py`, `compare_links.py` | simulation of devices, a gateway and a server behind a network that delays, loses and doubles packets. The simulation knows what really happened to each uplink. The C program must find it from the capture alone |
-| `check.sh` | compares the C program with the reference files, then calls the two programs `compare*.py` |
+| `traffic.py`, `compare_links.py` | simulation of devices, one to three gateways and a server behind a network that delays, loses and doubles packets. The simulation knows what really happened to each uplink, which uplinks are copies of one transmission, and which orders the antenna never sent. The C program must find it from the capture alone |
+| `compare_alarms.py` | random traffic for the alarms: devices that repeat frames, many join requests, full lists, and three gateways during two hours. The generator knows which older frames come again |
+| `check.sh` | compares the C program with the reference files, then calls the three programs `compare*.py` |
 | `live.sh`, `replay.py` | test of the live capture in a private network namespace |
 
 Checks of these files, with programs that other people wrote:
 
 - The times, the addresses, the ports and the LoRaWAN fields of the texts were
-  compared with tshark 4.2.2: 139 messages, 61 LoRaWAN frames, 0 differences.
+  compared with tshark 4.2.2: 1115 messages, 652 LoRaWAN frames, 0 differences.
 - The classes and the answers of the two real captures are equal to the log of
   the simulated gateway (`smoke-*.refsim.csv`).
 - The time on air is equal to the original function of Semtech
