@@ -6,6 +6,7 @@
 # Usage: tests/cli.sh PROGRAM
 
 set -euo pipefail
+export LC_ALL=C
 # The CI runs the capture part with sudo: no folder of root in the source tree.
 export PYTHONDONTWRITEBYTECODE=1
 

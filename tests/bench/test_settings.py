@@ -391,6 +391,20 @@ class Times(unittest.TestCase):
             self.assertAlmostEqual(self.drain(1, 100, *others), 1 + 1 + slowest / 1000 + 1, 6, others)
         self.assertAlmostEqual(self.drain(1, 400, "", "", 40) - self.drain(1, 400), 8 * 0.040, 6)
 
+    def test_language_with_a_decimal_comma(self):
+        """In French, awk writes 3,4 and reads 2.2 as 2. Then a capture is too short and the pauses are wrong."""
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        french = os.environ | {"LC_ALL": "fr_FR.utf8"}
+        if "fr_FR.utf8" not in subprocess.run(["locale", "-a"], check=True, capture_output=True, text=True).stdout.split():
+            if shutil.which("localedef"):  # it makes the language, if its description is installed
+                subprocess.run(["localedef", "-i", "fr_FR", "-f", "UTF-8", f"{folder}/fr_FR.utf8"], check=False, capture_output=True)
+            french["LOCPATH"] = folder
+        if subprocess.run(["awk", "BEGIN { print 1.5 }"], check=True, capture_output=True, text=True, env=french).stdout != "1,5\n":
+            self.skipTest("this computer has no French, or its awk always writes a point")
+        texts = [subprocess.run(["bash", ROOT / "bench/run.sh", "drain", "1", "100"], check=True, capture_output=True, text=True, env=env).stdout
+                 for env in (os.environ | {"LC_ALL": "C"}, french)]  # fmt: skip
+        self.assertEqual(texts, ["3.4\n", "3.4\n"])
+
 
 class Columns(unittest.TestCase):
     def test_p_from_the_other_window(self):

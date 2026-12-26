@@ -10,5 +10,6 @@
 # Results: results/NAME/
 
 set -euo pipefail
+export LC_ALL=C
 
 exec "$(dirname "${BASH_SOURCE[0]}")/run.sh" campaign "$@"

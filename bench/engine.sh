@@ -18,6 +18,7 @@
 #   remove    stop the engine and DELETE its files and its data
 
 set -euo pipefail
+export LC_ALL=C
 
 readonly ROOT_DIR="/opt/dls-docker"
 readonly DATA_DIR="/var/lib/dls-docker"

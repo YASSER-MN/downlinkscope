@@ -13,6 +13,7 @@
 # rights: link.py starts the emulator in a private network namespace.
 
 set -euo pipefail
+export LC_ALL=C
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly ROOT

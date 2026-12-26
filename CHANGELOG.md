@@ -37,6 +37,8 @@ the experiments.
 - The Things Stack 3.37.0 as a second server. It is not used on the bench yet.
 - The same server with one line changed (`bench/tts.sh up-full-rtt`), for a comparison. It is not used yet.
 - The emulator ELoRa as a second gateway, behind a slow link (`bench/elora.sh`). It is not used yet.
+- Correction: on a computer in French, or in another language with a decimal comma, `bench/run.sh` calculated wrong
+  times, and the captures were too short. The language of the computer has no effect on the scripts now.
 
 ### Results
 

@@ -10,6 +10,7 @@
 # then shows no difference.
 
 set -euo pipefail
+export LC_ALL=C
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 

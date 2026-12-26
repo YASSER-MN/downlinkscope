@@ -13,6 +13,7 @@
 # The output of each step goes to results/second-machine/. The script stops at the first step that fails.
 
 set -euo pipefail
+export LC_ALL=C
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 

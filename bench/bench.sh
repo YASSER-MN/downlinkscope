@@ -21,6 +21,7 @@
 # No command needs root rights. The user must be in the 'docker' group.
 
 set -euo pipefail
+export LC_ALL=C
 
 BENCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly BENCH_DIR

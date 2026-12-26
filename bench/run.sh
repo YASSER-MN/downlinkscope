@@ -43,6 +43,8 @@
 # environment of each run.
 
 set -euo pipefail
+# In French, awk writes 3,4 and reads 2.2 as 2: each script of the bench uses the language C.
+export LC_ALL=C
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
