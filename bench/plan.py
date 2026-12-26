@@ -122,6 +122,20 @@ CAMPAIGNS = {
         {"delay_ms": [600], "bridge": ["gateway"]},
         {"delay_ms": [100], "repeat": [1], "repeat_after_s": [3], "fcnt_check": ["", 1]},
     ]},
+    # One short run for each setting that no other trial had on the bench. It is not a result.
+    "pilot6": NORMAL | {"uplinks": [10], "repetitions": 1, "groups": [
+        {"delay_ms": [100], "loss_pct": [5]},
+        {"delay_ms": [50], "second_delay_ms": [150], "signal": ["-1,8"]},
+        {"delay_ms": [250], "second_delay_ms": [460], "signal": ["-1,8"]},
+        {"delay_ms": [290], "second_delay_ms": [470], "priority": ["", "100,1"]},
+        {"delay_ms": [100], "delay_down_ms": [510]},
+        {"delay_ms": [510], "delay_down_ms": [100]},
+        {"delay_ms": [400], "jitter_ms": [40]},
+        {"delay_ms": [500], "repeat": [1], "repeat_after_s": [3], "fcnt_check": [1]},
+        {"delay_ms": [100], "devices": [10], "duration_s": [60], "rx_window": [1]},
+        {"delay_ms": [380], "devices": [50], "duration_s": [60], "half_duplex": [1], "stat": [1]},
+        {"delay_ms": [100], "devices": [50], "duration_s": [60], "rx2_sf": [9], "half_duplex": [1], "stat": [1]},
+    ]},
     # One short run for each new setting, before the first night. It is not a result.
     "trial": NORMAL | {"uplinks": [10], "repetitions": 1, "groups": [
         {"delay_ms": [500, 2250, 2400], "rx1_delay_s": [5], "region_delay_s": [5]},

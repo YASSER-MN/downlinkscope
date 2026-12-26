@@ -642,6 +642,23 @@ class Plan(unittest.TestCase):
             (290, 400, "", "", ""), (290, 500, "", "", ""), (600, "", "gateway", "", ""), (100, "", "", 1, ""), (100, "", "", 1, 1),
         })  # fmt: skip
 
+    def test_last_pilot(self):
+        """One short run for each setting that no other trial had: 12 runs, and each value of these columns."""
+        runs = plan.plan(plan.CAMPAIGNS["pilot6"])
+        self.assertEqual(len(runs), 12)
+        columns = ("delay_ms", "second_delay_ms", "signal", "priority", "delay_down_ms", "jitter_ms", "repeat", "fcnt_check")
+        links = {tuple(run[column] for column in columns) for run in runs if run["duration_s"] == "" and run["loss_pct"] == 0}
+        self.assertEqual(links, {
+            (50, 150, "-1,8", "", "", "", "", ""), (250, 460, "-1,8", "", "", "", "", ""),
+            (290, 470, "", "", "", "", "", ""), (290, 470, "", "100,1", "", "", "", ""),
+            (100, "", "", "", 510, "", "", ""), (510, "", "", "", 100, "", "", ""),
+            (400, "", "", "", "", 40, "", ""), (500, "", "", "", "", "", 1, 1),
+        })  # fmt: skip
+        columns = ("delay_ms", "devices", "duration_s", "rx_window", "rx2_sf", "half_duplex", "stat")
+        random_times = {tuple(run[column] for column in columns) for run in runs if run["duration_s"] != ""}
+        self.assertEqual(random_times, {(100, 10, 60, 1, 12, "", ""), (380, 50, 60, 0, 12, 1, 1), (100, 50, 60, 0, 9, 1, 1)})
+        self.assertEqual([run["delay_ms"] for run in runs if run["loss_pct"] == 5], [100])
+
     def test_pilot(self):
         runs = plan.plan(plan.CAMPAIGNS["pilot"])
         self.assertEqual(sorted(run["delay_ms"] for run in runs), [0, 300, 350, 400, 450])
@@ -791,7 +808,7 @@ class Publication(unittest.TestCase):
                 path.write_text(content.replace("15.", number), encoding="utf-8")
                 self.assertEqual(campaign.waits_for_publication(name, path), waits)
         path.unlink()  # the other campaigns do not read it
-        for name in ("e1", "e4", "e10", "pilot2", "trial", "e0-tts", "pilot3", "pilot4", "pilot5"):
+        for name in ("e1", "e4", "e10", "pilot2", "trial", "e0-tts", "pilot3", "pilot4", "pilot5", "pilot6"):
             self.assertFalse(campaign.waits_for_publication(name, path))
 
     def test_section_14_is_there(self):
