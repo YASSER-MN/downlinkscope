@@ -92,6 +92,28 @@ print_env() {
           delay_ms: $delay_ms, uplinks: $count, gap_s: $gap_s}'
 }
 
+# literal TEXT: a regular expression for exactly this text. The path of this folder can have a + or a bracket.
+literal() {
+    printf '%s\n' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g'
+}
+
+# stop_program PID COMMAND: stop a program in a namespace, 10 s at the most. It has no root rights, so this user can stop
+# it. PID is the process of sudo, which starts the program a moment later: so the search is repeated until it finds it.
+# COMMAND: the start of its command line.
+stop_program() {
+    local pattern is_found=false end=$((SECONDS + 10))
+    pattern="^$(literal "$2")"
+    while [[ -d /proc/$1 ]]; do # not 'kill -0': sudo belongs to root, so it always fails
+        if ((SECONDS >= end)); then
+            echo "run.sh: warning: this program did not stop: $2" >&2
+            return 0
+        fi
+        ${is_found} || ! pkill -TERM -u "$(id -u)" -f "${pattern}" || is_found=true
+        sleep 0.1
+    done
+    wait "$1" || true
+}
+
 # measure DIR DELAY COUNT GAP
 measure() {
     local base="$1/d$2" seconds
@@ -99,7 +121,8 @@ measure() {
     seconds="$(awk -v n="$3" -v g="$4" 'BEGIN { printf "%d", 6 + n * g + 4 + 2 }')"
     "${NETNS[@]}" set --delay "$2"
     print_env "$2" "$3" "$4" >"${base}.json"
-    "${NETNS[@]}" capture "${PWD}/${base}.pcap" "${seconds}" &
+    CAPTURE_FILE="${PWD}/${base}.pcap"
+    "${NETNS[@]}" capture "${CAPTURE_FILE}" "${seconds}" &
     local capture=$!
     sleep 1
     "${NETNS[@]}" exec "${PWD}/${PYTHON}" "${PWD}/bench/refsim.py" \
@@ -129,6 +152,7 @@ print_validation_env() {
 CAPTURE_FILE=""
 SECOND_CAPTURE_FILE=""
 EVENTS_PID=""
+LOG_EVENTS_PID="" # the client of the scenario refused, for all its runs
 RELAY_PID=""
 BRIDGE_PID=""
 DNS_PID=""
@@ -140,7 +164,7 @@ LISTENER="tcpdump"
 stop_listeners() {
     local file
     for file in "${CAPTURE_FILE}" "${SECOND_CAPTURE_FILE}"; do
-        [[ -z ${file} ]] || pkill -INT -u "$(id -u)" -f "^${LISTENER} .*${file}" || true
+        [[ -z ${file} ]] || pkill -INT -u "$(id -u)" -f "^$(literal "${LISTENER}") .*$(literal "${file}")" || true
     done
     # The client has its own process group, because docker is a child of bench.sh.
     [[ -z ${EVENTS_PID} ]] || kill -- "-${EVENTS_PID}" 2>/dev/null || true
@@ -166,11 +190,7 @@ start_bridge() {
 }
 
 stop_bridge() {
-    if [[ -n ${BRIDGE_PID} ]]; then
-        # The program has no root rights, so this user can stop it. $! is the process of sudo.
-        pkill -TERM -u "$(id -u)" -f "^${PWD}/${BRIDGE_PROGRAM} -c ${PWD}/${BRIDGE_CONFIG}\$" || true
-        wait "${BRIDGE_PID}" || true
-    fi
+    [[ -z ${BRIDGE_PID} ]] || stop_program "${BRIDGE_PID}" "${PWD}/${BRIDGE_PROGRAM} -c ${PWD}/${BRIDGE_CONFIG}"
     [[ -z ${RELAY_PID} ]] || kill "${RELAY_PID}" 2>/dev/null || true
     BRIDGE_PID=""
     RELAY_PID=""
@@ -193,9 +213,7 @@ start_dns() {
 
 stop_dns() {
     [[ -n ${DNS_PID} ]] || return 0
-    # As in stop_bridge: $! is the process of sudo.
-    pkill -TERM -u "$(id -u)" -f "^${PWD}/${PYTHON} ${PWD}/bench/small_dns.py ${DNS_ADDRESS}" || true
-    wait "${DNS_PID}" || true
+    stop_program "${DNS_PID}" "${PWD}/${PYTHON} ${PWD}/bench/small_dns.py ${DNS_ADDRESS}"
     DNS_PID=""
 }
 
@@ -225,6 +243,9 @@ stop_background() {
 
 # For the end of the script, also after an error.
 leave_network() {
+    # After SIGTERM to this script only, the simulated gateway still works.
+    pkill -TERM -u "$(id -u)" -f "^$(literal "${PWD}/${PYTHON} ${PWD}/bench/refsim.py") " || true
+    [[ -z ${LOG_EVENTS_PID} ]] || kill -- "-${LOG_EVENTS_PID}" 2>/dev/null || true
     stop_background
     stop_listeners
     stop_bridge
@@ -419,14 +440,15 @@ scenario_live() {
 scenario_refused() {
     require_build
     trap leave_network EXIT
-    local log="$1/application-log.txt" client events answers
+    local log="$1/application-log.txt" events answers
     setsid bench/bench.sh events "${log}" 130 'application/+/device/+/event/log' &
-    client=$!
-    EVENTS_PID="${client}"
+    LOG_EVENTS_PID=$!
+    EVENTS_PID="${LOG_EVENTS_PID}" # validate_run replaces it
     wait_for_events "${log}"
     validate_run "$1" 500 0 5 2.2
     validate_run "$1" 412 0 5 2.2
-    wait "${client}"
+    wait "${LOG_EVENTS_PID}"
+    LOG_EVENTS_PID=""
     events="$(sed -n 's/^[^ ]* application[^ ]* //p' "${log}" | tr a-f A-F | basenc --base16 -d |
         jq -r '"\(.level) \(.code) \(.description)"')"
     echo "answers of the gateway for RX1 and RX2:"
@@ -626,9 +648,9 @@ scenario() {
     case "$1" in
     smoke)
         mkdir -p "${dir}"
+        trap leave_network EXIT
         measure "${dir}" 0 10 1.2
         measure "${dir}" 380 10 1.2
-        "${NETNS[@]}" set --delay 0
         ;;
     validate)
         mkdir -p "${dir}"
