@@ -348,6 +348,15 @@ bash bench/second_machine.sh measure    # about 3 hours. It asks for the passwor
 limits of the two computers and the limits of the equation, and it writes `results/second-machine/e6.tar.gz`. After a stop, the
 same command continues. `measure 2` stops after two runs: a trial.
 
+The bench uses the networks `10.10.1.0/24` to `10.10.4.0/24`. If a VPN or the network of the building contains the first or
+the second one, `measure` stops before it changes the network: disconnect it first. The network and the server of the bench
+stay after the end. To stop them:
+
+```sh
+bench/bench.sh down
+sudo bench/netns.sh down
+```
+
 ### Slow program of the gateway
 
 The gateway program is slow if it waits more than 10 ms before it reads an order

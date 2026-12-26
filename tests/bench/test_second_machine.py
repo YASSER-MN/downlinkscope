@@ -8,8 +8,10 @@ Usage: test_second_machine.py (from the root of the repository)
 
 import os
 import pathlib
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -23,7 +25,9 @@ if grep -q -x -F -- "${call}" "${FAKE}/fail" 2>/dev/null; then
     exit 1
 fi
 case "${call}" in
-"sudo bench/netns.sh status") echo "topology: up" ;;
+"sudo bench/netns.sh status") echo "topology: $(cat "${FAKE}/topology")" ;;
+"ip -4 route show match 10.10.1.0/24") cat "${FAKE}/routes" ;;
+"run.sh campaign e6") [[ ! -e ${FAKE}/long ]] || { echo $$ >"${FAKE}/campaign.pid"; exec sleep 60; } ;;
 "run.sh smoke") printf "{'RX1': 10, 'RX2': 0}\\n{'RX1': 0, 'RX2': 10}\\n" ;;
 esac
 """
@@ -45,6 +49,8 @@ class SecondMachine(unittest.TestCase):
         for name in ("bench.sh", "run.sh", ".venv/bin/python"):
             self.program(f"bench/{name}")
         (self.root / "bench/campaigns/e6.csv").write_text("run\na\nb\n", encoding="ascii")
+        (self.root / "topology").write_text("up\n", encoding="ascii")
+        (self.root / "routes").write_text("default via 192.168.1.1 dev eth0\n", encoding="ascii")
 
     def program(self, name):
         path = self.root / name
@@ -118,6 +124,61 @@ class SecondMachine(unittest.TestCase):
                 self.assertIn(f"step '{step}'", output)
                 self.assertIn(f"line 20 of {command}", output)
                 self.assertNotIn("run.sh campaign e6", self.calls())
+
+    def test_network_of_the_other_computer(self):
+        """A VPN or the network of a school can contain the addresses of the bench. The bench would hide a part of it."""
+        up = "sudo bench/netns.sh up --delay 100"
+        (self.root / "topology").write_text("down\n", encoding="ascii")
+        self.measure(0)
+        self.assertIn(up, self.calls())
+        (self.root / "routes").write_text("default via 192.168.1.1 dev eth0\n10.10.0.0/16 via 10.8.0.1 dev tun0\n", encoding="ascii")
+        output = self.measure(1)
+        self.assertIn("10.10.0.0/16 via 10.8.0.1 dev tun0", output)
+        self.assertNotIn(up, self.calls())
+        # The bench itself has such routes: a second start of the script goes on.
+        (self.root / "topology").write_text("up\n", encoding="ascii")
+        self.measure(0)
+
+    def test_routes_of_the_real_program(self):
+        """'match' gives the larger networks that contain the bench, and not the others."""
+        commands = "ip link set lo up; ip route add 10.10.0.0/16 dev lo; ip route add 10.20.0.0/16 dev lo; ip -4 route show match 10.10.1.0/24"
+        result = subprocess.run(["unshare", "--map-root-user", "--net", "sh", "-c", commands], check=True, capture_output=True, text=True,
+                                env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin"})  # fmt: skip
+        self.assertEqual([line.split()[0] for line in result.stdout.splitlines()], ["10.10.0.0/16"])
+
+    def test_the_bench_stays(self):
+        """The network and the server continue after the script, on the computer of another person: it says how to stop them."""
+        (self.root / "results/e6").mkdir(parents=True)
+        (self.root / "results/e6/runs.csv").write_text("run\na\nb\n", encoding="ascii")
+        (self.root / "data/e6").mkdir(parents=True)
+        (self.root / "bench/second_machine.py").write_text("", encoding="ascii")
+        for output in (self.measure(0), self.measure(1, "run.sh campaign e6")):
+            self.assertIn("bench/bench.sh down", output)
+            self.assertIn("sudo bench/netns.sh down", output)
+
+    def test_sigterm(self):
+        """The campaign does not continue without the script."""
+        (self.root / "long").touch()
+        for name in ("calls", "fail"):
+            (self.root / name).write_text("", encoding="ascii")
+        environment = {"PATH": f"{self.root}/bin:{self.root}/sbin:/usr/bin:/bin", "FAKE": str(self.root)}
+        script = subprocess.Popen(["bash", self.root / "bench/second_machine.sh", "measure"], stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, env=environment)  # fmt: skip
+        self.addCleanup(script.wait)
+        self.addCleanup(script.kill)
+        path, end = self.root / "campaign.pid", time.monotonic() + 15
+        while not (path.exists() and path.read_text(encoding="ascii")) and time.monotonic() < end:
+            time.sleep(0.05)
+        campaign = pathlib.Path("/proc", path.read_text(encoding="ascii").strip())
+        self.assertTrue(campaign.exists())
+        script.terminate()
+        self.assertNotEqual(script.wait(10), 0)
+        end = time.monotonic() + 5
+        while campaign.exists() and time.monotonic() < end:
+            time.sleep(0.05)
+        if campaign.exists():
+            os.kill(int(campaign.name), signal.SIGKILL)
+            self.fail("the campaign continues")
 
     def test_second_start_of_the_server(self):
         """After a failed start: down, then up again. The second failure stops the step."""

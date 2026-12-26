@@ -20,6 +20,8 @@ readonly OUT="results/second-machine"
 readonly PYTHON="bench/.venv/bin/python"
 readonly NETNS_COPY="/usr/local/sbin/dls-netns"
 KEEP_SUDO=""
+CAMPAIGN=""
+IS_BENCH_USED=false
 # tc is there, and the PATH of a normal user of Debian does not have this folder.
 export PATH="${PATH}:/usr/sbin:/sbin"
 
@@ -87,11 +89,24 @@ check() {
     echo "check: PASS. The computer and the version are in ${OUT}/computer.log"
 }
 
+# The routes of the bench would hide a part of a larger network, for example of a VPN with 10.10.0.0/16.
+free_addresses() {
+    local network routes
+    for network in 10.10.1.0/24 10.10.2.0/24; do
+        routes="$(ip -4 route show match "${network}")"
+        routes="$(sed '/^default /d' <<<"${routes}")"
+        [[ -z ${routes} ]] || die "this computer already uses the addresses ${network} of the bench. Disconnect the VPN or this network: ${routes}"
+    done
+}
+
 network() {
     if [[ -e ${NETNS_COPY} ]] && ! cmp -s bench/netns.sh "${NETNS_COPY}"; then
         sudo install -o root -g root -m 0755 bench/netns.sh "${NETNS_COPY}"
     fi
-    [[ $(sudo bench/netns.sh status) == *"topology: up"* ]] || sudo bench/netns.sh up --delay 100
+    if [[ $(sudo bench/netns.sh status) != *"topology: up"* ]]; then
+        free_addresses
+        sudo bench/netns.sh up --delay 100
+    fi
     sudo bench/netns.sh set --delay 100
     sudo bench/netns.sh verify
     sudo bench/netns.sh set --delay 0
@@ -122,6 +137,16 @@ keep_sudo() {
     KEEP_SUDO=$!
 }
 
+# At the end of measure, also after an error or a signal. campaign.py puts the delay back to 0 before it ends.
+leave() {
+    if [[ -n ${CAMPAIGN} ]]; then
+        kill "${CAMPAIGN}" 2>/dev/null || true
+        wait "${CAMPAIGN}" 2>/dev/null || true
+    fi
+    kill "${KEEP_SUDO}" 2>/dev/null || true
+    ! ${IS_BENCH_USED} || echo "The network and the server of the bench stay on this computer. To stop them: bench/bench.sh down, then sudo bench/netns.sh down"
+}
+
 measure() {
     local runs=0 planned changes
     need cc make pkg-config python3 git docker jq tcpdump ip tc ping sudo openssl curl
@@ -130,16 +155,20 @@ measure() {
     changes="$(git status --porcelain -- bench src include third_party Makefile)" || die "this folder is not a clone of git: the runs keep the commit"
     [[ -z ${changes} ]] || die "the code has changes that are not committed"
     keep_sudo
-    trap 'kill "${KEEP_SUDO}" 2>/dev/null || true' EXIT
+    trap leave EXIT
     step "computer" machine
     step "build" make all bench-lib
     step "python libraries" python_libraries
+    IS_BENCH_USED=true
     step "network of the bench, round trip of 200 ms" network
     step "server, key and devices" server
     step "short measurement at 0 and 380 ms" smoke
     planned="$(($(wc -l <bench/campaigns/e6.csv) - 1))"
     echo "campaign e6: ${planned} runs of 2 minutes. The lines below come from bench/campaign.py"
-    bench/run.sh campaign e6 "$@"
+    bench/run.sh campaign e6 "$@" & # with its number, leave can stop it
+    CAMPAIGN=$!
+    wait "${CAMPAIGN}"
+    CAMPAIGN=""
     [[ ! -s results/e6/runs.csv ]] || runs="$(($(wc -l <results/e6/runs.csv) - 1))"
     if ((runs < planned)); then
         echo "measure: ${runs} of ${planned} runs. The same command continues"
