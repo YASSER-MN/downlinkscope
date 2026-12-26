@@ -1,0 +1,10 @@
+run,background,load_before,load_after
+1-quiet,quiet,3.00,2.26
+2-processor,processor,2.26,3.19
+3-disk,disk,3.19,2.29
+4-disk,disk,2.29,2.29
+5-processor,processor,2.29,2.78
+6-quiet,quiet,2.78,2.37
+7-quiet,quiet,2.37,2.15
+8-processor,processor,2.15,2.73
+9-disk,disk,2.73,2.76

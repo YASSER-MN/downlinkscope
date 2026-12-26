@@ -485,3 +485,49 @@ A review of the code found four faults. None of them changed a stored result:
 - **A run with a wrong `m` was accepted**, because the check read the value of the list and not the value that the
   tool used. The 230 runs of E1 and the 10 short runs were checked again: all have the correct `m` and `R`.
 - **The log of ChirpStack disappeared at the end** of a campaign that changes a setting. Now it is stored.
+
+## 2026-12-26: the port of the relay was not free
+
+The run with the Gateway Bridge on the gateway failed three times: `bench/relay.py` could not open
+10.10.2.2:1883, `Address already in use`. No program in Linux listened on this port. It is the defect 1 of
+2026-12-24 again: with the mirrored network of WSL 2, a port that opens in Linux must also be free in Windows.
+Which program of Windows has it was not checked. The relay now uses the port 21883, and only the bridge of the
+bench connects to it. The next attempt was good (commit `e6db227`).
+
+## 2026-12-26: does `p` change because the computer is quiet?
+
+`p` had a median of 341 ms in the 230 runs of E1, with a load near 0.5. On 26 December, by day and with a load near 2,
+it was 313 to 316 ms. Two hypotheses: on a quiet computer, the processor or the disk goes into a sleep state between two
+uplinks, and needs some milliseconds to wake up. Then a program that keeps it busy makes `p` smaller.
+
+[LAPTOP] `bench/run.sh server-load`, commit `7162c22`, 9 runs of 50 uplinks at 0 ms. `validate.py`: 450 uplinks, 0
+differences. "Writes" is the median of the two steps of the server with a write to the database. The files are in
+`data/server-load/`.
+
+| Run | Background | Load before, after | `p` 50 % | Writes 50 % |
+|---|---|---|---|---|
+| 1 | quiet | 3.00, 2.26 | 315.074 ms | 9.661 ms |
+| 2 | processor | 2.26, 3.19 | 314.637 ms | 9.466 ms |
+| 3 | disk | 3.19, 2.29 | 311.602 ms | 6.413 ms |
+| 4 | disk | 2.29, 2.29 | 311.515 ms | 6.399 ms |
+| 5 | processor | 2.29, 2.78 | 314.157 ms | 9.083 ms |
+| 6 | quiet | 2.78, 2.37 | 314.794 ms | 9.525 ms |
+| 7 | quiet | 2.37, 2.15 | 314.764 ms | 9.789 ms |
+| 8 | processor | 2.15, 2.73 | 314.761 ms | 9.396 ms |
+| 9 | disk | 2.73, 2.76 | 311.391 ms | 6.327 ms |
+
+| Background | Mean of the 3 medians of `p` | Minus quiet | Writes | Minus quiet |
+|---|---|---|---|---|
+| quiet | 314.877 ms | | 9.658 ms | |
+| processor | 314.518 ms | -0.359 ms | 9.315 ms | -0.343 ms |
+| disk | 311.503 ms | -3.374 ms | 6.380 ms | -3.278 ms |
+
+**Conclusion: neither hypothesis explains the 26 ms.** A busy disk makes `p` 3.4 ms smaller, and the writes to
+the database explain this difference. This is only a small part of the 26 ms.
+
+- **Disk:** the effect is real in these conditions: each of the three runs is below each of the six others, early and late.
+  The measurement does not show that a sleep state is the cause.
+- **Processor:** no visible effect. But another project worked on the computer, so the load was above 2 also in the
+  runs "quiet", and the processor was perhaps never asleep. So this hypothesis is **not tested** for a quiet computer.
+- **Open:** the same nine runs with a load below 0.5. The runs "quiet" must then be near 341 ms, or the load is not the
+  cause of the difference.

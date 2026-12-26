@@ -13,6 +13,7 @@ measurement. `bench/README.md` explains the bench, and `docs/spec/SPEC.md` the e
 | `validation/` | the tool against the log of the gateway and the events of ChirpStack: 7 runs of 200 uplinks, with the captures | 25 December 2026 |
 | `live/` | the tool captures itself, 100 uplinks at 306 ms | 25 December 2026 |
 | `server-time/` | six runs with other gaps between the uplinks: does `p` change? | 24 December 2026 |
+| `server-load/` | nine runs, alone or with a busy processor or a busy disk: does `p` change? | 26 December 2026 |
 | `token/` | one case of two orders with the same token (fact F16 of the specification) | 25 December 2026 |
 | `diagnose/` | `bench/diagnose.py` on the gateway of the bench, four cases: a good link, a slow one, a closed port, an unknown name. The complete text of each case, and `cases.csv` with the expected and the measured exit codes (`bench/run.sh diagnose`) | 26 December 2026 |
 
