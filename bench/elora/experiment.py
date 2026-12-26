@@ -21,12 +21,14 @@ import pathlib
 import random
 import re
 import shutil
+import signal
 import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "bench"))
 from campaign import waits_for_publication  # noqa: E402
+from link import stop  # noqa: E402
 from measures import five_numbers, read_csv, to_us  # noqa: E402
 
 LINK = pathlib.Path(__file__).with_name("link.py")
@@ -164,7 +166,13 @@ def write_csv(path: pathlib.Path, lines: list[dict]) -> None:
 
 def measure(run: dict, folder: pathlib.Path, number: int, server: list[str]) -> tuple[dict, list[str]]:
     command = [sys.executable, LINK, "--delay-ms", str(run["delay_ms"]), "--minutes", str(run["minutes"]), "--number", str(number), *server, folder]
-    state = subprocess.run(command, check=False).returncode
+    process = subprocess.Popen(command)
+    try:
+        state = process.wait()
+    except BaseException:  # not subprocess.run: it kills link.py, and then the emulator and the capture stay
+        process.terminate()
+        process.wait(40)
+        raise
     try:
         table = read_csv(folder / "table.csv")
         summary, last = ((folder / name).read_text() for name in ("summary.txt", "last.txt"))
@@ -230,6 +238,7 @@ def main() -> int:
     if args.table:
         write_csv(args.table / "points.csv", points(args.table))
         return 0
+    signal.signal(signal.SIGTERM, stop)
     return campaign(args.name, ["--server", args.server] if args.server else [])
 
 

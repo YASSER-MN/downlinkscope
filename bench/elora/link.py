@@ -104,6 +104,12 @@ def relay(udp: socket.socket, tcp: socket.socket, server: str, delay_s: float, i
 # --- The emulator and the capture, in the namespace -----------------------
 
 
+def stop(number: int, _frame) -> None:
+    """For SIGTERM: leave the program through each 'finally'. A second signal does not disturb the end."""
+    signal.signal(number, signal.SIG_IGN)
+    raise SystemExit(128 + number)
+
+
 def is_ready(process: subprocess.Popen) -> bool:
     """downlinkscope catches SIGINT when its capture is open."""
     for _ in range(200):
@@ -131,7 +137,7 @@ def inside(args: argparse.Namespace) -> int:
     udp.bind(("0.0.0.0", UDP_PORT))
     tcp = socket.create_server(("127.0.0.1", HTTP_PORT))
     with socket.socket(fileno=args.inside) as channel:
-        socket.send_fds(channel, [b"sockets"], [udp.fileno(), tcp.fileno()])
+        socket.send_fds(channel, [str(os.getpid()).encode()], [udp.fileno(), tcp.fileno()])
     udp.close()
     tcp.close()
 
@@ -151,7 +157,8 @@ def inside(args: argparse.Namespace) -> int:
     try:
         with open(folder / "emulator.txt", "w") as log:
             state = subprocess.run(command, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=60 * args.minutes + 120).returncode
-    finally:  # also after Ctrl-C or a timeout: the capture must not stay alone
+    finally:  # also after Ctrl-C, SIGTERM or a timeout: the capture must not stay alone
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
         tool.send_signal(signal.SIGINT)
         hide_key(folder / "emulator.txt", args.key_file)
         result = tool.wait(timeout=20)
@@ -182,6 +189,7 @@ def parse() -> argparse.Namespace:
 
 def main() -> int:
     args = parse()
+    signal.signal(signal.SIGTERM, stop)
     if args.inside is not None:
         return inside(args)
     args.folder.mkdir(parents=True, exist_ok=True)
@@ -191,14 +199,20 @@ def main() -> int:
     with subprocess.Popen(command, pass_fds=[there.fileno()]) as process:
         there.close()
         here.settimeout(20)
+        child = b""
         try:
-            _, numbers, _, _ = socket.recv_fds(here, 64, 2)
-        except TimeoutError:
-            numbers = []
-        if len(numbers) == 2:
-            udp, tcp = (socket.socket(fileno=number) for number in numbers)
-            relay(udp, tcp, args.server, args.delay_ms / 1000, lambda: process.poll() is None)
-        state = process.wait()
+            try:
+                child, numbers, _, _ = socket.recv_fds(here, 64, 2)
+            except TimeoutError:
+                numbers = []
+            if len(numbers) == 2:
+                udp, tcp = (socket.socket(fileno=number) for number in numbers)
+                relay(udp, tcp, args.server, args.delay_ms / 1000, lambda: process.poll() is None)
+            state = process.wait()
+        except BaseException:  # the program in the namespace stops the emulator and the capture, and 'with' waits for it
+            if process.poll() is None:
+                os.kill(int(child), signal.SIGTERM) if child else process.kill()
+            raise
     run = {"delay_ms": args.delay_ms, "minutes": args.minutes, "number": args.number, "devices": args.devices, "range_m": args.range,
            "lead_time_ms": LEAD_TIME_MS, "begin": int(begin), "seconds": round(time.time() - begin), "exit": state}  # fmt: skip
     (args.folder / "run.json").write_text(json.dumps(run, indent=1) + "\n")

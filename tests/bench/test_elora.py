@@ -7,6 +7,7 @@ Usage: test_elora.py (from the root of the repository)
 
 import os
 import pathlib
+import signal
 import socket
 import subprocess
 import sys
@@ -95,6 +96,70 @@ class Emulator(unittest.TestCase):
             log.write_text(before)
             link.hide_key(log, key_file)
             self.assertEqual(log.read_text(), after)
+
+
+class Stop(unittest.TestCase):
+    """SIGTERM only for one program: the emulator, the capture and link.py stop too. The namespace is a real one, and three
+    small programs take the place of ip (no TAP device), of the emulator and of the tool."""
+
+    PROGRAM = """#!/usr/bin/env python3
+import os, pathlib, sys, time
+path = pathlib.Path(sys.argv[0]).resolve()
+path.with_name(path.name + ".new").write_text(str(os.getpid()))
+path.with_name(path.name + ".new").rename(path.with_name(path.name + ".pid"))
+try:
+    time.sleep(60)
+except KeyboardInterrupt:
+    pass
+"""
+
+    def setUp(self) -> None:
+        self.root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.emulator = self.root / "build/contrib/elora/examples/emulator"
+        self.emulator.parent.mkdir(parents=True)
+        (self.root / "bin").mkdir()
+        (self.root / "key").write_text("NNSXS.ABC.DEF\n")
+        for path, text in ((self.emulator, self.PROGRAM), (self.root / "tool", self.PROGRAM), (self.root / "bin/ip", "#!/bin/sh\n")):
+            path.write_text(text)
+            path.chmod(0o755)
+        self.arguments = ["--delay-ms", "0", "--minutes", "1", "--number", "1", "--server", "127.0.0.1", "--tool", self.root / "tool",
+                          "--emulator", self.emulator, "--key-file", self.root / "key"]  # fmt: skip
+        self.addCleanup(self.kill_all)
+
+    def kill_all(self) -> None:
+        for path in self.root.rglob("*.pid"):
+            if pathlib.Path("/proc", path.read_text()).exists():
+                os.kill(int(path.read_text()), signal.SIGKILL)
+
+    def check(self, *command) -> None:
+        """Start the command, wait for the two programs, send SIGTERM to the command only."""
+        environment = os.environ | {"PATH": f"{self.root}/bin:{os.environ['PATH']}"}
+        with open(self.root / "output", "w") as output:
+            process = subprocess.Popen([sys.executable, "-B", *command], env=environment, stdout=output, stderr=subprocess.STDOUT)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        files = [self.emulator.with_name("emulator.pid"), self.root / "tool.pid"]
+        end = time.monotonic() + 15
+        while not all(path.exists() for path in files) and time.monotonic() < end:
+            time.sleep(0.05)
+        self.assertTrue(all(path.exists() for path in files), (self.root / "output").read_text())
+        process.terminate()
+        self.assertNotEqual(process.wait(15), 0)
+        self.assertEqual([path.name for path in files if pathlib.Path("/proc", path.read_text()).exists()], [])
+
+    def test_link(self) -> None:
+        self.check(ROOT / "bench/elora/link.py", *self.arguments, self.root / "run")
+
+    def test_experiment(self) -> None:
+        """The signal goes to experiment.py, two programs above the emulator. elora.sh becomes experiment.py with 'exec'."""
+        text = (f"import sys, pathlib\nsys.path.insert(0, {str(ROOT / 'bench/elora')!r})\nimport experiment\n"
+                f"experiment.ROOT = pathlib.Path({str(self.root)!r})\nexperiment.git = lambda *_: 'commit'\n"
+                f"experiment.waits_for_publication = lambda *_: False\nexperiment.EXTRA = {[str(each) for each in self.arguments[6:]]!r}\n"
+                "sys.argv = ['experiment.py', 'pilot4']\nmeasure = experiment.measure\n"
+                "experiment.measure = lambda run, folder, number, server: measure(run, folder, number, experiment.EXTRA)\n"
+                "sys.exit(experiment.main())\n")  # fmt: skip
+        (self.root / "start.py").write_text(text)
+        self.check(self.root / "start.py")
 
 
 class Script(unittest.TestCase):
