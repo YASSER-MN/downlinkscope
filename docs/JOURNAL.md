@@ -562,3 +562,45 @@ A review of the scripts and tests on other computers found these faults. None of
 The new stop functions were then checked on the real bench: `run.sh diagnose` and `run.sh smoke` are good. A run at 600 ms with the
 bridge on the gateway gave 10 uplinks in RX2, as in the trial, and no program stayed. `run.sh refused` passed. At 412 ms it had
 5 `TOO_LATE` for RX2, and on 25 December 4 and 1 `TOO_EARLY`: this delay is near the limit between the two texts.
+
+## 2026-12-26: a trial of each setting that was new for the bench
+
+[LAPTOP] `bench/run.sh campaign pilot6`, commit `17d7b45`: 12 short runs, each one good at the first attempt. It is not a
+result: 10 uplinks, or one minute with random times. The load was near 2, and `p` was 314 to 316 ms (320 ms in the run with
+random delays), not the 341.6 ms of the predictions. So "expected" is the equation with the `p` of the run. For the runs with random times, and for the
+losses, it is the published rate.
+
+| Run | Expected | Measured | `p` 50 % |
+|---|---|---|---|
+| 50 ; 150 ms, better signal on the slow link | RX1 | 10 RX1 | 314.9 ms |
+| 250 ; 460 ms, better signal on the slow link | RX1, by the fast link | 10 RX1 | 314.7 ms |
+| 290 ; 470 ms, equal signal | half RX1, half `LOST` | 6 RX1, 4 `LOST` | 314.0 ms |
+| 290 ; 470 ms, equal signal, priority 100 and 1 | 99 % RX1 | 10 RX1 | 315.3 ms |
+| 100 ms up, 510 ms down | RX1 | 10 RX1 | 314.8 ms |
+| 510 ms up, 100 ms down | RX1 | 10 RX1 | 315.4 ms |
+| 400 ms, random with 40 ms | 68 % RX2, else `LOST` | 8 RX2, 2 `LOST` | 320.0 ms |
+| 500 ms, each frame two times | `LOST`, then no order | 10 `LOST`, 10 without an order | 315.9 ms |
+| 100 ms, loss 5 % | 90 % RX1, else no order | 10 RX1 | 313.8 ms |
+| 100 ms, 10 devices, only RX1 | 95.9 % accepted | 29 of 30 | 315.3 ms |
+| 100 ms, 50 devices, SF9, half duplex | not received 22.6 %, accepted 74.8 %, transmitted 74.8 % | 24.0, 73.3 and 73.3 % of 150 | 315.0 ms |
+| 380 ms, 50 devices, SF12, half duplex | not received 52.4 %, accepted 38.0 %, transmitted 17.3 % | 50.7, 38.7 and 17.3 % of 150 | 314.3 ms |
+
+- **Losses:** in the trial, no datagram was lost, so it did not show that the loss works. The same setting with 50 uplinks
+  (`run.sh one`): 46 in RX1 (92 %) and 4 without an order (8 %), predicted 90.2 and 9.8 %. 7 uplinks have no `PUSH_ACK`.
+- **Two directions:** `-d` gives a round trip of 610.5 ms for both runs (median). The prediction is 610.8 ms.
+- **Reports of the gateway:** between the two reports of each run, `rxnb` and `txnb` are exactly the numbers of the
+  tool: 39 and 11 at SF12, 55 and 52 at SF9. At SF12, the gateway accepted 16 more orders than it transmitted, and the
+  tool names the same 16.
+- **Alarms:** the repeated frames give no alarm. This is correct: a device that sends its newest frame again is normal
+  (specification, section 12). The transmit time of `-a -s` is that of the log of the gateway, 30.032 s. No capture of
+  the bench has shown an alarm.
+- **Analysis:** `analyse.py` and `causes.py` read real files of E2, E8 and E11 to E16 (`bench/trial.py`, with the
+  runs of `pilot2` and `pilot6`).
+
+With `p` near 315 ms, E12 gives 100 % in RX1, and the published range ends at 96 %. This is a property of `p`, and the
+prediction does not change.
+
+**One correction before E14.** `campaign.py` refuses a run if the median of `p` is not in 300 to 400 ms. With random delays,
+`p` also contains them, and the median of 50 uplinks has a standard error of 10 ms. With `p` = 315 ms, 7 % of the good
+runs would be refused, and always those with the shorter delays. The range is now 3 standard errors wider for these runs
+only: 269 to 431 ms. No run was refused for this reason.
