@@ -15,6 +15,8 @@ import time
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+# Ubuntu 24.04 does not permit it to a normal user.
+HAS_NAMESPACE = subprocess.run(["unshare", "--map-root-user", "--net", "true"], check=False, capture_output=True).returncode == 0
 
 # Each false program writes its name and its arguments to the file calls. It fails if the file fail has this line.
 FALSE = """#!/bin/bash
@@ -139,6 +141,7 @@ class SecondMachine(unittest.TestCase):
         (self.root / "topology").write_text("up\n", encoding="ascii")
         self.measure(0)
 
+    @unittest.skipUnless(HAS_NAMESPACE, "this computer permits no private network namespace to a normal user")
     def test_routes_of_the_real_program(self):
         """'match' gives the larger networks that contain the bench, and not the others."""
         commands = "ip link set lo up; ip route add 10.10.0.0/16 dev lo; ip route add 10.20.0.0/16 dev lo; ip -4 route show match 10.10.1.0/24"

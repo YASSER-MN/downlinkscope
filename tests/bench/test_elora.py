@@ -98,6 +98,11 @@ class Emulator(unittest.TestCase):
             self.assertEqual(log.read_text(), after)
 
 
+# Ubuntu 24.04 does not permit it to a normal user. elora.sh gives the command that changes this.
+HAS_NAMESPACE = subprocess.run(["unshare", "--map-root-user", "--net", "true"], check=False, capture_output=True).returncode == 0
+
+
+@unittest.skipUnless(HAS_NAMESPACE, "this computer permits no private network namespace to a normal user")
 class Stop(unittest.TestCase):
     """SIGTERM only for one program: the emulator, the capture and link.py stop too. The namespace is a real one, and three
     small programs take the place of ip (no TAP device), of the emulator and of the tool."""
@@ -175,8 +180,10 @@ class Script(unittest.TestCase):
         env = {"PATH": os.environ["PATH"], "GIT_CONFIG_GLOBAL": "/dev/null"} | names
         return subprocess.run(["git", "-C", folder, *arguments], check=True, capture_output=True, text=True, env=env).stdout.strip()
 
-    def script(self, *arguments: str, code: int = 0) -> str:
-        result = subprocess.run(["bash", self.root / "bench/elora.sh", *arguments], check=False, capture_output=True, text=True)
+    def script(self, *arguments: str, code: int = 0, path: str = "") -> str:
+        """path: a folder with programs that come before the real ones."""
+        env = os.environ | {"PATH": f"{path}:{os.environ['PATH']}" if path else os.environ["PATH"]}
+        result = subprocess.run(["bash", self.root / "bench/elora.sh", *arguments], check=False, capture_output=True, text=True, env=env)
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         return result.stdout + result.stderr
 
@@ -212,6 +219,20 @@ class Script(unittest.TestCase):
         self.build()
         (self.elora / ".git").rename(self.elora / "git")
         self.assertIn("ELoRa is not at its commit", self.script("versions", code=1))
+
+    def test_no_namespace(self) -> None:
+        """Ubuntu 24.04: before, each run failed three times, and the only reason was a missing table.csv."""
+        self.build()
+        (self.root / "bin").mkdir()
+        unshare = self.root / "bin/unshare"
+        for code in (1, 0):
+            unshare.write_text(f"#!/bin/sh\nexit {code}\n", encoding="ascii")
+            unshare.chmod(0o755)
+            output = self.script("pilot4", code=1, path=str(self.root / "bin"))
+            self.assertEqual("sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0" in output, code == 1, output)
+        self.assertIn("downlinkscope is old or missing", output)  # the next check
+        unshare.write_text("#!/bin/sh\nexit 1\n", encoding="ascii")
+        self.assertIn("private network namespace", self.script("build", code=1, path=str(self.root / "bin")))
 
     def test_usage(self) -> None:
         (self.root / "bench").mkdir()

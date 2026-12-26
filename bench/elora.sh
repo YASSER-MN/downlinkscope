@@ -29,6 +29,12 @@ die() {
     exit 1
 }
 
+# Ubuntu 24.04 and later do not permit it to a normal user. Without this check, each run fails without a clear reason.
+need_namespace() {
+    unshare --map-root-user --net true 2>/dev/null ||
+        die "this computer permits no private network namespace to a normal user, and the emulator needs one. On Ubuntu, this command permits it until the next restart: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0"
+}
+
 # fetch URL COMMIT FOLDER: one commit without its history and without its documentation. The commit is also the
 # checksum of all the files.
 fetch() {
@@ -41,6 +47,7 @@ fetch() {
 
 cmd_build() {
     local tool
+    need_namespace
     for tool in g++ cmake git python3; do
         command -v "${tool}" >/dev/null || die "${tool} is not installed"
     done
@@ -73,6 +80,7 @@ cmd_versions() {
 }
 
 cmd_run() {
+    need_namespace
     make -q -C "${ROOT}" all >/dev/null 2>&1 || die "the build of downlinkscope is old or missing. Run 'make' first."
     cmd_versions
     exec python3 "${ROOT}/bench/elora/experiment.py" "$1"

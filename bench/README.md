@@ -323,6 +323,8 @@ bench/tts.sh down
 
 - It needs `cmake`, `g++`, the headers of libcurl (`libcurl4-openssl-dev`) and `/dev/net/tun` with rights for all users. It
   needs no root rights: the emulator runs in its own network namespace. The delay of `netns.sh` has no effect on it.
+- Ubuntu 24.04 and later do not permit such a namespace to a normal user. This command permits it until the next restart:
+  `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`. `elora.sh` checks it first.
 - `downlinkscope` captures live, on the side of the gateway, with `-m 32.5`: ELoRa has the queue of the older gateway (F28).
 - `campaign.py` and `analyse.py` do not know these runs. `elora/experiment.py` checks them, and
   `make reproduce` makes `data/e18/points.csv` again with it.
