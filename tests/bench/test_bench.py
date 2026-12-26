@@ -539,6 +539,45 @@ class Program(unittest.TestCase):
         self.expect(2, "b")
 
 
+class TransmitTime(unittest.TestCase):
+    """The option -a -s calculates the transmit time from the traffic alone, and the log of the simulated gateway knows it.
+    Each stored capture is shorter than one hour, so the highest value in one hour is the sum of all the transmissions."""
+
+    BANDS = (("865.0-868.0", 865_000, 867_999, 36), ("868.0-868.6", 868_000, 868_600, 36), ("869.4-869.65", 869_400, 869_650, 360))
+    RX2_KHZ = 869_525
+
+    def log(self, capture):
+        """{band: transmit time in us} from the log. RX1 has the frequency of its uplink, which only the tool writes."""
+        rows = validate.read_csv(capture.with_suffix(".gateway.csv"))
+        uplinks = validate.read_csv(capture.with_suffix(".tool.csv"))
+        names = ("dev_addr", "f_cnt", "tmst")
+        self.assertEqual([[row[name] for name in names] for row in rows], [[row[name] for name in names] for row in uplinks])
+        sums = dict.fromkeys((band[0] for band in self.BANDS), 0)
+        for row, uplink in zip(rows, uplinks, strict=True):
+            if row["radio"] == "SENT":
+                self.assertIn(row["result"], ("RX1", "RX2"))
+                khz = self.RX2_KHZ if row["result"] == "RX2" else round(float(uplink["freq_mhz"]) * 1000)
+                (band,) = (name for name, low, high, _ in self.BANDS if low <= khz <= high)
+                sums[band] += int(row["airtime_us"])
+        return len(rows), sums
+
+    def test_stored_captures(self):
+        captures = sorted(path for folder in ("validation", "live") for path in (ROOT / "data" / folder).glob("*.pcap"))
+        self.assertEqual(len(captures), 8)
+        uplinks = total = 0
+        for capture in captures:
+            with self.subTest(capture=capture.name):
+                count, sums = self.log(capture)
+                uplinks, total = uplinks + count, total + sum(sums.values())
+                command = [PROGRAM, "-a", "-s", "-r", capture]
+                lines = subprocess.run(command, check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout.splitlines()
+                self.assertEqual(lines[-5:], [
+                    "Alarms: REPLAY 0, JOIN_BURST 0, TX_TIME 0", "Highest transmit time in one hour",
+                    *(f"  {f'{band} MHz':<16}{(sums[band] + 500) // 1000 / 1000:10.3f} s of {limit:3d} s" for band, _, _, limit in self.BANDS),
+                ])  # fmt: skip
+        self.assertEqual((uplinks, (total + 500) // 1000), (1500, 390_769))
+
+
 class Plan(unittest.TestCase):
     SMALL = {"delay_ms": [0, 100, 200], "loss_pct": [0, 5], "rx1_delay_s": [1], "devices": [8], "uplinks": [50],
              "gap_s": [2.2], "repetitions": 4}  # fmt: skip
