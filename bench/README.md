@@ -337,7 +337,7 @@ bash bench/second_machine.sh check      # 5 minutes, no Docker, no root rights
 `check: PASS`. Each file of `data/` is then the same, byte for byte.
 
 ```sh
-sudo apt install tcpdump iproute2 iputils-ping openssl tmux      # and Docker Engine with its Compose plugin
+sudo apt install tcpdump iproute2 iputils-ping openssl curl tmux # and Docker Engine with its Compose plugin
 tmux                                    # the measurement continues if the connection to the computer ends
 bash bench/second_machine.sh measure    # about 3 hours. It asks for the password of sudo one time
 ```

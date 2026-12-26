@@ -20,19 +20,29 @@ readonly OUT="results/second-machine"
 readonly PYTHON="bench/.venv/bin/python"
 readonly NETNS_COPY="/usr/local/sbin/dls-netns"
 KEEP_SUDO=""
+# tc is there, and the PATH of a normal user of Debian does not have this folder.
+export PATH="${PATH}:/usr/sbin:/sbin"
 
 die() {
     echo "second_machine.sh: error: $*" >&2
     exit 1
 }
 
-# step NAME COMMAND...: the output goes to a file. After a failure, its last lines are on the screen.
+# step NAME COMMAND...: the output goes to a file. After a failure, its last lines are on the screen. The command is not
+# the condition of an 'if': there, bash ignores 'set -e', and a function continues after a command that failed.
 step() {
-    local name="$1" log from="${SECONDS}"
+    local name="$1" log from="${SECONDS}" code
     log="${OUT}/$(tr -c 'a-z0-9\n' '-' <<<"${name}").log"
     shift
     printf '%-58s' "${name}"
-    if "$@" >"${log}" 2>&1; then
+    set +e
+    (
+        set -e
+        "$@"
+    ) >"${log}" 2>&1
+    code=$?
+    set -e
+    if ((code == 0)); then
         echo "ok, $((SECONDS - from)) s"
     else
         echo "FAILED"
@@ -53,7 +63,7 @@ need() {
 machine() {
     uname -srm
     sed -n 's/^PRETTY_NAME=//p' /etc/os-release
-    sed -n 's/^model name[^:]*: *//p' /proc/cpuinfo | head -n 1
+    awk -F ': *' '/^model name/ { print $2; exit }' /proc/cpuinfo
     cc --version | head -n 1
     python3 --version
     git log -1 --format='commit %H' 2>/dev/null || echo "no commit: this is an archive"
@@ -108,15 +118,17 @@ smoke() {
 
 keep_sudo() {
     sudo -v || die "the network of the bench needs root rights"
-    while sleep 50; do sudo -n -v 2>/dev/null || exit 0; done &
+    while sleep 50; do sudo -n -v || exit 0; done >/dev/null 2>&1 & # else its sleep keeps the output open after the end
     KEEP_SUDO=$!
 }
 
 measure() {
-    local runs=0 planned
-    need docker jq tcpdump ip tc ping sudo openssl
+    local runs=0 planned changes
+    need cc make pkg-config python3 git docker jq tcpdump ip tc ping sudo openssl curl
     docker info >/dev/null 2>&1 || die "Docker does not answer. Is this user in the group 'docker'?"
-    [[ -z $(git status --porcelain -- bench src include third_party Makefile) ]] || die "the code has changes that are not committed"
+    docker compose version >/dev/null 2>&1 || die "Docker has no Compose plugin"
+    changes="$(git status --porcelain -- bench src include third_party Makefile)" || die "this folder is not a clone of git: the runs keep the commit"
+    [[ -z ${changes} ]] || die "the code has changes that are not committed"
     keep_sudo
     trap 'kill "${KEEP_SUDO}" 2>/dev/null || true' EXIT
     step "computer" machine
