@@ -14,6 +14,7 @@ import collections
 import datetime
 import itertools
 import json
+import math
 import os
 import pathlib
 import subprocess
@@ -300,9 +301,14 @@ def seen(packets: list[dict], commands_of_server: list[tuple[Order, ...]] | None
 
 
 def p_range_ms(run: dict) -> tuple[int, int]:
-    """The server waits 1 s more for each second that the device has more than the region (F14)."""
+    """The server waits 1 s more for each second that the device has more than the region (F14). With random delays, p
+    also contains those of the uplink and of the order, so the range is 3 standard errors of the median wider."""
     shift = 1000 * max(0, int(run["rx1_delay_s"]) - int(run["region_delay_s"])) + int(run["dedup_ms"]) - 200
-    return P_RANGE_MS[0] + shift, P_RANGE_MS[1] + shift
+    wider = 0
+    if run.get("jitter_ms"):
+        # Median of n values with a normal distribution: its standard error is sqrt(pi / 2) of the one of the mean.
+        wider = math.ceil(3 * math.sqrt(math.pi / 2) * math.sqrt(2) * int(run["jitter_ms"]) / math.sqrt(int(run["uplinks"])))
+    return P_RANGE_MS[0] + shift - wider, P_RANGE_MS[1] + shift + wider
 
 
 def wrong_p(p_ms: str, low: int, high: int) -> list[str]:

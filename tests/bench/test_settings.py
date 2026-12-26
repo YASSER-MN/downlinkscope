@@ -11,9 +11,11 @@ import io
 import json
 import os
 import pathlib
+import random
 import re
 import shutil
 import signal
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -289,6 +291,20 @@ class Seen(unittest.TestCase):
                 self.assertEqual(self.wrong(p=str(p), **changes), [] if is_good else ["median of p"], (changes, p))
         self.assertEqual(settings.p_range_ms(RUN | {"rx1_delay_s": "5"}), (4300, 4400))
         self.assertEqual(settings.p_range_ms(RUN | {"rx1_delay_s": "5", "region_delay_s": "5"}), (300, 400))
+
+    def test_time_with_random_delays(self):
+        """p then contains the difference of two delays from their mean. A good run with p = 315 ms is not refused because
+        the median of its few values is a little below 300 ms, but a wrong deduplication delay (150 ms less) is."""
+        for uplinks, low, high in ((50, 269, 431), (10, 232, 468)):
+            run = RUN | {"jitter_ms": "40", "uplinks": str(uplinks)}
+            self.assertEqual(settings.p_range_ms(run), (low, high))
+        generator = random.Random(1)
+        medians = [
+            statistics.median(315 + generator.gauss(0, 40) + generator.gauss(0, 40) for _ in range(50)) for _ in range(2000)
+        ]
+        self.assertGreater(sum(value < 300 for value in medians), 80)  # the older limit refused 7 % of the good runs
+        self.assertEqual([value for value in medians if not 269 <= value <= 431], [])
+        self.assertGreater(269, 341 - 150)
 
     def test_orders_of_the_server(self):
         """The bytes that ChirpStack wrote for the three uplinks of data/token."""
