@@ -39,6 +39,7 @@ class Diagnosis(unittest.TestCase):
             self.pinged.append(address)
             return self.ping
 
+        self.real_ping = diagnose.ping
         self.enterContext(unittest.mock.patch.object(diagnose, "ping", ping))
 
     def server(self, reply):
@@ -236,6 +237,30 @@ class Path(Diagnosis):
         code, lines = self.diagnose(LOCAL, "--port", self.semtech())
         self.assertEqual(code, 0)
         self.assertIn("does not answer to ping", lines[-1])
+
+    def test_ping_without_rights(self):
+        """ping did not start, so nothing is known about its answers. In a new network namespace no user may use it."""
+        for text in ("ping: socktype: SOCK_RAW\nping: socket: Operation not permitted\nping: => missing cap_net_raw+p capability or setuid?\n",
+                     "ping: permission denied (are you root?)\n"):  # fmt: skip
+            self.assertEqual(diagnose.read_ping(text), diagnose.Ping(None, "this user has no right to use ping", False))
+        # A firewall of this computer: ping started.
+        self.assertEqual(diagnose.read_ping("ping: sendmsg: Operation not permitted\n" + self.TEXT % (0, "")), diagnose.Ping(None, "no answer"))
+
+    def test_ping_not_installed(self):
+        with unittest.mock.patch.object(diagnose.subprocess, "run", side_effect=FileNotFoundError):
+            self.assertEqual(self.real_ping(LOCAL), diagnose.Ping(None, "the program ping is not installed", False))
+
+    def test_ping_not_possible(self):
+        """No sentence about an answer to ping. If the service is silent too, the cause can also be the service."""
+        self.ping = diagnose.Ping(None, "this user has no right to use ping", False)
+        code, lines = self.diagnose(LOCAL, "--port", self.semtech())
+        self.assertEqual((code, lines[1]), (0, "2. Path: OK, the computer answers in step 3. No ping: this user has no right to use ping"))
+        self.assertEqual(lines[-1], diagnose.CONCLUSIONS["RX1"])
+        port = self.server(lambda request: [])[0]
+        code, lines = self.diagnose(LOCAL, "--port", port)
+        self.assertEqual((code, lines[1]), (4, "2. Path: not known. No ping: this user has no right to use ping"))
+        self.assertEqual(lines[-1], f"No answer from the computer {LOCAL} on UDP port {port}, and ping is not possible here. "
+                                    "Check the cable, the address, the router and the service.")  # fmt: skip
 
     def test_no_ping_and_a_closed_port(self):
         """The message "port unreachable" comes from the computer itself, so the path is good."""

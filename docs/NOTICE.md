@@ -253,6 +253,7 @@ Il lui faut Python 3.11 et les fichiers du dossier `bench/`, sans droits d'admin
 
 1. **Le nom** : une question DNS (le service qui donne l'adresse d'un nom).
 2. **Le chemin** : `ping`. Certains serveurs n'y répondent pas. Ce n'est une panne que si l'étape 3 échoue aussi.
+   Si l'utilisateur n'a pas le droit d'utiliser `ping`, ou si ce programme n'est pas installé, l'étape 3 décide.
 3. **Le service** : un message `PULL_DATA`, comme une vraie passerelle. Le serveur doit répondre `PULL_ACK`.
 4. **Le délai** : l'aller-retour, comparé aux limites de RX1 et de RX2 (section 5, « Où passe le temps »).
 
@@ -261,6 +262,16 @@ La dernière ligne est la conclusion. Un nom mal écrit :
 ```
 1. Name: FAIL, question to the DNS server 127.0.0.1
 The name does not exist (NXDOMAIN). Check its spelling in the configuration of the gateway.
+```
+
+Une bonne liaison, sur une passerelle où l'utilisateur n'a pas le droit d'utiliser `ping` :
+
+```
+1. Name: not necessary, 10.10.2.2 is an address
+2. Path: OK, the computer answers in step 3. No ping: this user has no right to use ping
+3. Service: OK, PULL_ACK from UDP port 1700
+4. Delay: round trip 0.1 ms (median of 5). RX1 needs less than 616.5 ms, RX2 less than 808.2 ms
+All is good: the answers of the server can arrive in time for RX1.
 ```
 
 Un mauvais port :
@@ -281,6 +292,7 @@ The name is correct and the computer answers, but nothing listens on UDP port 17
 | 3 | `... REFUSED`, `... SERVFAIL` | essayer un autre serveur DNS avec `--dns` |
 | 3 | `... no IPv4 address` | ajouter un enregistrement A au nom, ou utiliser l'adresse |
 | 4 | `... cannot be reached` | vérifier le câble, l'adresse et le routeur |
+| 4 | `No answer ... and ping is not possible here` | les mêmes vérifications, et aussi le service |
 | 5 | `... nothing listens on UDP port` | démarrer le service (Gateway Bridge), ou corriger le port |
 | 5 | `... but not on UDP port` | ouvrir le port UDP 1700 dans le pare-feu, puis vérifier le service |
 | 6 | `... no answer to a device can arrive in time` | changer un des trois réglages ci-dessous |

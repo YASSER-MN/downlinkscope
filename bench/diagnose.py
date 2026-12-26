@@ -193,6 +193,7 @@ def resolve(query: bytes, server: str, port: int) -> str:
 class Ping:
     average_ms: float | None  # None: no answer
     text: str
+    is_possible: bool = True  # False: ping did not start, so nothing is known about its answers
 
 
 def read_ping(text: str) -> Ping:
@@ -201,6 +202,9 @@ def read_ping(text: str) -> Ping:
     times = re.search(r"min/avg/max\S* = [\d.]+/([\d.]+)/", text)
     if count and times:
         return Ping(float(times[1]), f"{count[2]} of {count[1]} answers")
+    # With a line of packets, ping started, and the refusal comes from a firewall of this computer.
+    if not count and re.search("not permitted|permission denied", text, re.IGNORECASE):
+        return Ping(None, "this user has no right to use ping", False)
     return Ping(None, "no route" if "unreachable" in text.lower() else "no answer")
 
 
@@ -209,7 +213,7 @@ def ping(address: str) -> Ping:
         result = subprocess.run(["ping", "-c", "3", "-W", "2", address], check=False, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True, env=os.environ | {"LC_ALL": "C"}, timeout=20)  # fmt: skip
     except FileNotFoundError:
-        return Ping(None, "no answer, because the program ping is not installed")
+        return Ping(None, "the program ping is not installed", False)
     except subprocess.TimeoutExpired:
         return Ping(None, "no answer")
     return read_ping(result.stdout)
@@ -336,11 +340,15 @@ def diagnosis(address: str, is_name: bool, args: argparse.Namespace) -> tuple[in
     found = service(address, args.port, args.gateway_eui, TIMEOUT_S * args.rx1_delay)
     if path.average_ms is None:
         if not found.round_trips_us and not found.refused:
+            if not path.is_possible:
+                print(f"2. Path: not known. No ping: {path.text}")
+                return 4, (f"No answer from the computer {address} on UDP port {args.port}, and ping is not possible here. "
+                           "Check the cable, the address, the router and the service.")  # fmt: skip
             print(f"2. Path: FAIL, {path.text}")
             start = "The name is correct, but the" if is_name else "The"
             return 4, f"{start} computer {address} cannot be reached: {path.text}. Check the cable, the address and the router."
         # An answer of the service, or the message "port unreachable" of the computer: the path is good.
-        print(f"2. Path: OK, but {path.text} to ping")
+        print(f"2. Path: OK, but {path.text} to ping" if path.is_possible else f"2. Path: OK, the computer answers in step 3. No ping: {path.text}")
     if found.refused and not found.round_trips_us:
         print(f"3. Service: FAIL, UDP port {args.port} is closed (ICMP port unreachable)")
         return 5, f"{name} computer answers, but nothing listens on UDP port {args.port}."
@@ -355,7 +363,7 @@ def diagnosis(address: str, is_name: bool, args: argparse.Namespace) -> tuple[in
     beside = "" if path.average_ms is None else f", {path.average_ms:.1f} ms with ping"
     print(f"4. Delay: round trip {round_trip / 1000:.1f} ms (median of {count}{beside}). RX1 needs less than "
           f"{result.rx1_limit_us / 1000:.1f} ms, RX2 less than {result.rx2_limit_us / 1000:.1f} ms")  # fmt: skip
-    note = " The computer does not answer to ping, which is not an error." if path.average_ms is None else ""
+    note = " The computer does not answer to ping, which is not an error." if path.average_ms is None and path.is_possible else ""
     return result.code, CONCLUSIONS[result.window] + note
 
 
