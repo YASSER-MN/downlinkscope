@@ -812,7 +812,7 @@ that all the gateways are captured with one clock. For gateways in different pla
 
 ## 14. Predictions of E11 to E16, published before their first run
 
-This section is on GitHub since DATE, before the first run of E11, and it does not change after that.
+This section is on GitHub since 26 December 2026, before the first run of E11, and it does not change after that.
 It uses the values of section 7, without a change: `p`, `e`, `k` and `p2` of that section, `m` = 42.5 ms.
 The limits of E1 were known at this time, but no value of E1 is in this section. The tables here have
 rounded ranges. The comparison uses the files `data/prediction-e11.csv` to `-e15.csv` and
