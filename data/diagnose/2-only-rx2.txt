@@ -1,0 +1,5 @@
+1. Name: not necessary, 10.10.2.2 is an address
+2. Path: OK, the computer answers in step 3. No ping: this user has no right to use ping
+3. Service: OK, PULL_ACK from UDP port 1700
+4. Delay: round trip 760.3 ms (median of 5). RX1 needs less than 616.5 ms, RX2 less than 808.2 ms
+The answers of the server can arrive in time only for RX2. With RX2 at SF12, each one occupies the radio of the gateway 28 times longer than in RX1 at SF7.

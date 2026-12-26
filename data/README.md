@@ -14,6 +14,7 @@ measurement. `bench/README.md` explains the bench, and `docs/spec/SPEC.md` the e
 | `live/` | the tool captures itself, 100 uplinks at 306 ms | 25 December 2026 |
 | `server-time/` | six runs with other gaps between the uplinks: does `p` change? | 24 December 2026 |
 | `token/` | one case of two orders with the same token (fact F16 of the specification) | 25 December 2026 |
+| `diagnose/` | `bench/diagnose.py` on the gateway of the bench, four cases: a good link, a slow one, a closed port, an unknown name. The complete text of each case, and `cases.csv` with the expected and the measured exit codes (`bench/run.sh diagnose`) | 26 December 2026 |
 
 The other experiments get their folder after their measurement, with the same files as `e1/`.
 
@@ -32,7 +33,7 @@ The other experiments get their folder after their measurement, with the same fi
 | `NAME/secondary.csv` | the time that the gateway really needs, from the captures | `bench/secondary.py` |
 
 The captures of the campaigns are not in the repository, because they are large. The other folders have
-their own `README.md`.
+their own `README.md`, except `diagnose/`.
 
 ## The columns of `runs.csv`
 

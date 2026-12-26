@@ -1,0 +1,4 @@
+1. Name: not necessary, 10.10.2.2 is an address
+2. Path: OK, the computer answers in step 3. No ping: this user has no right to use ping
+3. Service: FAIL, UDP port 1701 is closed (ICMP port unreachable)
+The computer answers, but nothing listens on UDP port 1701.

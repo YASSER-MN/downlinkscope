@@ -1,0 +1,2 @@
+1. Name: FAIL, question to the DNS server 10.10.1.2
+The name does not exist (NXDOMAIN). Check its spelling in the configuration of the gateway.

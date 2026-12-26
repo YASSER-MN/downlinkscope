@@ -1,0 +1,5 @@
+case,delay_ms,arguments,expected_code,exit_code
+1-good,0,10.10.2.2,0,0
+2-only-rx2,380,10.10.2.2,0,0
+3-closed-port,0,10.10.2.2 --port 1701,5,5
+4-unknown-name,0,nothere.example --dns 10.10.1.2:5353,3,3

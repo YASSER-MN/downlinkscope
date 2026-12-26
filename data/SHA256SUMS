@@ -1,4 +1,10 @@
-c33eb8c9bcd0bcd3454b702a1af9bcbb07238a9b0879749da89021e515170e57  data/README.md
+447fa840d275d4a2cc0d848c6e983bea980d6419ea2891a65fd820bac7b08410  data/README.md
+7861ba5180e73fe81c1a6e326284f3090ea63e07fa6c38677d8a356ca18f706d  data/diagnose/1-good.txt
+52fc7cf34b7528b4099d85361476c069641b94fdd15dcdbc068a56564f0cec35  data/diagnose/2-only-rx2.txt
+f070f23a4520568f5001281c3edcae30bbfd7e28b7c625ecc0e3fa3d13e5388b  data/diagnose/3-closed-port.txt
+5b00ce4e0f191c56540715dd6731bc237fa67f811359878c1c937f45c0f4c6b3  data/diagnose/4-unknown-name.txt
+805bad964c44fae7edf8efe8f7d38f41ea8cddf4c7edda7fbac7c8abca5d42e6  data/diagnose/cases.csv
+26e132db0b499c31d9eee87221f832858c9db5ceedb63d64b65d9753d5f96943  data/diagnose/environment.json
 6189f47b8bd3b6ba47e6bd60015484bf975b9b2de439597f43526ad7abbc71e3  data/e0/runs.csv
 42daaa2aaa399557f85643026431ff55efb9738f95a3959b03e9da7e67c19f15  data/e0/runs/d0-l0-R1-n8-01.gateway.csv
 bcfa2819814387db6e2a821e74bae247cb2336c7a0d10e395cf2720a4ea51c86  data/e0/runs/d0-l0-R1-n8-01.json
