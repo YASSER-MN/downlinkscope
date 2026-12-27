@@ -108,7 +108,7 @@ reproduce: predictions
 	  if [ $$n = e18 ]; then python3 bench/elora/experiment.py --table data/e18; \
 	  elif [ $$n = e6 ]; then python3 bench/second_machine.py; python3 bench/causes.py data/e6; \
 	  else python3 bench/analyse.py $$n; python3 bench/causes.py data/$$n; \
-	    case $$n in e1|e4|e5|e7|e9|e10|e13|e20) python3 bench/secondary.py --experiment $$n;; esac; fi; done
+	    case $$n in e1|e4|e5|e7|e9|e10|e13|e20|e21) python3 bench/secondary.py --experiment $$n;; esac; fi; done
 	python3 bench/rhythm.py data/e1
 	bench/.venv/bin/python bench/figures.py
 

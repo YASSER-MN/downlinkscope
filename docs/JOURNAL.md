@@ -747,3 +747,19 @@ clone. `bench/second_machine.sh check`: PASS (build, tests, then the predictions
 The two programs of `make fuzz` again, with the version that is on GitHub (`cba9219`), on another computer with another version of clang, 7000 s
 for each one. 12 248 728 inputs for the decoders and 14 133 557 for the linker and the report: no finding. With the hour of 26 December, this is
 51.7 million inputs. The numbers are in `data/fuzz.csv`.
+
+## 2026-12-27: the other experiments move to the second computer
+
+**Decision.** E3, E5 and E7 to E16 are measured on the server of the school, and not on the laptop. The laptop travels, and the speed of its
+server changes (entry above). The server of the school measures day and night, and its times are more equal: in E6, 90 % of the values of
+`p` are in an interval of 2.9 ms. E1, E2, E4, E20 and the experiments with the other servers (E17 to E19) stay on the laptop.
+
+**Consequence.** `p` is 310.8 ms there, so there is a third set of predictions, from the 84 runs of E6: section 20 of the specification
+and `data/p-311/`. No run of E5, E7, E9 to E15 and E21 exists at this time. As before, `bench/analyse.py` compares a campaign with the set
+whose `p` is nearer to its own. E3, E8 and E16 keep their predictions: their delays are not near a limit.
+
+- **E21** is new: E1 again near its two limits, with the list of E20. It is the reference for the limits of E5, E7, E9, E10 and E13,
+  which must come from the same computer.
+- **E12:** the sum of the two directions is now 646 ms. With 642 ms, nearly all the uplinks would be in RX1 for the three settings, and the
+  experiment would show nothing.
+- **E3** had started on the laptop: 5 of its 30 runs. All its runs are measured again on the server of the school.

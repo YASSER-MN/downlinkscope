@@ -626,7 +626,7 @@ class Plan(unittest.TestCase):
             runs = plan.plan(plan.CAMPAIGNS[name])
             return len(runs), {tuple(run[column] for column in columns) for run in runs}
 
-        self.assertEqual(values("e12", "delay_ms", "delay_down_ms"), (15, {(100, 542), (321, 321), (542, 100)}))
+        self.assertEqual(values("e12", "delay_ms", "delay_down_ms"), (15, {(100, 546), (323, 323), (546, 100)}))
         delays = (0, 200, 300, 400, 600, 780, *range(802, 830, 3))
         self.assertEqual(values("e13", "delay_ms", "bridge"), (80, {(delay, "gateway") for delay in delays}))
         self.assertEqual(values("e14", "delay_ms", "jitter_ms"), (20, {(300, 40), (343, 40), (400, 40), (343, "")}))
@@ -711,7 +711,7 @@ class Trial(unittest.TestCase):
         target = self.root / "target"
         names = trial.sort_runs(target, [self.root / "pilot2", self.root / "pilot6"], ROOT / "data")
         self.assertEqual({name: set(runs) for name, runs in names.items()}, self.EXPECTED)
-        self.assertEqual({path.name for path in target.iterdir() if path.is_dir()}, set(self.EXPECTED) - {""} | {"p-315"})
+        self.assertEqual({path.name for path in target.iterdir() if path.is_dir()}, set(self.EXPECTED) - {""} | {"p-315", "p-311"})
         for name in set(self.EXPECTED) - {""}:
             rows = validate.read_csv(target / name / "runs.csv")
             self.assertEqual({row["run"] for row in rows}, self.EXPECTED[name])
@@ -719,7 +719,7 @@ class Trial(unittest.TestCase):
             files = {path.name for path in (target / name / "runs").iterdir()}
             self.assertEqual(files, {run + ending for run in self.EXPECTED[name] for ending in trial.FILES})
         self.assertTrue((target / "prediction-e11.csv").exists())
-        self.assertTrue((target / "p-315/prediction-e11.csv").exists())
+        self.assertTrue((target / "p-315/prediction-e11.csv").exists() and (target / "p-311/prediction-e11.csv").exists())
 
     def test_refused(self):
         with self.assertRaises(ValueError):  # the same trial two times
@@ -842,11 +842,11 @@ class Checks(unittest.TestCase):
 class Publication(unittest.TestCase):
     """The predictions of e11 to e16 are on GitHub before the first run. Until then, section 14 has the word DATE.
     For e17, it is section 15, and for e18 and e19 the sections 16 and 17. Section 19 has the second set, for a faster
-    server: e5, e7, e9 to e15 and e20 wait for it."""
+    server, and section 20 the third one, for the second computer: e5, e7 and e9 to e15 wait for the two, e20 and e21 for one."""
 
     SPECIFICATION = ROOT / "docs/spec/SPEC.md"
     NAMES = ("e11", "e12", "e13", "e14", "e15", "e16")
-    FASTER = ("e5", "e7", "e9", "e10", "e11", "e12", "e13", "e14", "e15", "e20")
+    FASTER = ("e5", "e7", "e9", "e10", "e11", "e12", "e13", "e14", "e15")
 
     def test_no_run_before_the_publication(self):
         for name in campaign.SECTIONS:
@@ -854,16 +854,17 @@ class Publication(unittest.TestCase):
                 self.assertFalse((ROOT / "data" / name).exists(), f"data/{name}, and its section has no date")
 
     def test_which_campaigns_wait(self):
-        text = "## 13. DATE\n## 14. Predictions\non GitHub since {}, before\n## 15. Other\nDATE\n## 19. Again\nsince {}\n"
+        text = "## 13. DATE\n## 14. Predictions\non GitHub since {}, before\n## 15. Other\nDATE\n## 19. Again\nsince {}\n## 20. Second computer\nsince {}\n"
         path = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())) / "SPEC.md"
         no_section = "## 13. Several gateways\n"
-        for content, first, again in (
-            (text.format("DATE", "DATE"), 14, 19), (text.format("28 December 2026", "DATE"), 0, 19),
-            (text.format("28 December 2026", "28 December 2026"), 0, 0), (no_section, 14, 19),
+        day = "28 December 2026"
+        for content, first, again, third in (
+            (text.format("DATE", "DATE", "DATE"), 14, 19, 20), (text.format(day, "DATE", "DATE"), 0, 19, 20), (text.format(day, day, "DATE"), 0, 0, 20),
+            (text.format(day, day, day), 0, 0, 0), (no_section, 14, 19, 20),
         ):  # fmt: skip
             path.write_text(content, encoding="utf-8")
-            for name in {*self.NAMES, *self.FASTER}:
-                waits = (first if name in self.NAMES else 0) or (again if name in self.FASTER else 0)
+            for name in {*self.NAMES, *self.FASTER, "e20", "e21"}:
+                waits = (first if name in self.NAMES else 0) or (again if name in (*self.FASTER, "e20") else 0) or (third if name in (*self.FASTER, "e21") else 0)
                 self.assertEqual(campaign.waits_for_publication(name, path), waits, (name, content))
         for content, waits in (("## 14. A\nDATE\n## 15. B\nsince 28 December\n", False), ("## 14. A\n## 15. B\nsince DATE\n", True), ("## 14. A\n", True)):
             path.write_text(content, encoding="utf-8")

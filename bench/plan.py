@@ -79,7 +79,8 @@ CAMPAIGNS = {
         "rx1_delay_s": [5], "region_delay_s": [5],
     },
     # The server is faster since 26 December 2026 (section 19 of the specification): p is 315 ms, and it was 342 ms. So the
-    # fine steps of e5, e7, e9, e10, e12 and e13 are at other delays than in section 7. They contain the limits of both.
+    # fine steps of e5, e7, e9, e10 and e13 are at other delays than in section 7. They contain the limits of both, and those of
+    # the second computer, where p is 311 ms (section 20).
     "e5": NORMAL | {"delay_ms": steps((306, 332, 2), (402, 418, 2)), "lead_time_ms": [32.5]},
     # E1 again on a second machine, shorter. Its server can have another p, so the fine steps are correct for 300 to 400 ms.
     "e6": NORMAL | {"delay_ms": steps((0, 200, 200), (265, 340, 5), (380, 420, 5), (500, 500, 1)), "repetitions": 3},
@@ -100,8 +101,8 @@ CAMPAIGNS = {
         {"delay_ms": [290], "second_delay_ms": [470], "priority": ["", "100,1"]},
         {"delay_ms": [290]},
     ]},
-    # The same round trip, 642 ms, with other directions.
-    "e12": NORMAL | {"groups": [{"delay_ms": [up], "delay_down_ms": [642 - up]} for up in (100, 321, 542)]},
+    # The same round trip with other directions: 646 ms, near the limit of RX1 on the second computer (section 20).
+    "e12": NORMAL | {"groups": [{"delay_ms": [up], "delay_down_ms": [646 - up]} for up in (100, 323, 546)]},
     "e13": NORMAL | {
         "delay_ms": steps((0, 0, 1), (200, 400, 100), (600, 600, 1), (780, 780, 1), (802, 829, 3)), "bridge": ["gateway"],
     },
@@ -115,6 +116,8 @@ CAMPAIGNS = {
     "e17": SECOND | {"delay_ms": sorted({*steps((0, 1000, 50)), 225, 275, 475, 525, 575, 725, 775})},
     # E1 again, near its two limits: the same settings, but the server is faster (section 19 of the specification).
     "e20": NORMAL | {"delay_ms": steps((312, 328, 2), (404, 416, 2))},
+    # The same list on the second computer. The other experiments of section 20 are there too, so this is their reference.
+    "e21": NORMAL | {"delay_ms": steps((312, 328, 2), (404, 416, 2))},
     # One run for each case of the second server that has a loss or another R. It is not a result.
     "pilot3": SECOND | {"repetitions": 1, "groups": [{"delay_ms": [350, 650]}, {"delay_ms": [350], "rx1_delay_s": [5]}]},
     # The same server with one line changed (bench/tts/full-rtt.patch). First one run that is not a result.

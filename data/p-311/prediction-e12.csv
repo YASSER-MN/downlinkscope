@@ -1,0 +1,4 @@
+delay_up_ms,delay_down_ms,rx1_pct,rx1_low_pct,rx1_high_pct,rx2_pct,rx2_low_pct,rx2_high_pct,lost_pct,lost_low_pct,lost_high_pct
+100,546,66.3,46.0,86.0,33.7,14.0,54.0,0.0,0.0,0.0
+323,323,66.3,46.0,86.0,33.7,14.0,54.0,0.0,0.0,0.0
+546,100,66.3,46.0,86.0,33.7,14.0,54.0,0.0,0.0,0.0

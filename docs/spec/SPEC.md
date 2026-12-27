@@ -1199,3 +1199,106 @@ At 300 ms: 99.9 % in RX1 (98 to 100). At 400 and 600 ms: 100.0 % in RX2. At 780 
 - E20 is only in this set.
 - E2, E3, E8 and E16 keep their predictions: their delays are not near a limit, for both values of `p`. E1 and E4 started
   before this section. E17 to E19 have another server.
+
+## 20. The predictions for the second computer, published before the first run of E5, E7, E9 to E15 and E21
+
+This section is on GitHub before the first run of these experiments (the history of this file has the day), and it does not change after
+that. The predictions of the sections 7, 14 and 19 stay, and their files too.
+
+The other experiments with ChirpStack move to the second computer, the server of the university of section 18. The reasons:
+
+- It can measure day and night. The first computer is a laptop: it travels, and its server has two speeds (`docs/JOURNAL.md`, 27 December).
+- Its times are more equal: 90 % of the values of `p` in E6 are between 309.3 and 312.2 ms.
+- The report compares the limits of all the settings with those of the default one. So all these experiments must be on the same computer.
+
+| Computer | Experiments |
+|---|---|
+| the laptop | E0, E1, E2, E4, E20, and the other servers: E17, E18, E19 |
+| the second computer | E6, E21, E3, E5, E7 to E16 |
+
+All the runs of one experiment are on one computer. E3 had started on the laptop, with 5 of its 30 runs: they are not used, and all its
+runs are measured again on the second computer.
+
+### Measured values
+
+The source is E6: 84 runs, 4200 uplinks (`data/e6/runs/`).
+
+| Value | Second computer | In section 19 | In section 7 |
+|---|---|---|---|
+| `p` | median 310.8 ms, 5 %: 309.3 ms, 95 %: 312.2 ms | 315.4 ms, 312.9 and 319.5 ms | 341.6 ms, 319.2 and 358.4 ms |
+| `p`, median of one run | 310.4 to 311.3 ms | 314.2 to 316.1 ms | 327.7 to 355.3 ms |
+| `e` | 0.13 ms | 0.20 ms | 0.80 ms |
+| `k` | 0.20 ms | 0.14 ms | 0.70 ms |
+| `p2` | 0.41 ms (2100 orders for RX2) | 0.38 ms | 1.60 ms |
+| `m` | 42.5 ms | 42.5 ms | 42.5 ms |
+
+### Limits
+
+| Experiment | Window | Limit for `d` | Interval | Section 19 |
+|---|---|---|---|---|
+| E21: E1 again on this computer | RX1 | 323.2 ms | 320.7 to 325.7 ms | |
+| | RX1 or RX2 | 411.5 ms | 410.0 to 413.0 ms | |
+| E5: `m` = 32.5 ms | RX1 | 328.2 ms | 325.7 to 330.7 ms | 325.9 ms |
+| | RX1 or RX2 | 414.0 ms | 412.5 to 415.5 ms | 412.8 ms |
+| E7: only RX2 | RX2 | 823.2 ms | 820.7 to 825.7 ms | 820.9 ms |
+| E9: `R` = 5 s only in the devices | RX1 | 323.2 ms | 320.7 to 325.7 ms | 320.9 ms |
+| | RX1 or RX2 | 411.5 ms | 410.0 to 413.0 ms | 410.3 ms |
+| E10: `deduplication_delay` = 50 ms | RX1 | 398.2 ms | 395.7 to 400.7 ms | 395.9 ms |
+| | RX1 or RX2 | 449.0 ms | 447.5 to 450.5 ms | 447.8 ms |
+| E13: the bridge on the gateway | RX1 or RX2 | 823.0 ms | 820.5 to 825.5 ms | 820.7 ms |
+
+As in section 19, the interval is the tolerance of rule 2: 2.5 ms, or 1.5 ms, on each side. `data/p-311/` has the rate of each class for
+each delay. The change from 100 to 0 % needs less than 3 ms of delay here, so nearly all the rates are 100 or 0 %.
+
+### E1 again (E21)
+
+E21 is new. It has the same list as E20: the settings of E1, from 312 to 328 ms and from 404 to 416 ms in steps of 2 ms, 5 runs of 50
+uplinks for each delay. It is the reference for the experiments of this section. E6 has the same settings, but steps of 5 ms.
+
+### Two gateways (E11)
+
+The results of the 14 settings of section 19 with the slow gateway, and of the fast gateway alone, are the same: 100.0 % in the class
+that has the highest rate there. The three important ones stay: 290 ; 455 and 290 ; 480 lose all the answers, and 290 ; 500 repairs the
+network. With an equal signal, 290 ; 470: 50.0 % in RX1 (44 to 56) and 50.0 % LOST (44 to 56). With the priority 100 for the
+fast one: 99.0 % in RX1 (98 to 100) and 1.0 % LOST (0 to 2).
+
+### Two directions (E12)
+
+The sum of the two directions is now 646 ms, near the limit of RX1 of this computer: 100 ; 546, 323 ; 323 and 546 ; 100. Each one gives
+66.3 % in RX1 (46 to 86) and 33.7 % in RX2 (14 to 54). The option `-d` gives the same round trip for the three settings, 646 ms and the
+time of the network itself. With the 642 ms of section 19, all the three would have about 100 % here, and the experiment would show nothing.
+
+### The bridge on the gateway (E13)
+
+From 0 to 300 ms: 100.0 % in RX1. From 400 to 814 ms: 100.0 % in RX2. At 823 ms: 48.7 % in RX2 (28 to 70), the others LOST.
+
+### Random delay (E14)
+
+| Setting | RX1 | RX2 | LOST |
+|---|---|---|---|
+| 300 ms, 40 ms | 79.4 % (74 to 84) | 20.6 % (16 to 26) | 0.0 % |
+| 343 ms, 40 ms | 24.2 % (19 to 30) | 75.8 % (70 to 81) | 0.0 % (0 to 0.4) |
+| 400 ms, 40 ms | 0.3 % (0 to 1.2) | 71.3 % (66 to 77) | 28.3 % (23 to 34) |
+| 343 ms, constant | 0.0 % | 100.0 % | 0.0 % |
+
+### A gateway that does not receive while it transmits (E15)
+
+| RX2 | Devices | `d` | Not received | Accepted | Transmitted |
+|---|---|---|---|---|---|
+| SF12 | 10 | 100 ms | 6.4 % (5 to 8) | 93.2 % (91 to 95) | 92.4 % (90 to 94) |
+| SF12 | 10 | 380 ms | 28.5 % (26 to 31) | 66.9 % (64 to 70) | 48.1 % (46 to 50) |
+| SF12 | 50 | 100 ms | 37.2 % (36 to 39) | 56.5 % (55 to 58) | 49.8 % (48 to 52) |
+| SF12 | 50 | 380 ms | 52.5 % (51 to 54) | 35.8 % (35 to 37) | 17.3 % (17 to 18) |
+| SF9 | 10 | 100 ms | 4.7 % (3 to 6) | 95.2 % (94 to 97) | 95.2 % (94 to 97) |
+| SF9 | 10 | 380 ms | 8.1 % (6 to 10) | 86.2 % (84 to 88) | 84.3 % (82 to 87) |
+| SF9 | 50 | 100 ms | 22.6 % (22 to 24) | 74.9 % (74 to 76) | 74.9 % (74 to 76) |
+| SF9 | 50 | 380 ms | 26.2 % (25 to 28) | 56.3 % (55 to 57) | 51.8 % (51 to 53) |
+
+### Rules of the comparison
+
+- There are three sets now. A campaign is compared with the set whose `p` is nearer to its own median `p`, without the change of E9 and
+  E10: 341.6, 315.4 or 310.8 ms. E20 is only in the second set, and E21 only in the third one.
+- The other rules are those of the sections 7, 14 and 19. For rule 6, the range is the one of the 84 runs of E6.
+- The lists of E5, E7, E9, E10 and E13 do not change: they contain the limits of this section. Only the list of E12 changes.
+- E3, E8 and E16 keep the predictions of the sections 7 and 14: their delays are not near a limit, for all the three values of `p`. So
+  they can start on the second computer before this section is published.

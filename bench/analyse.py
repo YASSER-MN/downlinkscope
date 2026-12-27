@@ -16,8 +16,9 @@ is not as predicted has one line on the error output. Exit code: 0 also if a pre
 because this is a result. 2 an error.
 
 On 26 December 2026 the server of the bench became faster: p is 315.4 ms, and it was 341.6 ms. So there is a second set of
-predictions for e5, e7 and e9 to e15, in data/p-315/ (section 19). A campaign is compared with the set whose p is nearer to its own.
-e20 is e1 again with the faster server. It is only in the second set.
+predictions for e5, e7 and e9 to e15, in data/p-315/ (section 19). The third set, in data/p-311/, is for the second computer, where p is
+310.8 ms (section 20). A campaign is compared with the set whose p is nearer to its own. e20 is e1 again with the faster server, and
+e21 is e1 again on the second computer: each one is only in its set.
 
   Limit of a window: the delay where the rate of the runs together crosses 50 %. A rate
   can only decrease with the delay, so neighbours in the wrong order get their mean
@@ -62,9 +63,9 @@ LIMITS = {
 }
 # The bridge on the gateway. The same values as in LIMITS.
 BRIDGE_LIMITS = {"e13": ("42.5", 1, 0, 0)}
-# E1 again with the faster server. Its limits are those of e1 with the second set of predictions, and the first set does not have it.
-AGAIN = "e20"
-DELAY_EXPERIMENTS = LIMITS | BRIDGE_LIMITS | {AGAIN: LIMITS["e1"]}
+# E1 again near its limits: with the faster server, and on the second computer. Each one has its set of predictions.
+AGAIN = {"e20": "p-315", "e21": "p-311"}
+DELAY_EXPERIMENTS = LIMITS | BRIDGE_LIMITS | dict.fromkeys(AGAIN, LIMITS["e1"])
 # A limit without delays near it in the list of the runs: e13 has 300 and 400 ms at the limit of RX1 (307 ms). A straight
 # line between them gives 350 ms, which says nothing about the prediction. limits.csv has no line for it.
 NOT_MEASURED = {("e13", "RX1")}
@@ -82,10 +83,10 @@ POSSIBLE = "lost_rx2_possible"  # of these two: the uplink is lost, and an order
 # For the equation. The key is the change of the limit for 1 ms of p. In 300 simulated campaigns
 # with the runs of e0, 97 % of the differences or more were smaller.
 TOLERANCE_MS = {"-0.50": 2.5, "-0.25": 1.5}
-# The two sets of predictions: the folder in data/, and the p of its runs in ms. The second one is only for these experiments:
-# e1 and e4 were measured before it, and p has no effect on the others at their delays.
-SETS = {"": 341.6, "p-315": 315.4}
-FASTER_EXPERIMENTS = ("e5", "e7", "e9", "e10", "e11", "e12", "e13", "e14", "e15", AGAIN)
+# The sets of predictions: the folder in data/, and the p of its runs in ms. The later ones are only for these experiments:
+# e1 and e4 were measured before them, and p has no effect on the others at their delays.
+SETS = {"": 341.6, "p-315": 315.4, "p-311": 310.8}
+FASTER_EXPERIMENTS = ("e5", "e7", "e9", "e10", "e11", "e12", "e13", "e14", "e15")
 
 
 # --- Calculations ---------------------------------------------------------
@@ -213,10 +214,10 @@ def predictions(name: str, data: pathlib.Path) -> dict[tuple, dict[str, tuple[fl
 
 
 def published(name: str, runs: list[dict], data: pathlib.Path) -> pathlib.Path:
-    """The folder of the predictions for these runs: the set whose p is nearer to their median p (section 19)."""
+    """The folder of the predictions for these runs: the set whose p is nearer to their median p (sections 19 and 20)."""
     values = [float(run["p_50_ms"]) for run in runs if run.get("p_50_ms")]
-    if name == AGAIN:
-        return data / "p-315"
+    if name in AGAIN:
+        return data / AGAIN[name]
     if name not in FASTER_EXPERIMENTS or not values:
         return data
     p = statistics.median(values) - LIMITS.get(name, (0, 0, 0, 0))[3]
@@ -419,7 +420,7 @@ def write(lines: list[dict], handle) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Compare an experiment with its published prediction")
-    parser.add_argument("name", nargs="?", choices=[f"e{number}" for number in range(1, 21) if number not in (6, 18)])
+    parser.add_argument("name", nargs="?", choices=[f"e{number}" for number in range(1, 22) if number not in (6, 18)])
     parser.add_argument("--data", type=pathlib.Path, default=pathlib.Path("data"))
     parser.add_argument("--limits", type=pathlib.Path, metavar="FOLDER", help="write the predicted limits from the runs of FOLDER")
     parser.add_argument("--p2", metavar="MS", help="only with --limits")

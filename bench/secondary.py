@@ -45,7 +45,7 @@ import sys
 from analyse import DELAY_EXPERIMENTS, SETS, published
 
 # Time of the gateway before its decision, for each set of predictions of analyse.py: SPEC.md, section 7 (e0) and section 19.
-K_MS = {"": 0.70, "p-315": 0.14}
+K_MS = {"": 0.70, "p-315": 0.14, "p-311": 0.20}
 NEAR_MS = 21  # a run counts if its delay is not farther from the limit
 TOLERANCE_MS = 0.5
 STUDENT = {2: 12.706, 3: 4.303, 4: 3.182, 5: 2.776, 6: 2.571, 7: 2.447, 8: 2.365, 9: 2.306, 10: 2.262}

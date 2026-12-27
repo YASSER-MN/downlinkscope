@@ -183,6 +183,9 @@ Since 26 December the server is faster, so `e5`, `e7` and `e9` to `e15` have a s
 first 119 runs of `e4` (specification, section 19). `campaign.py` waits for the date of this section too. `analyse.py` compares a campaign
 with the set whose `p` is nearer to its own. `e20` is `e1` again, near its two limits, with the faster server.
 
+The experiments `e3`, `e5` and `e7` to `e16` are measured on a second computer, a server of the university (section 20). Its `p` is
+310.8 ms, so there is a third set in `data/p-311/`, from the runs of `e6`. `e21` is `e1` again, near its two limits, on this computer.
+
 ```sh
 make reproduce          # predictions, analysis of each folder of data/, figures in figures/
 make predictions        # makes data/prediction-*.csv again. Expected: 'git diff data' shows nothing

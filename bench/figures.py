@@ -97,7 +97,7 @@ def percent_axis(ax, label=""):
 
 
 def prediction(data: pathlib.Path, name: str) -> pathlib.Path:
-    """The folder with the published prediction of this campaign: there are two sets (analyse.py)."""
+    """The folder with the published prediction of this campaign: there are three sets (analyse.py)."""
     return published(name, read(data / name / "runs.csv"), data)
 
 
@@ -166,7 +166,7 @@ def zone(ax, data: pathlib.Path, name: str, window: str, color: str) -> dict[str
     return limit
 
 
-FAST_MS = 330  # the two values of p are 342 and 315 ms: below, the points are hollow
+FAST_MS = 330  # p is 342 ms in E1, and 311 to 315 ms in the later experiments: below, the points are hollow
 
 
 def limits(data: pathlib.Path):
@@ -177,11 +177,12 @@ def limits(data: pathlib.Path):
         ("e7", "in_time", "c) RX2 seulement, R = 1 s", ORANGE), ("e4", "RX1", "d) RX1, R = 5 s", BLUE),
     ]  # fmt: skip
     figure, axes = plt.subplots(2, 2, figsize=(WIDTH, 5.0), sharey=True, layout="constrained")
-    speeds = set()
+    speeds = collections.defaultdict(set)
     for ax, (name, window, title, color) in zip(axes.flat, zones, strict=True):
         names = [name, "e20"] if name == "e1" and (data / "e20" / "limits.csv").exists() else [name]
         rows = [zone(ax, data, one, window, color) for one in names]
-        speeds |= {float(row["p_ms"]) < FAST_MS for row in rows}
+        for row in rows:
+            speeds[float(row["p_ms"]) < FAST_MS].add(french(float(row["p_ms"])))
         ax.set_xlim(min(float(row["predicted_ms"]) for row in rows) - 21, max(float(row["predicted_ms"]) for row in rows) + 21)
         for row, (x, y, side) in zip(rows, ((0.03, 0.05, "left"), (0.99, 0.70, "right")), strict=False):
             p, predicted, value = french(float(row["p_ms"])), french(float(row["predicted_ms"]), 1), french(float(row["limit_ms"]), 1)
@@ -203,7 +204,7 @@ def limits(data: pathlib.Path):
     key = [plt.Line2D([], [], color=SECOND, label="prédiction publiée")]
     for fast in sorted(speeds):
         key.append(plt.Line2D([], [], ls="", marker="o", ms=4.6, mfc=WHITE if fast else SECOND, mec=SECOND if fast else WHITE, mew=1.2 if fast else 0.9,
-                              label=f"mesure, serveur {'rapide' if fast else 'lent'} (p = {'315' if fast else '342'}\u00a0ms)"))  # fmt: skip
+                              label=f"mesure, serveur {'rapide' if fast else 'lent'} (p = {' et '.join(sorted(speeds[fast]))}\u00a0ms)"))  # fmt: skip
     figure.legend(handles=key, ncols=3, loc="outside upper right", frameon=False, handlelength=1.5, columnspacing=1.2, borderaxespad=0, fontsize=7.5)
     return figure
 
@@ -260,9 +261,10 @@ def load(data: pathlib.Path):
 
 
 def settings(data: pathlib.Path):
-    """E20 (or E1), E9, E10, E13, E7 and E4: the measured limit for each setting. E20 is E1 with the server of the others."""
+    """E21, E9, E10, E13, E7 and E4: the measured limit for each setting. E21 is E1 on the computer of the others, except E4."""
+    default = next((name for name in ("e21", "e20") if (data / name / "limits.csv").exists()), "e1")
     rows = [
-        ("e20" if (data / "e20" / "limits.csv").exists() else "e1", "Réglage par défaut"), ("e9", "Délai RX1 de 5 s,\ndans le capteur seulement"), ("e10", "Déduplication de 50 ms"),
+        (default, "Réglage par défaut"), ("e9", "Délai RX1 de 5 s,\ndans le capteur seulement"), ("e10", "Déduplication de 50 ms"),
         ("e13", "Pont sur la passerelle"), ("e7", "RX2 seulement"), ("e4", "Délai RX1 de 5 s, dans\nla région et le capteur"),
     ]  # fmt: skip
     rows = [row for row in rows if row[0] != "e13" or (data / "e13" / "limits.csv").exists()]  # E13 comes last
@@ -336,7 +338,7 @@ def causes(data: pathlib.Path):
 
 def gateways(data: pathlib.Path):
     """E11: the plane of the two delays. The slow gateway has the better signal. Zones: published model. Points: measurement."""
-    # The limits of E9 are those of E1, and the two sets of predictions have them.
+    # The limits of E9 are those of E1, and each set of predictions has them.
     first, second = (float(row["predicted_ms"]) for row in read(prediction(data, "e11") / "prediction-limits.csv") if row["experiment"] == "e9")
     one, three = 2 * first, 4 * second  # RX1: d1 + d2 < one. RX2: d1 + 3 d2 < three
     figure, ax = plt.subplots(figsize=(WIDTH, 4.3), layout="constrained")

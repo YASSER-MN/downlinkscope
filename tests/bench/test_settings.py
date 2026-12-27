@@ -314,9 +314,13 @@ class Seen(unittest.TestCase):
         self.assertEqual(validate.read_commands(text), [self.BOTH] * 3)
 
 
+def prediction_set(name):
+    """e5, e7 and e9 to e15 are measured on the second computer, with the third set (section 20 of the specification)."""
+    return analyse.AGAIN.get(name, "p-311" if name in analyse.FASTER_EXPERIMENTS else "")
+
+
 def prediction_file(name):
-    """e5, e7 and e9 to e15 have the delays of the second set (section 19 of the specification)."""
-    return ROOT / "data" / ("p-315" if name in analyse.FASTER_EXPERIMENTS else "") / f"prediction-{name}.csv"
+    return ROOT / "data" / prediction_set(name) / f"prediction-{name}.csv"
 
 
 def published(name, column="delay_ms"):
@@ -324,7 +328,7 @@ def published(name, column="delay_ms"):
 
 
 class Lists(unittest.TestCase):
-    COUNTS = {"e1": 230, "e2": 40, "e3": 30, "e4": 170, "e5": 115, "e7": 125, "e8": 30, "e9": 100, "e10": 115, "e20": 80}
+    COUNTS = {"e1": 230, "e2": 40, "e3": 30, "e4": 170, "e5": 115, "e7": 125, "e8": 30, "e9": 100, "e10": 115, "e20": 80, "e21": 80}
 
     def runs(self, name):
         return plan.plan(plan.CAMPAIGNS[name])
@@ -337,7 +341,7 @@ class Lists(unittest.TestCase):
 
     def test_published_delays(self):
         """e1 is a part of its prediction, which has steps of 1 ms near the second limit."""
-        for name in ("e4", "e5", "e7", "e9", "e10", "e20"):
+        for name in ("e4", "e5", "e7", "e9", "e10", "e20", "e21"):
             self.assertEqual(sorted(delay for (delay,) in self.values(name, "delay_ms")), published(name), name)
         self.assertLessEqual({delay for (delay,) in self.values("e1", "delay_ms")}, set(published("e1")))
 
@@ -353,7 +357,7 @@ class Lists(unittest.TestCase):
         """The settings of the server and of the gateway, one form for each campaign, but e8 has two."""
         columns = ("rx1_delay_s", "region_delay_s", "dedup_ms", "rx2_sf", "rx_window", "lead_time_ms")
         normal = (1, 1, 200, 12, 0, 42.5)
-        expected = {name: {normal} for name in ("e0", "e1", "e2", "e3", "e20", "pilot")} | {
+        expected = {name: {normal} for name in ("e0", "e1", "e2", "e3", "e20", "e21", "pilot")} | {
             "e4": {(5, 5, 200, 12, 0, 42.5)}, "e5": {(1, 1, 200, 12, 0, 32.5)}, "e7": {(1, 1, 200, 12, 2, 42.5)},
             "e8": {(1, 1, 200, 12, 1, 42.5), (1, 1, 200, 9, 0, 42.5)}, "e9": {(5, 1, 200, 12, 0, 42.5)},
             "e10": {(1, 1, 50, 12, 0, 42.5)},
@@ -361,7 +365,7 @@ class Lists(unittest.TestCase):
         self.assertEqual({name: self.values(name, *columns) for name in expected}, expected)
 
     def test_traffic(self):
-        for name in ("e1", "e2", "e4", "e5", "e7", "e9", "e10", "e20"):
+        for name in ("e1", "e2", "e4", "e5", "e7", "e9", "e10", "e20", "e21"):
             self.assertEqual(self.values(name, "devices", "uplinks", "gap_s", "duration_s"), {(8, 50, 2.2, "")}, name)
         self.assertEqual(self.values("e3", "devices", "uplinks", "duration_s"), {(1, 15, 300), (10, 150, 300), (50, 750, 300)})
         self.assertEqual(self.values("e2", "delay_ms", "loss_pct"), {(d, q) for d in (100, 380) for q in (0, 1, 5, 10)})
@@ -645,7 +649,7 @@ class CompareSteps(unittest.TestCase):
 def synthetic_runs(name):
     """Runs with the rates of the published prediction: the figures need no measurement."""
     published_rows = {row["delay_ms"]: row for row in validate.read_csv(prediction_file(name))} \
-        if name in ("e1", "e4", "e7", "e9", "e10", "e20") else {}  # fmt: skip
+        if name in ("e1", "e4", "e7", "e9", "e10", "e20", "e21") else {}  # fmt: skip
     load = validate.read_csv(ROOT / "data/prediction-load.csv")
     for run in plan.plan(plan.CAMPAIGNS[name]):
         uplinks = run["uplinks"]
@@ -664,7 +668,7 @@ def synthetic_runs(name):
         counts = {"RX1": round(uplinks * rx1), "RX2": round(uplinks * rx2), "NO_ORDER": 0}
         counts["LOST"] = uplinks - sum(counts.values())
         busy = counts["RX1"] + counts["RX2"] - round(uplinks * sent)
-        p = 315.354 + analyse.DELAY_EXPERIMENTS.get(name, (0, 0, 0, 0))[3] if name in analyse.FASTER_EXPERIMENTS else 341.556
+        p = analyse.SETS[prediction_set(name)] + analyse.DELAY_EXPERIMENTS.get(name, (0, 0, 0, 0))[3]
         yield dict.fromkeys(campaign.FIELDS, "") | run | counts | {"radio_busy": busy, "p_50_ms": f"{p:.3f}"}
 
 
@@ -680,8 +684,8 @@ class Figures(unittest.TestCase):
         if subprocess.run([VENV, "-c", "import matplotlib"], capture_output=True, check=False).returncode != 0:
             self.skipTest("no matplotlib")
         self.folder = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
-        (self.folder / "p-315").mkdir()
-        for path in (*(ROOT / "data").glob("prediction-*.csv"), *(ROOT / "data").glob("p-315/prediction-*.csv")):
+        for path in (*(ROOT / "data").glob("prediction-*.csv"), *(ROOT / "data").glob("p-*/prediction-*.csv")):
+            (self.folder / path.relative_to(ROOT / "data")).parent.mkdir(exist_ok=True)
             (self.folder / path.relative_to(ROOT / "data")).write_bytes(path.read_bytes())
 
     def add(self, *names):
@@ -725,11 +729,15 @@ class Figures(unittest.TestCase):
         self.assertNotEqual(*((self.folder / name / "limits.svg").read_bytes() for name in ("one", "two")))
 
     def test_default_setting(self):
-        """The figure of the settings takes the limits of e20, which has the same server as the others, and e1 without them."""
-        self.add("e20", "e9", "e10", "e7", "e4")
-        self.assertEqual(self.draw("one", "settings").returncode, 0)
-        shutil.rmtree(self.folder / "e20")
-        self.assertEqual(self.draw("two", "settings").returncode, 1)
+        """The figure of the settings takes the limits of e21, which has the same computer as the others, then those of e20, then e1."""
+        self.add("e21", "e20", "e9", "e10", "e7", "e4")
+        pictures = []
+        for name in ("e21", "e20"):
+            self.assertEqual(self.draw(name, "settings").returncode, 0)
+            pictures.append((self.folder / name / "settings.svg").read_bytes())
+            shutil.rmtree(self.folder / name)
+        self.assertNotEqual(*pictures)
+        self.assertEqual(self.draw("two", "settings").returncode, 1)  # now it looks for e1
 
     def test_missing_campaigns(self):
         """Without a name, a figure without its data is only a message. With its name, it is an error."""

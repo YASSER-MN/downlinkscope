@@ -5,9 +5,9 @@
 # Usage: bench/predict.sh [FOLDER]
 #   FOLDER  the runs of the campaign e0 (default: data/e0/runs)
 #
-# The files data/prediction-*.csv were published before the first run of E1 (see docs/spec/SPEC.md, section 7), and the
-# files of data/p-315/ before the first run of E5, E7, E9 to E15 and E20 (section 19). This script makes the same files:
-# 'git diff data' then shows no difference.
+# The files data/prediction-*.csv were published before the first run of E1 (see docs/spec/SPEC.md, section 7), the files of
+# data/p-315/ before the first run of E5, E7, E9 to E15 and E20 (section 19), and those of data/p-311/ before the first run on the
+# second computer after E6 (section 20). This script makes the same files: 'git diff data' then shows no difference.
 
 set -euo pipefail
 export LC_ALL=C
@@ -33,7 +33,7 @@ more() {
     python3 bench/model.py "${RUNS[@]}" "${@:2}" | tail -n +2 >>"${OUT}/prediction-$1.csv"
 }
 
-# E11 and E14 have the same settings in the two sets.
+# E11 and E14 have the same settings in all the sets.
 two_gateways() {
     local pair
     model e11 --choice alone --delays 290:290:1
@@ -103,4 +103,26 @@ if [[ -d data/e4/runs ]]; then
     python3 bench/analyse.py --limits "${RUNS[@]}" --bridge gateway >"${OUT}/prediction-limits-2.csv"
 else
     echo "no data/e4/runs: the second set of predictions is not made" >&2
+fi
+# Section 20: the second computer. The runs of E6 give the time p of its server. E21 is E1 again near its limits, on this computer.
+if [[ -d data/e6/runs ]]; then
+    RUNS=(data/e6/runs)
+    OUT="data/p-311"
+    mkdir -p "${OUT}"
+    model e21 --delays 312:328:2 404:416:2
+    model e5 -m 32.5 --delays 306:332:2 402:418:2
+    model e7 --rx-window 2 --delays 0:1000:100 802:828:2
+    model e9 -R 5 --p-shift 4000 --delays 250:250:1 303:330:3 350:350:1 399:417:3 500:500:1
+    model e10 --p-shift=-150 --delays 376:402:2 436:452:2
+    two_gateways
+    model e12 --delays 100:100:1 --delay-down 546
+    more e12 --delays 323:323:1 --delay-down 323
+    more e12 --delays 546:546:1 --delay-down 100
+    model e13 --bridge gateway --delays 0:0:1 200:400:100 600:600:1 780:780:1 802:829:3
+    random_delay
+    python3 bench/load.py "${RUNS[@]}" --half-duplex --runs 200 >"${OUT}/prediction-e15.csv"
+    python3 bench/analyse.py --limits "${RUNS[@]}" | sed -e '/^e4,/d' -e 's/^e1,/e21,/' >"${OUT}/prediction-limits.csv"
+    python3 bench/analyse.py --limits "${RUNS[@]}" --bridge gateway >"${OUT}/prediction-limits-2.csv"
+else
+    echo "no data/e6/runs: the third set of predictions is not made" >&2
 fi

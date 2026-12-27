@@ -241,10 +241,10 @@ class Campaign(unittest.TestCase):
     TABLES = ("e11", "e12", "e13", "e14", "e15")
 
     def tables(self):
-        (self.folder / "p-315").mkdir(exist_ok=True)
-        for name in (*self.TABLES, "limits-2"):
-            for file in (f"prediction-{name}.csv", f"p-315/prediction-{name}.csv"):
-                (self.folder / file).write_bytes((DATA / file).read_bytes())
+        for folder in analyse.SETS:
+            (self.folder / folder).mkdir(exist_ok=True)
+            for name in (*self.TABLES, "limits-2"):
+                (self.folder / folder / f"prediction-{name}.csv").write_bytes((DATA / folder / f"prediction-{name}.csv").read_bytes())
 
     def points(self, name, rows, **changes):
         """The rows of a campaign of five runs with these numbers, and the results: {(setting, quantity): line}.
@@ -351,9 +351,9 @@ class Campaign(unittest.TestCase):
         self.assertEqual((in_time["as_predicted"], in_time["equation_confirmed"]), ("0", "0"))
 
     def test_faster_server(self):
-        """p is 315 ms: the second set, also in the line of the limit. With 341 ms, most of the delays near the limit have no published
-        prediction in the first set: the columns stay empty, and the limit is compared with the first set."""
-        for p, limit, predicted, known in ((315.4, 820.7, "820.7", 16), (341.5, 806.4, "806.4", 8)):
+        """p is 315 ms: the second set, also in the line of the limit. 311 ms: the third one. With 341 ms, most of the delays near the
+        limit have no published prediction in the first set: the columns stay empty, and the limit is compared with the first set."""
+        for p, limit, predicted, known in ((315.4, 820.7, "820.7", 16), (310.8, 823.0, "823.0", 16), (341.5, 806.4, "806.4", 8)):
             lines = self.points("e13", self.bridge(limit, range(802, 830, 3)), p_50_ms=p)
             self.assertEqual(sum(line["predicted_pct"] != "" for line in lines if line["quantity"] == "RX2"), known)
             self.assertEqual({line["runs_as_predicted"] for line in lines if line["predicted_pct"] == ""} - {""}, set())
@@ -762,11 +762,12 @@ class Published(unittest.TestCase):
 
     def test_each_run_has_its_prediction(self):
         """The settings of the lists are those of the published tables, not one more and not one less. e5, e7 and e9 to
-        e15: of the second set."""
-        for name in (*analyse.FASTER_EXPERIMENTS, "e4", "e16"):
-            folder = DATA / "p-315" if name in analyse.FASTER_EXPERIMENTS else DATA
-            planned = {analyse.setting(name, plan.complete(run)) for run in analyse.read_csv(ROOT / f"bench/campaigns/{name}.csv")}
-            self.assertEqual(planned, set(analyse.predictions(name, folder)), name)
+        e15: of the two later sets, but the second one has another sum of the two directions of e12."""
+        for folder, names in (("", ("e4", "e16")), ("p-315", (*analyse.FASTER_EXPERIMENTS, "e20")), ("p-311", (*analyse.FASTER_EXPERIMENTS, "e21"))):
+            for name in names:
+                planned = {analyse.setting(name, plan.complete(run)) for run in analyse.read_csv(ROOT / f"bench/campaigns/{name}.csv")}
+                check = self.assertNotEqual if (folder, name) == ("p-315", "e12") else self.assertEqual
+                check(planned, set(analyse.predictions(name, DATA / folder)), (folder, name))
 
     def test_limits(self):
         """The file has the same values as the calculation from data/e0. p2 is in predict.sh."""
@@ -779,19 +780,25 @@ class Published(unittest.TestCase):
             self.assertEqual(lines, list(csv.DictReader(handle)))
 
     def test_limits_of_the_faster_server(self):
-        """The first 119 runs of e4, also when e4 has more runs. The interval has at least the tolerance of the equation."""
+        """The first 119 runs of e4, also when e4 has more runs, and the runs of e6 for the second computer. The interval has at least
+        the tolerance of the equation."""
         moment = "2026-12-27T06:00:00Z"
-        self.assertIn(f"RUNS=(data/e4/runs --until {moment})", (ROOT / "bench/predict.sh").read_text(encoding="utf-8"))
+        script = (ROOT / "bench/predict.sh").read_text(encoding="utf-8")
+        self.assertIn(f"RUNS=(data/e4/runs --until {moment})", script)
+        self.assertIn("RUNS=(data/e6/runs)\n", script)
         self.assertEqual(len(model.measured_runs([DATA / "e4/runs"], moment).p), 119)
-        for name, bridge in (("prediction-limits.csv", False), ("prediction-limits-2.csv", True)):
-            lines = [line | {"experiment": line["experiment"].replace("e1", "e20") if line["experiment"] == "e1" else line["experiment"]}
-                     for line in analyse.predicted_limits(DATA / "e4/runs", None, bridge, moment) if line["experiment"] != "e4"]  # fmt: skip
-            self.assertEqual(lines, analyse.read_csv(DATA / "p-315" / name))
-            for line in lines:
-                tolerance = analyse.TOLERANCE_MS[line["per_ms"]]
-                self.assertLessEqual(float(line["low_ms"]), float(line["predicted_ms"]) - tolerance + 0.05)
-                self.assertGreaterEqual(float(line["high_ms"]), float(line["predicted_ms"]) + tolerance - 0.05)
-                self.assertIn(line["p_ms"], ("315.4", "4315.4", "165.4"))
+        for folder, again, source, until, values in (
+            ("p-315", "e20", "e4", moment, ("315.4", "4315.4", "165.4")), ("p-311", "e21", "e6", "", ("310.8", "4310.8", "160.8")),
+        ):  # fmt: skip
+            for name, bridge in (("prediction-limits.csv", False), ("prediction-limits-2.csv", True)):
+                lines = [line | ({"experiment": again} if line["experiment"] == "e1" else {})
+                         for line in analyse.predicted_limits(DATA / source / "runs", None, bridge, until) if line["experiment"] != "e4"]  # fmt: skip
+                self.assertEqual(lines, analyse.read_csv(DATA / folder / name))
+                for line in lines:
+                    tolerance = analyse.TOLERANCE_MS[line["per_ms"]]
+                    self.assertLessEqual(float(line["low_ms"]), float(line["predicted_ms"]) - tolerance + 0.05)
+                    self.assertGreaterEqual(float(line["high_ms"]), float(line["predicted_ms"]) + tolerance - 0.05)
+                    self.assertIn(line["p_ms"], values)
 
     def test_moment(self):
         for wrong in ("2026-12-27", "2026-12-27T06:00:00", "tomorrow"):
@@ -805,20 +812,59 @@ class Published(unittest.TestCase):
         runs = lambda *values: [{"p_50_ms": str(value)} for value in values]
         for name, p, folder in (
             ("e5", 315, "p-315"), ("e5", 341, ""), ("e5", 328, "p-315"), ("e5", 329, ""), ("e9", 4316, "p-315"), ("e9", 4340, ""),
-            ("e20", 315, "p-315"), ("e20", 341, "p-315"), ("e10", 165, "p-315"), ("e10", 192, ""), ("e13", 310, "p-315"), ("e14", 315, "p-315"), ("e1", 315, ""), ("e4", 315, ""), ("e3", 315, ""),
+            ("e20", 315, "p-315"), ("e20", 341, "p-315"), ("e10", 165, "p-315"), ("e10", 192, ""), ("e13", 310, "p-311"), ("e14", 315, "p-315"), ("e1", 315, ""), ("e4", 315, ""), ("e3", 315, ""),
+            ("e5", 313, "p-311"), ("e5", 314, "p-315"), ("e9", 4311, "p-311"), ("e10", 161, "p-311"), ("e21", 311, "p-311"), ("e21", 341, "p-311"), ("e1", 311, ""), ("e3", 311, ""),
         ):  # fmt: skip
             self.assertEqual(analyse.published(name, runs(p, p, 9999), DATA), DATA / folder, (name, p))
         self.assertEqual(analyse.published("e5", [{"p_50_ms": ""}, {}], DATA), DATA)
 
+    @staticmethod
+    def cell(row, name):
+        value, low, high = (row[f"{name}{end}_pct"] for end in ("", "_low", "_high"))
+        whole = [bound if 0 < float(bound) < 1 or bound == "1.2" else f"{float(bound):.0f}" for bound in (low, high)]
+        return f"{value} %" + ("" if low == high == value else f" ({whole[0]} to {whole[1]})")
+
+    def test_tables_of_section_20(self):
+        """The same for the second computer. Most of the settings of e11 have one class with 100.0 %, and the text says that they are
+        the same classes as in section 19."""
+        section = " ".join((ROOT / "docs/spec/SPEC.md").read_text(encoding="utf-8").split("\n## 20. ")[1].split("\n## 21. ")[0].split())
+        expect, cell, folder = (lambda line: self.assertIn(line, section)), self.cell, DATA / "p-311"
+        old = {(line["experiment"], line["window"]): f"{line['predicted_ms']} ms " for name in ("prediction-limits.csv", "prediction-limits-2.csv")
+               for line in analyse.read_csv(DATA / "p-315" / name)}  # fmt: skip
+        for name in ("prediction-limits.csv", "prediction-limits-2.csv"):
+            for line in analyse.read_csv(folder / name):
+                key = (line["experiment"], line["window"])
+                if key != ("e13", "RX1"):  # not measured
+                    window = "RX2" if key[0] == "e7" else line["window"].replace("in_time", "RX1 or RX2")
+                    expect(f"| {window} | {line['predicted_ms']} ms | {line['low_ms']} to {line['high_ms']} ms | {old.get(key, '')}|")
+        highest = lambda row: max(("rx1", "rx2", "lost"), key=lambda name: float(row[f"{name}_pct"]))
+        before = {tuple(row[column] for column in ("delay_ms", "second_delay_ms", "choice")): row for row in analyse.read_csv(DATA / "p-315/prediction-e11.csv")}
+        same = 0
+        for row in analyse.read_csv(folder / "prediction-e11.csv"):
+            if row["choice"] in ("slow", "alone"):
+                name = highest(row)
+                self.assertEqual((row[f"{name}_low_pct"], name), ("100.0", highest(before[row["delay_ms"], row["second_delay_ms"], row["choice"]])))
+                same += row["choice"] == "slow"
+            else:
+                expect(f"{cell(row, 'rx1').replace('% (', '% in RX1 (')} and {cell(row, 'lost').replace('% (', '% LOST (')}.")
+        expect(f"The results of the {same} settings of section 19")
+        for row in analyse.read_csv(folder / "prediction-e12.csv"):
+            expect(f"{row['delay_up_ms']} ; {row['delay_down_ms']}")
+            expect(f"Each one gives {cell(row, 'rx1').replace('% (', '% in RX1 (')} and {cell(row, 'rx2').replace('% (', '% in RX2 (')}.")
+        for row in analyse.read_csv(folder / "prediction-e14.csv"):
+            setting = f"{row['delay_ms']} ms, {row['jitter_ms']} ms" if row["jitter_ms"] != "0" else f"{row['delay_ms']} ms, constant"
+            expect(f"| {setting} | {' | '.join(cell(row, name) for name in ('rx1', 'rx2', 'lost'))} |")
+        for row in analyse.read_csv(folder / "prediction-e15.csv"):
+            expect(f"| SF{row['rx2_sf']} | {row['devices']} | {row['delay_ms']} ms | {' | '.join(cell(row, name) for name in ('not_received', 'accepted', 'transmitted'))} |")
+        rates = {int(row["delay_ms"]): row for row in analyse.read_csv(folder / "prediction-e13.csv")}
+        self.assertEqual({cell(row, "rx1") for delay, row in rates.items() if delay <= 300} | {cell(row, "rx2") for delay, row in rates.items() if 400 <= delay <= 814}, {"100.0 %"})
+        expect(f"At 823 ms: {cell(rates[823], 'rx2').replace('% (', '% in RX2 (')}")
+
     def test_tables_of_section_19(self):
         """Each number of the text is in the files: the value with one decimal, then the range, if it is not one value."""
         text = (ROOT / "docs/spec/SPEC.md").read_text(encoding="utf-8")
-        section = " ".join(text.split("\n## 19. ")[1].split())
-
-        def cell(row, name):
-            value, low, high = (row[f"{name}{end}_pct"] for end in ("", "_low", "_high"))
-            whole = [bound if 0 < float(bound) < 1 or bound == "1.2" else f"{float(bound):.0f}" for bound in (low, high)]
-            return f"{value} %" + ("" if low == high == value else f" ({whole[0]} to {whole[1]})")
+        section = " ".join(text.split("\n## 19. ")[1].split("\n## 20. ")[0].split())
+        cell = self.cell
 
         def expect(line):
             self.assertIn(line, section.replace("**", ""))
