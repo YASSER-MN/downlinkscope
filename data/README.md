@@ -9,7 +9,9 @@ measurement. `bench/README.md` explains the bench, and `docs/spec/SPEC.md` the e
 | Folder | Content | Measured (UTC) |
 |---|---|---|
 | `e0/` | time `p` of the server: 60 runs of 50 uplinks at 0, 100 and 200 ms. The source of the predictions | 24 December 2026 |
+| `e0-tts/` | time `p` of the second server, The Things Stack: 6 runs of 55 uplinks at 0 and 100 ms. The source of the predictions of E17 and E19 | 27 December 2026 |
 | `e1/` | experiment E1, the delay from 0 to 1000 ms: 230 runs of 50 uplinks | 25 December 2026 |
+| `e4/` | experiment E4, `R` = 5 s: the first 119 of its 170 runs. The source of the second set of predictions | 26 and 27 December 2026 |
 | `validation/` | the tool against the log of the gateway and the events of ChirpStack: 7 runs of 200 uplinks, with the captures | 25 December 2026 |
 | `live/` | the tool captures itself, 100 uplinks at 306 ms | 25 December 2026 |
 | `server-time/` | six runs with other gaps between the uplinks: does `p` change? | 24 December 2026 |

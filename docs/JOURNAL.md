@@ -604,3 +604,69 @@ prediction does not change.
 `p` also contains them, and the median of 50 uplinks has a standard error of 10 ms. With `p` = 315 ms, 7 % of the good
 runs would be refused, and always those with the shorter delays. The range is now 3 standard errors wider for these runs
 only: 269 to 431 ms. No run was refused for this reason.
+
+## 2026-12-27: the first 119 runs of experiment E4, and a faster server
+
+**The prediction of E4 is wrong by 15 ms, because the server is faster than in `e0`. The equation is right.** [LAPTOP]
+`bench/run.sh campaign e4`, `R` = 5 s in the region and in the devices: 119 of its 170 runs, 5950 uplinks. One run is from 26
+December, 06:35 UTC, the others from the next night, between 23:35 and 04:10 UTC. The other 51 runs follow, with the same list.
+The files are in `data/e4/`.
+
+| Limit | Measured, interval at 95 % | Predicted, interval | Equation with the `p` of these runs |
+|---|---|---|---|
+| RX1 | 2322.1 ms, 2321.9 to 2322.3 | 2307.2 ms, 2300.4 to 2314.2: **not in the interval** | 2320.3 ms, difference 1.8 ms, confirmed (limit 2.5 ms) |
+
+- **`p`:** the median is 315.4 ms, and it was 341.6 ms in `e0`. The medians of the runs go from 314.2 to 316.1 ms, much more
+  equal than in `e0` (327.7 to 355.3 ms). So `p` is not in the range of `e0` (rule 6).
+- **The 1.8 ms** come mainly from the steps of 5 ms between the delays. With the `p` of these runs in the equation, and the same
+  interpolation between 2320 and 2325 ms, this effect alone is 1.2 ms.
+- **RX2 never helps** with `R` = 5 s in the region and in the devices, as predicted: 0 of 5950 uplinks.
+
+**The two states of the server.** `p` was near 341 ms from 24 December, 21:06 UTC, to 25 December, 11:56 UTC (`e0`, `e1`). Since
+26 December, 06:35 UTC, it is between 311 and 320 ms in each measurement (`server-load`, `pilot6`, `e4`, and the first runs of
+`e2` and `e3`). Between these two moments there is no measurement. What is known:
+
+- **Not the load.** On 26 December, this question was open: a load below 0.5 was missing. On 27 December, the first runs of `e2`
+  and `e3` had a load of 0.0 to 0.4, and their `p` was 312 to 315 ms. So a quiet computer does not make `p` longer.
+- **Not a restart, and not the versions.** `p` is the same before and after a restart of the computer on 27 December. The kernel
+  and the images of the server are the same in `e1` and in `e4`. The scripts of the bench changed between the two, but the
+  network alone is faster too (next point). The log of Windows shows no change of the power supply or of the energy plan between
+  the two states.
+- **Each step of the server is faster**, not only the writes to the disk. The medians of `data/e0/steps.csv` and of the three
+  quiet runs of `data/server-load/`: from a to b 17.0 and 6.5 ms, from b to c 106.7 and 102.4 ms (with a wait of 100 ms), from c
+  to d 7.3 and 3.1 ms, from d to e 0.15 and 0.05 ms. The round trip of the network at 0 ms is also shorter: 0.18 ms in `e0` and
+  0.04 ms in `e4`.
+- **The cause is not known.** The computer or its virtual machine is faster, not only ChirpStack.
+
+**Consequence.** The other experiments with ChirpStack get a second set of predictions, from these 119 runs: section 19 of the
+specification and `data/p-315/`. No run of their campaigns exists at this time. The delays near the limits also moved in their
+lists, else the new limits would be outside the small steps. For E12, the sum of the two directions is now 642 ms: with 610 ms,
+all the uplinks would be in RX1. The published predictions stay as they are. A new experiment, E20, is E1 again near its two limits: the
+same computer with another `p`. The equation says that its limits move by 13.7 and 7.3 ms.
+
+## 2026-12-27: the time of the second server, campaign e0-tts
+
+[LAPTOP] `bench/run.sh campaign e0-tts`, commit `0418a16`: 6 runs of 55 uplinks with The Things Stack 3.37.0, at 0 and 100 ms, between
+17:20 and 17:35 UTC. Each run was good at the first attempt, and all the 330 uplinks got their order in RX1. The files are in
+`data/e0-tts/`.
+
+- **`p`**, without the first 5 uplinks of each run: 300 values from 404.4 to 505.9 ms, median 453.4 ms. The medians of the runs
+  go from 450.6 to 459.5 ms.
+- **The distribution is flat**, as the source code says (F26): the server looks at its timers each 100 ms. In five equal parts of
+  this range, there are 62, 61, 60, 62 and 55 values. The first trial on another computer had 408 to 509 ms.
+- **`e`** is 0.28 ms and **`k`** 0.18 ms, near the values of `e4`.
+
+So the predictions of E17 and E19 are ready: the sections 15 and 17 of the specification. The table of E18 (section 16) does not
+change: it comes from trial runs with the emulator, and `p` has the same range here.
+
+## 2026-12-27: the clock of the laptop, and a clone on a network share
+
+**The clock.** [LAPTOP] Between 15:40 and 16:23 UTC, the check of the clock refused each run. The clock ran 2.8 % too fast and
+jumped back by 0.5 to 1 s, each 32 s. All the distributions of WSL share one clock. A second distribution (Ubuntu 24.04) was
+running, and its service `systemd-timesyncd` set the clock to the time of the internet. WSL set it to the time of Windows, which
+was 0.42 s ahead. After the stop of this distribution, a test of 45 s found no jump and a speed error of 1 ppm. No stored run is
+concerned: the campaign measures these runs again.
+
+**The network share.** On a server of the school, `bench/second_machine.sh measure` stopped at its first capture: `tcpdump:
+Permission denied`. The home folder is on a network share, where root has no right to write, and `tcpdump` makes its file as
+root. With a clone on a local disk of the same server, the measurement started. The script now checks this before the build.
