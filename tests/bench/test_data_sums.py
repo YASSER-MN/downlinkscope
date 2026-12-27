@@ -84,6 +84,14 @@ class DataSums(unittest.TestCase):
             self.assertIn(text, output)
         self.program("--check")
 
+    def test_random_tests(self):
+        """A long test adds its lines to fuzz.csv."""
+        self.write("data/fuzz.csv", "one\n")
+        self.program()
+        self.write("data/fuzz.csv", "one\ntwo\n")
+        self.assertIn("changed: data/fuzz.csv", self.program())
+        self.program("--check")
+
     def test_new_predictions(self):
         """Of the two sets. Another file of the folder of the second set is a raw result, as everywhere."""
         for name in ("data/p-315/prediction-e5.csv", "data/p-315/other.csv"):

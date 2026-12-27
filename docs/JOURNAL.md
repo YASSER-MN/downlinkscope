@@ -741,3 +741,9 @@ clone. `bench/second_machine.sh check`: PASS (build, tests, then the predictions
   5 ms here.
 - The second method (`secondary.py`) cannot say more: no order had a time between 41.3 and 46.6 ms, and the gateway needs 42.6 ms. The
   program says this now. Before, it said "NOT confirmed" for such data.
+
+## 2026-12-27: two more hours of random inputs
+
+The two programs of `make fuzz` again, with the version that is on GitHub (`cba9219`), on another computer with another version of clang, 7000 s
+for each one. 12 248 728 inputs for the decoders and 14 133 557 for the linker and the report: no finding. With the hour of 26 December, this is
+51.7 million inputs. The numbers are in `data/fuzz.csv`.
