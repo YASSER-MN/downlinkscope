@@ -20,7 +20,7 @@ Academic project, course "Administration réseau", M2 GLIA, ISIMA
 | v0.2 | Test bench: network namespaces with `netem`, ChirpStack v4, provisioning | done |
 | J1 | First answers from ChirpStack in RX1 and RX2, reference captures | done |
 | J2 | Capture, decoding, linking, timing margin, CSV export, validation | done, see `docs/STATUS.md` |
-| J3 | Experiments with `tc netem` and report | in progress: E1 is measured (`data/e1/`), the other experiments follow |
+| J3 | Experiments with `tc netem` and report | in progress: E1 (`data/e1/`) and a part of E4 (`data/e4/`) are measured, the other experiments follow |
 
 ## Requirements
 

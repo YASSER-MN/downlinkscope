@@ -17,6 +17,8 @@ import sys
 
 import matplotlib
 
+from analyse import published
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
@@ -91,8 +93,13 @@ def percent_axis(ax, label=""):
     ax.set_ylabel(label)
 
 
+def prediction(data: pathlib.Path, name: str) -> pathlib.Path:
+    """The folder with the published prediction of this campaign: there are two sets (analyse.py)."""
+    return published(name, read(data / name / "runs.csv"), data)
+
+
 def curve(data: pathlib.Path, name: str, column: str) -> tuple[list[float], list[float]]:
-    rows = read(data / f"prediction-{name}.csv")
+    rows = read(prediction(data, name) / f"prediction-{name}.csv")
     return [float(row["delay_ms"]) for row in rows], [float(row[column]) for row in rows]
 
 
@@ -227,9 +234,9 @@ def load(data: pathlib.Path):
 
 
 def settings(data: pathlib.Path):
-    """E1, E9, E10, E13, E7 and E4: the measured limit for each setting."""
+    """E20 (or E1), E9, E10, E13, E7 and E4: the measured limit for each setting. E20 is E1 with the server of the others."""
     rows = [
-        ("e1", "Réglage par défaut"), ("e9", "Délai RX1 de 5 s,\ndans le capteur seulement"), ("e10", "Déduplication de 50 ms"),
+        ("e20" if (data / "e20" / "limits.csv").exists() else "e1", "Réglage par défaut"), ("e9", "Délai RX1 de 5 s,\ndans le capteur seulement"), ("e10", "Déduplication de 50 ms"),
         ("e13", "Pont sur la passerelle"), ("e7", "RX2 seulement"), ("e4", "Délai RX1 de 5 s, dans\nla région et le capteur"),
     ]  # fmt: skip
     rows = [row for row in rows if row[0] != "e13" or (data / "e13" / "limits.csv").exists()]  # E13 comes last
@@ -303,7 +310,8 @@ def causes(data: pathlib.Path):
 
 def gateways(data: pathlib.Path):
     """E11: the plane of the two delays. The slow gateway has the better signal. Zones: published model. Points: measurement."""
-    first, second = (float(row["predicted_ms"]) for row in read(data / "prediction-limits.csv") if row["experiment"] == "e1")
+    # The limits of E9 are those of E1, and the two sets of predictions have them.
+    first, second = (float(row["predicted_ms"]) for row in read(prediction(data, "e11") / "prediction-limits.csv") if row["experiment"] == "e9")
     one, three = 2 * first, 4 * second  # RX1: d1 + d2 < one. RX2: d1 + 3 d2 < three
     figure, ax = plt.subplots(figsize=(WIDTH, 4.3), layout="constrained")
     x = [value / 2 for value in range(0, 901)]

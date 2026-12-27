@@ -1,0 +1,3 @@
+experiment,window,predicted_ms,low_ms,high_ms,p_ms,per_ms
+e13,RX1,320.9,318.4,323.4,315.4,-0.50
+e13,in_time,820.7,818.2,823.2,315.4,-0.50

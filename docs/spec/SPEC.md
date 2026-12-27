@@ -100,7 +100,7 @@ about the emulator ELoRa 0.3.0 (commit f4c19837), on ns-3.49.
 | F23 | The Things Stack: the server knows the time of the gateway from the uplink: `tmst` = the time when the `PUSH_DATA` arrived. So its estimate is late by the delay `d` of the uplink. It is not corrected with the round trip | `scheduling/clock.go`, `Sync`, `FromServerTime`; `io/io.go`, `HandleUp` (the correction exists there, but only for the text of the metadata) |
 | F24 | The Things Stack: the server refuses a window if less than `RTT/2 + 32.5 ms` remains, with the 90th percentile of the last 20 round trips (before 5 round trips: 132.5 ms). RX1 first, then RX2, on one gateway. It sends one order, and it does not try again after a refusal | `scheduling/scheduler.go`, `ScheduleAt`; `io/io.go`, `ScheduleDown` |
 | F25 | The Things Stack: the right test with the estimate of F23 is `RTT + m`: one `d` for the late estimate, one `d` for the order. Until v3.8 the line was `np + QueueDelay`. A change of 4 August 2020 made it `np/2 + QueueDelay`, in all versions since v3.9.0 | `scheduling/scheduler.go`, commit dea69047; `CHANGELOG.md`, version 3.9.0 (6 August 2020), list "Fixed": "RTT usage for calculating downlink delta" |
-| F26 | The Things Stack: an order leaves the server 200 ms (deduplication) + 200 ms (`nsScheduleWindow`) after the first copy of the uplink, and then waits for the task queue. The queue is a blocking read of Redis, and an idle Redis (`hz` 10) looks at its timers each 100 ms. So `p` is not constant: 408 to 509 ms, equally distributed. One exception: until the first `TX_ACK` of a gateway, the server keeps each order and sends it 800 ms before its transmission | `networkserver/config.go`, `utils.go`, `downlink.go`; `pkg/redis/redis.go`, `dispatchTask`; `gatewayserver/io/udp/udp.go`, `receivedTxAck`; `udp/config.go`, `ScheduleLateTime`; `p`: observed on 25 December 2026 with this version, not on the bench |
+| F26 | The Things Stack: an order leaves the server 200 ms (deduplication) + 200 ms (`nsScheduleWindow`) after the first copy of the uplink, and then waits for the task queue. The queue is a blocking read of Redis, and an idle Redis (`hz` 10) looks at its timers each 100 ms. So `p` is not constant: 408 to 509 ms, equally distributed. One exception: until the first `TX_ACK` of a gateway, the server keeps each order and sends it 800 ms before its transmission | `networkserver/config.go`, `utils.go`, `downlink.go`; `pkg/redis/redis.go`, `dispatchTask`; `gatewayserver/io/udp/udp.go`, `receivedTxAck`; `udp/config.go`, `ScheduleLateTime`; `p`: observed on 25 December 2026 with this version on another computer. On the bench, 404 to 506 ms (`data/e0-tts`, 27 December) |
 | F27 | After each `PUSH_DATA`, the gateway waits for the `PUSH_ACK`, two times 50 ms at the most, before it reads its radio again. So with a round trip above 100 ms, its status has `ackr` = 0 %, although no datagram is lost. A frame that the radio receives during this wait goes to the server up to 100 ms later. Its orders then have a smaller margin than the capture shows, because the tool does not see this wait | `lora_pkt_fwd.c`, `thread_up`, lines 2013 and 2457 to 2485; the time: lines 81, 165 and 1997; `ackr`: lines 1760 to 1764 |
 | F28 | ELoRa has the queue of the old `packet_forwarder`: an order must arrive 32.5 ms before its transmission (30 + 1.5 + 1 ms), and not 42.5 ms. It reads its radio every 10 ms, and after each packet it waits for the `PUSH_ACK`, 2 x 50 ms at the most (as in F27). Its example puts 2 ms between the gateways and the outside, in each direction. So an order needs a margin of about 5 ms plus the wait of its uplink, and not 0 | `third-party/packet_forwarder/jitqueue.cc`, lines 35 to 39 and 162; `model/app/udp-forwarder.h`, lines 54 and 59, `udp-forwarder.cc`, `ThreadUp`; `examples/elora-tts-example.cc`, line 208 |
 | F29 | It asks The Things Stack for RX1 after 1 s, and for the plan `EU_863_870`, whose RX2 uses SF12. An ACK then needs 1.2 s on the radio, and 2.3 s if it contains the first MAC commands. During this time the gateway cannot send another answer, and the server sends no order for it | `helper/the-things-stack-helper.cc`, lines 302, 311 and 405 |
@@ -932,9 +932,67 @@ The program `bench/analyse.py` applies these rules. It is published with them.
 
 A setting that was wrong in a pilot and was corrected is named in the journal.
 
+## 15. Prediction of E17, published before its first run
+
+This section is on GitHub since 27 December 2026, before the first run of E17, and it does not change after that.
+
+E17 repeats E1 with another server, The Things Stack 3.37.0, with its default settings, except the RX1 delay: `R` = 1 s, as
+in E1. Its RX2 is at 869.525 MHz with SF9. This server measures the round trip of each gateway, and it chooses the window before it
+sends its only order (F24). So it is a second method for the same problem.
+
+`p`, `e` and `k` come from the campaign `e0-tts`: 6 runs at 0 and 100 ms, on 27 December 2026 (`data/e0-tts`). `p` is not constant (F26): it
+goes from 404 to 506 ms, median 453.4 ms. These are 300 values, without the first 5 uplinks of each run: the server uses the round trip only
+after 5 answers of a gateway. `e` is 0.28 ms and `k` is 0.18 ms. `m` is 42.5 ms, as in section 7.
+
+For each `p`, with `A = 2 d + e`:
+
+1. The server takes RX1 if `R - p >= A/2 + 32.5 ms`, else RX2 if `R + 1 s - p >= A/2 + 32.5 ms`, else it sends no order.
+2. The gateway accepts the order if `A + p + k + m < R` for RX1, or `< R + 1 s` for RX2. Else the uplink is `LOST`: the server does
+   not try again.
+
+The two tests are different: the server uses half of the round trip, and the gateway needs the complete one (F23, F25). Between the
+two, the server chooses RX1 and the gateway refuses the order.
+
+The rule comes from the source code. Trial runs with the complete server on another computer agreed with it, before this text.
+The numbers of the table come only from the rule and from the values of `e0-tts`: `data/prediction-e17.csv`.
+
+| Delay `d` | RX1 | RX2 | LOST | LOST, although RX2 was possible |
+|---|---|---|---|---|
+| 0 to 225 ms | 100 % | 0 % | 0 % | 0 % |
+| 250 ms | 53 % | 0 % | 47 % | 47 % |
+| 275 ms | 2 % | 0 % | 98 % | 98 % |
+| **300 to 450 ms** | **0 %** | **0 %** | **100 %** | **100 %** |
+| 475 ms | 0 % | 12 % | 88 % | 88 % |
+| 500 ms | 0 % | 37 % | 63 % | 63 % |
+| 525 ms | 0 % | 62 % | 38 % | 38 % |
+| 550 ms | 0 % | 87 % | 13 % | 13 % |
+| 575 to 725 ms | 0 % | 100 % | 0 % | 0 % |
+| 750 ms | 0 % | 53 % | 47 % | 0 % |
+| 775 ms | 0 % | 2 % | 98 % | 0 % |
+| 800 to 1000 ms | 0 % | 0 % | 100 % | 0 % |
+
+| Limit: the delay where the rate crosses 50 % | Predicted | Range of a campaign |
+|---|---|---|
+| End of RX1 | 251.8 ms | 247.1 to 255.7 ms |
+| Start of RX2 | 513.9 ms | 504.5 to 521.8 ms |
+| End of RX2 | 751.8 ms | 747.1 to 755.7 ms |
+
+What shows that the explanation is wrong: accepted orders between 300 and 450 ms, or an order for RX2 below 400 ms. With the
+test of version 3.8 (the complete round trip), the server would take RX2 from 257 ms, and from 300 to 700 ms no uplink would be
+lost.
+
+With `R` = 5 s, the value that this server asks for by default, the first zone ends at about 2252 ms. So this result is for
+`R` = 1 s, or for a delay above 2 s.
+
+### Rules of the comparison
+
+The five runs of a delay together are compared with the range of a campaign (`data/prediction-e17.csv`): 250 uplinks, 95 % of the
+cases. In each simulated campaign, all the values of `p` move together by a random value between -5 and +5 ms, because the bench is
+not equally fast on each day. For the limits: interpolation as in section 7, rule 1, and the range of the table above.
+
 ## 16. Prediction of E18, published before its first run
 
-This section is on GitHub since DATE, before the first run of E18, and it does not change after that.
+This section is on GitHub since 27 December 2026, before the first run of E18, and it does not change after that.
 
 E18 takes gateways and devices of another team: ELoRa 0.3.0, an emulator on the simulator ns-3. It is
 not modified. Its example for The Things Stack has one gateway, a simulated radio channel, and realistic
@@ -951,7 +1009,7 @@ computer.
 | Delay `d` | RX1 | RX2 | LOST | NO_ORDER | Reason |
 |---|---|---|---|---|---|
 | 0 ms | 95 % or more | 5 % or less | 0 % | 2 % or less | RX2 only if two uplinks end at almost the same time: the gateway has one transmitter |
-| 250 ms | 30 to 90 % | 10 % or less | 10 to 70 % | 5 % or less | the end of RX1 (E17: 249 ms). A small change of `p` changes this rate |
+| 250 ms | 30 to 90 % | 10 % or less | 10 to 70 % | 5 % or less | the end of RX1 (E17: 252 ms). A small change of `p` changes this rate |
 | 350 ms | 0 % | 20 % or less | 75 % or more | 10 % or less | the zone of E17: the server chooses RX1, and RX2 was possible |
 | 600 ms | 0 % | 40 to 85 % | 15 % or less | the rest | RX2, but its answers use SF12, and each one occupies the radio for 1.2 to 2.3 s. The first uplinks are lost, because the server does not know the round trip yet |
 
@@ -975,7 +1033,7 @@ margin minus its wait is above 10 ms.
 
 ## 17. Prediction of E19, published before its first run
 
-This section is on GitHub since DATE, before the first run of E19, and it does not change after that.
+This section is on GitHub since 27 December 2026, before the first run of E19, and it does not change after that.
 
 E17 shows a loss, and F25 gives its cause: the scheduler counts one half of the round trip. E19 changes
 this cause and nothing else. The server is the one of E17, with `np` in the place of `np/2` at two places
@@ -986,19 +1044,18 @@ With `A = 2 d + e`, the server then takes RX1 if `R - p >= A + 32.5 ms`, else RX
 `R + 1 s - p >= A + 32.5 ms`, else it sends no order. The test of the gateway does not change.
 
 The rule comes from the source code. Trial runs with the complete server on another computer agreed with
-it, before this text. The numbers of the table come only from the rule and from the values of `p` of
-`e0-tts`: `data/prediction-e19.csv`. The line of 250 ms gets its numbers after `e0-tts`, before the date
-above.
+it, before this text. The numbers of the table come only from the rule and from the values of
+`e0-tts` (section 15): `data/prediction-e19.csv`.
 
 | Delay `d` | RX1 | RX2 | LOST | LOST in E17 |
 |---|---|---|---|---|
 | 200 ms | 100 % | 0 % | 0 % | 0 % |
-| 250 ms | after `e0-tts` | after `e0-tts` | after `e0-tts` | after `e0-tts` |
+| 250 ms | 53 % (45 to 62) | 37 % (28 to 46) | 9 % (6 to 15) | 47 % |
 | 300 to 700 ms | 0 % | 100 % | 0 % | 100 % from 300 to 450 ms |
 
 Near 250 ms some uplinks are still lost: the server counts the lead time of the old gateway (32.5 ms), and
-the gateway of the bench needs 42.5 ms. The change has a cost: the server uses RX2 from about 254 ms, and
-not from about 509 ms, and an answer in RX2 occupies the radio longer. The first uplinks of a gateway are
+the gateway of the bench needs 42.5 ms. The change has a cost: the server uses RX2 from about 257 ms, and
+not from about 514 ms, and an answer in RX2 occupies the radio longer. The first uplinks of a gateway are
 still lost on a slow link, because the server does not know the round trip yet (F24).
 
 What shows that the explanation of E17 is wrong: a lost uplink between 300 and 700 ms, after the first 5
@@ -1025,3 +1082,120 @@ larger than for E1, because there are fewer runs: in 6000 simulated campaigns wi
 differences were below 3.2 ms and 1.6 ms.
 
 `bench/second_machine.py` writes the table of the two machines: `data/e6/limits.csv`.
+
+## 19. The predictions again for a faster server, published before the first run of E5, E7, E9 to E15 and E20
+
+This section is on GitHub since 27 December 2026, before the first run of these experiments, and it does not change after that.
+The predictions of the sections 7 and 14 stay, and their files too.
+
+Since 26 December, the server of the bench is faster: `p` was 341.6 ms in `e0` and 341.5 ms in `e1` (24 and 25 December),
+and it is 315.4 ms in `e4` (26 and 27 December). The cause is not known (`docs/JOURNAL.md`). In the first 119 runs of `e4`,
+the limit is 15 ms above its prediction, but only 2 ms from the equation of section 2 with the new `p`. So the equation does
+not change here, only its values: with the old ones, the other predictions would be wrong for the same reason.
+
+### Measured values
+
+The source is the first 119 runs of `e4`: those that started before 27 December 2026, 06:00 UTC.
+
+| Value | Now | In section 7 |
+|---|---|---|
+| `p` | median 315.4 ms, 5 %: 312.9 ms, 95 %: 319.5 ms (5950 uplinks) | median 341.6 ms, 319.2 and 358.4 ms |
+| `p`, median of one run | 314.2 to 316.1 ms | 327.7 to 355.3 ms |
+| `e` | 0.20 ms | 0.80 ms |
+| `k` | 0.14 ms | 0.70 ms |
+| `p2` | 0.38 ms (473 orders for RX2) | 1.60 ms |
+| `m` | 42.5 ms | 42.5 ms |
+
+### Limits
+
+| Experiment | Window | Limit for `d` | Interval | Sections 7 and 14 |
+|---|---|---|---|---|
+| E20: E1 again | RX1 | 320.9 ms | 318.4 to 323.4 ms | 307.2 ms |
+| | RX1 or RX2 | 410.3 ms | 408.8 to 411.8 ms | 403.0 ms |
+| E5: `m` = 32.5 ms | RX1 | 325.9 ms | 323.4 to 328.4 ms | 312.2 ms |
+| | RX1 or RX2 | 412.8 ms | 411.3 to 414.3 ms | 405.5 ms |
+| E7: only RX2 | RX2 | 820.9 ms | 818.4 to 823.4 ms | 807.2 ms |
+| E9: `R` = 5 s only in the devices | RX1 | 320.9 ms | 318.4 to 323.4 ms | 307.2 ms |
+| | RX1 or RX2 | 410.3 ms | 408.8 to 411.8 ms | 403.0 ms |
+| E10: `deduplication_delay` = 50 ms | RX1 | 395.9 ms | 393.4 to 398.4 ms | 382.2 ms |
+| | RX1 or RX2 | 447.8 ms | 446.3 to 449.3 ms | 440.5 ms |
+| E13: the bridge on the gateway | RX1 or RX2 | 820.7 ms | 818.2 to 823.2 ms | 806.4 ms |
+
+In section 7, the interval is the lowest and the highest limit of one run. Now the runs are so equal that this interval would
+be smaller than the distance between two delays. So it is never smaller than the tolerance of rule 2: 2.5 ms, or 1.5 ms, on each side.
+
+`data/p-315/` has the rate of each class for each delay, in the same files as `data/`.
+
+### E1 again (E20)
+
+E20 is new. It has the settings of E1, and only the delays near its two limits: from 312 to 328 ms and from 404 to 416 ms, in
+steps of 2 ms, 5 runs of 50 uplinks for each delay. Only the server is faster. There are two reasons:
+
+- It is a direct test of the equation: the same experiment, on the same computer, with another `p`. The equation says that the limit of RX1
+  moves by 13.7 ms, and the limit of RX1 or RX2 by 7.3 ms. The measured limits of E1 are 307.6 and 402.8 ms.
+- The report compares the limits of all the settings with those of the default one. This is correct only with the same `p`.
+
+### Two gateways (E11)
+
+| `d1` ; `d2` | RX1 | RX2 | LOST |
+|---|---|---|---|
+| 50 ; 150, 50 ; 240 and 50 ; 260 | 100.0 % | 0.0 % | 0.0 % |
+| 250 ; 350 | 99.9 % (98 to 100) | 0.1 % (0 to 2) | 0.0 % |
+| 250 ; 380 | 99.0 % (90 to 100) | 1.0 % (0 to 10) | 0.0 % |
+| 250 ; 440 | 0.0 % | 100.0 % (98 to 100) | 0.0 % (0 to 2) |
+| **250 ; 460** | **100.0 %** | 0.0 % | 0.0 % |
+| 290 ; 330 | 99.7 % (96 to 100) | 0.3 % (0 to 4) | 0.0 % |
+| 290 ; 400 | 0.0 % | 100.0 % | 0.0 % |
+| 290 ; 430 | 0.0 % | 99.9 % (98 to 100) | 0.1 % (0 to 2) |
+| 290 ; 440 | 0.0 % | 99.8 % (96 to 100) | 0.2 % (0 to 4) |
+| **290 ; 455 and 290 ; 480** | 0.0 % | 0.0 % | **100.0 %** |
+| **290 ; 500** | **99.9 %** (98 to 100) | 0.1 % (0 to 2) | 0.0 % |
+| 290 alone | 99.9 % (98 to 100) | 0.1 % (0 to 2) | 0.0 % |
+| 290 ; 470, equal signal: one of the two at random | 50.0 % (44 to 56) | 0.0 % (0 to 0.4) | 50.0 % (44 to 56) |
+| 290 ; 470, equal signal, priority 100 for the fast one and 1 for the slow one | 98.9 % (98 to 100) | 0.1 % (0 to 0.8) | 1.0 % (0 to 2) |
+
+The three results in bold are the same as in section 14: the second gateway removes all the answers, and a slower link repairs
+the network. The settings do not change.
+
+### Two directions (E12)
+
+The sum of the two directions must be near the limit of RX1, so it is now 642 ms: to the server and back 100 ; 542, 321 ; 321 and
+542 ; 100. Each one gives 44.2 % in RX1 (28 to 76) and 55.8 % in RX2 (24 to 72). The option `-d` gives the same round trip
+for the three settings, 642.2 ms.
+
+### The bridge on the gateway (E13)
+
+At 300 ms: 99.9 % in RX1 (98 to 100). At 400 and 600 ms: 100.0 % in RX2. At 780 ms: 100.0 % in RX2 (98 to 100).
+
+### Random delay (E14)
+
+| Setting | RX1 | RX2 | LOST |
+|---|---|---|---|
+| 300 ms, 40 ms | 76.7 % (72 to 82) | 23.3 % (18 to 28) | 0.0 % |
+| 343 ms, 40 ms | 21.6 % (16 to 27) | 78.4 % (73 to 84) | 0.0 % (0 to 0.4) |
+| 400 ms, 40 ms | 0.3 % (0 to 1.2) | 69.2 % (64 to 75) | 30.5 % (25 to 36) |
+| 343 ms, constant | 0.0 % | 100.0 % | 0.0 % |
+
+### A gateway that does not receive while it transmits (E15)
+
+| RX2 | Devices | `d` | Not received | Accepted | Transmitted |
+|---|---|---|---|---|---|
+| SF12 | 10 | 100 ms | 6.4 % (5 to 8) | 93.2 % (91 to 95) | 92.4 % (90 to 94) |
+| SF12 | 10 | 380 ms | 28.5 % (26 to 31) | 67.0 % (64 to 70) | 48.1 % (46 to 50) |
+| SF12 | 50 | 100 ms | 37.1 % (36 to 39) | 56.6 % (55 to 58) | 49.8 % (48 to 52) |
+| SF12 | 50 | 380 ms | 52.5 % (51 to 54) | 36.1 % (35 to 37) | 17.3 % (17 to 18) |
+| SF9 | 10 | 100 ms | 4.7 % (3 to 6) | 95.2 % (94 to 97) | 95.2 % (94 to 97) |
+| SF9 | 10 | 380 ms | 8.1 % (6 to 10) | 86.4 % (84 to 89) | 84.3 % (82 to 87) |
+| SF9 | 50 | 100 ms | 22.6 % (22 to 24) | 74.9 % (74 to 76) | 74.9 % (74 to 76) |
+| SF9 | 50 | 380 ms | 26.2 % (25 to 28) | 56.8 % (56 to 58) | 51.8 % (51 to 53) |
+
+### Rules of the comparison
+
+- A campaign is compared with the set whose `p` is nearer to its own median `p`, without the change of E9 and E10: 341.6 ms or
+  315.4 ms. `bench/analyse.py` chooses it, and the report gives the two sets.
+- The other rules are those of the sections 7 and 14. For rule 6, the range is the one of the 119 runs.
+- The delays near the limits moved in the lists of E5, E7, E9, E10 and E13 (`bench/campaigns/`). They contain the limits of
+  the two sets. A delay that the chosen set does not have gets no prediction for its rate, but it counts for the limit.
+- E20 is only in this set.
+- E2, E3, E8 and E16 keep their predictions: their delays are not near a limit, for both values of `p`. E1 and E4 started
+  before this section. E17 to E19 have another server.

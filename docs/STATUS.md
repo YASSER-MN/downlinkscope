@@ -1,6 +1,6 @@
 # Project status
 
-Last update: 26 December 2026.
+Last update: 27 December 2026.
 
 ## State
 
@@ -27,12 +27,15 @@ Last update: 26 December 2026.
 | Campaigns (`bench/campaign.sh`), campaign e0 | done, run on the laptop | `data/e0/`, `docs/JOURNAL.md`: 60 runs, 3000 uplinks. No visible effect of the delay on `p`. `p` changes with the time: 7.1 ms between the first and the last 20 runs, cause not known |
 | CSV files of the reference captures from a second implementation (D8) | done | `tests/golden/check.sh` compares the tool with `tests/golden/linker.py`: 10 captures, 3000 uplinks, equal |
 | Validation of `p` with the log of the server (`bench/steps.py --compare`) | done, from stored data | `docs/JOURNAL.md`: 3000 uplinks of `data/e0`, correlation 0.977 |
-| Cause of the change of `p` (`bench/run.sh server-load`) | open | `data/server-load/`, `docs/JOURNAL.md`: a busy disk makes `p` 3.4 ms smaller, which does not explain the 26 ms. Not measured on a quiet computer yet |
+| Cause of the change of `p` (`bench/run.sh server-load`) | open, but it is not the load | `data/server-load/`, `docs/JOURNAL.md`, entry 2026-12-27: `p` is 26 ms shorter since 26 December, also on a quiet computer. Each step of the server is faster |
 | Lists of the campaigns, and the settings of the server as parameters of a run | done, run on the laptop | `bench/campaigns/`, `bench/settings.py`: one short run for each setting, and a run with a wrong setting is refused |
 | Experiment E1 | done, the prediction was right | `data/e1/`, `docs/JOURNAL.md`: 230 runs, limits 307.6 ms (predicted 307.2) and 402.8 ms (predicted 403.0) |
+| Experiment E4 | in progress: 119 of 170 runs. The prediction is wrong by 15 ms, and the equation with the new `p` is right | `data/e4/`, `docs/JOURNAL.md`: limit 2322.1 ms, predicted 2307.2 ms, equation 2320.3 ms |
+| Second set of predictions, for the faster server | done, published before the first run of E5, E7, E9 to E15 and E20 | `docs/spec/SPEC.md`, section 19, `data/p-315/`. `make predictions` makes the files again from the first 119 runs of `data/e4` |
+| Second server (The Things Stack), its time `p` and the predictions of E17 to E19 | done, published before their first run | `data/e0-tts/`: 6 runs. `docs/spec/SPEC.md`, sections 15 to 17, `data/prediction-e17.csv`, `-e19.csv` and `-limits-3.csv` |
 | Causes of the losses, and the time that the gateway needs, from the data of E1 | done | `data/e1/causes.csv`, `data/e1/secondary.csv` (43.37 and 43.21 ms, equation 43.20 ms), `docs/JOURNAL.md` |
 | Figures of the report (`make reproduce`) | the figure of the causes is made, the others need their experiments | `figures/` |
-| Other experiments and report | not started | |
+| Other experiments and report | in progress | |
 
 ## Milestone J2: reached on 25 December 2026
 
@@ -45,7 +48,7 @@ J2: `downlinkscope` measures the margin and the class of each uplink.
 | 3. A stop signal loses no packet | `make test`, line `live:`. On the bench: `data/live/d306-l0.live.last.txt` |
 | 4. The classes are equal to the log of the simulated gateway for 4 delays, with 200 uplinks or more for each one (V1) | `data/validation/validation.csv`: 5 delays without loss, 200 uplinks each, 0 differences. The original queue of Semtech decides. `bench/run.sh compare data/validation` repeats it without a bench |
 
-Next: experiment E4 (`R` = 5 s), then the others.
+Next: the other experiments.
 
 The requirements are in `docs/spec/SPEC.md`.
 

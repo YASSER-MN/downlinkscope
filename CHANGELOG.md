@@ -34,9 +34,11 @@ the experiments.
   `make reproduce`, which makes the analysis and the figures again from the stored data.
 - A diagnosis of the link to the server (`bench/diagnose.py`).
 - Checksums of all the stored results (`make check-data`), and a description of each file in `data/README.md`.
-- The Things Stack 3.37.0 as a second server. It is not used on the bench yet.
+- The Things Stack 3.37.0 as a second server. Its first runs give the predictions of the experiments E17 and E19.
 - The same server with one line changed (`bench/tts.sh up-full-rtt`), for a comparison. It is not used yet.
 - The emulator ELoRa as a second gateway, behind a slow link (`bench/elora.sh`). It is not used yet.
+- A second set of predictions for a faster server (`data/p-315/`). The analysis compares each campaign with the set whose
+  server time is nearer to its own.
 - Correction: on a computer in French, or in another language with a decimal comma, `bench/run.sh` calculated wrong
   times, and the captures were too short. The language of the computer has no effect on the scripts now.
 
@@ -44,3 +46,5 @@ the experiments.
 
 - Experiment E1: 230 runs. The limits for the delay are 307.6 ms for RX1 (predicted 307.2 ms) and
   402.8 ms for RX2 (predicted 403.0 ms).
+- Experiment E4 (`R` = 5 s), the first 119 of its 170 runs: the limit is 2322.1 ms, 14.9 ms above its prediction, because the
+  server is faster than before. The equation with the new time of the server gives 2320.3 ms.

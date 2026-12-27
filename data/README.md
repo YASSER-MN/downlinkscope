@@ -12,6 +12,7 @@ measurement. `bench/README.md` explains the bench, and `docs/spec/SPEC.md` the e
 | `e0-tts/` | time `p` of the second server, The Things Stack: 6 runs of 55 uplinks at 0 and 100 ms. The source of the predictions of E17 and E19 | 27 December 2026 |
 | `e1/` | experiment E1, the delay from 0 to 1000 ms: 230 runs of 50 uplinks | 25 December 2026 |
 | `e4/` | experiment E4, `R` = 5 s: the first 119 of its 170 runs. The source of the second set of predictions | 26 and 27 December 2026 |
+| `p-315/` | the second set of predictions, for a faster server: `p` = 315.4 ms (specification, section 19) | calculated |
 | `validation/` | the tool against the log of the gateway and the events of ChirpStack: 7 runs of 200 uplinks, with the captures | 25 December 2026 |
 | `live/` | the tool captures itself, 100 uplinks at 306 ms | 25 December 2026 |
 | `server-time/` | six runs with other gaps between the uplinks: does `p` change? | 24 December 2026 |
@@ -25,7 +26,7 @@ The other experiments get their folder after their measurement, with the same fi
 
 | File | Content | Made by |
 |---|---|---|
-| `prediction-*.csv` | the predictions. Each one is published before the first run of its experiment | `bench/predict.sh` |
+| `prediction-*.csv`, `p-315/prediction-*.csv` | the two sets of predictions. Each one is published before the first run of its experiment | `bench/predict.sh` |
 | `NAME/runs.csv` | one line for each run, see below | `bench/campaign.py` |
 | `NAME/runs/RUN.tool.csv` | output of `downlinkscope` for the capture, one line for each uplink (specification, section 10) | the tool |
 | `NAME/runs/RUN.gateway.csv` | log of the simulated gateway, one line for each uplink | `bench/refsim.py` |

@@ -1,0 +1,4 @@
+experiment,window,predicted_ms,low_ms,high_ms,p_ms,per_ms
+e17,RX1_end,251.8,247.1,255.7,453.4,-0.50
+e17,RX2_start,513.9,504.5,521.8,453.4,-1.00
+e17,RX2_end,751.8,747.1,755.7,453.4,-0.50

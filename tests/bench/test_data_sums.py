@@ -84,6 +84,18 @@ class DataSums(unittest.TestCase):
             self.assertIn(text, output)
         self.program("--check")
 
+    def test_new_predictions(self):
+        """Of the two sets. Another file of the folder of the second set is a raw result, as everywhere."""
+        for name in ("data/p-315/prediction-e5.csv", "data/p-315/other.csv"):
+            self.write(name, "one")
+        self.program()
+        for name in ("data/prediction-e1.csv", "data/p-315/prediction-e5.csv"):
+            self.write(name, "two")
+        self.assertIn("changed: data/p-315/prediction-e5.csv", self.program())
+        self.program("--check")
+        self.write("data/p-315/other.csv", "two")
+        self.assertIn("changed: data/p-315/other.csv", self.program(code=1))
+
     def test_raw_result_that_changes(self):
         """The file of the checksums does not hide it: the program writes nothing."""
         before = self.sums.read_bytes()

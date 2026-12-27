@@ -21,7 +21,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SUMS = "data/SHA256SUMS"
-TABLE = re.compile(r"data/(prediction-[^/]*\.csv|[^/]+/(runs|points|limits|causes|secondary)\.csv|([^/]+/)?README\.md)")
+TABLE = re.compile(r"data/((p-\d+/)?prediction-[^/]*\.csv|[^/]+/(runs|points|limits|causes|secondary)\.csv|([^/]+/)?README\.md)")
 LINE = re.compile(r"([0-9a-f]{64})  (data/.+)")
 
 

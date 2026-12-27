@@ -178,6 +178,10 @@ start them while this section has the word DATE and not the date of its publicat
 The same rule is for `e17`, `e18` and `e19` with the sections 15, 16 and 17. The source of the predictions of `e17` and
 `e19` is `data/e0-tts`.
 
+Since 26 December the server is faster, so `e5`, `e7` and `e9` to `e15` have a second set of predictions in `data/p-315/`, from the
+first 119 runs of `e4` (specification, section 19). `campaign.py` waits for the date of this section too. `analyse.py` compares a campaign
+with the set whose `p` is nearer to its own. `e20` is `e1` again, near its two limits, with the faster server.
+
 ```sh
 make reproduce          # predictions, analysis of each folder of data/, figures in figures/
 make predictions        # makes data/prediction-*.csv again. Expected: 'git diff data' shows nothing
@@ -414,6 +418,8 @@ Rules for a measurement on a laptop:
 
 - disconnect the VPN: its routes can contain the network `10.10.0.0/16`;
 - stop Docker Desktop: it uses memory and processor time;
+- stop the other distributions of WSL (`wsl --list --running`, then `wsl --terminate NAME`). All of them share one clock, and a time
+  service in one of them moves it for all: the check of the clock then refuses the runs;
 - connect the power supply and disable the sleep mode.
 
 `sudo bench/engine.sh remove` deletes the engine and its data.

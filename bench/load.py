@@ -40,7 +40,7 @@ import statistics
 import sys
 
 from airtime import lora_airtime_us
-from model import Measured, one_value
+from model import measured_runs, one_value
 from semtech_queue import LOOK_PERIOD_US, SemtechQueue
 
 US_PER_S = 10**6
@@ -202,6 +202,7 @@ def line(setting: Setting, times: Times, runs: int) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Simulated acknowledgements for several devices")
     parser.add_argument("folders", nargs="+", type=pathlib.Path, metavar="FOLDER")
+    parser.add_argument("--until", default="", metavar="DATE", help="only the runs that started before this moment, as in model.py")
     parser.add_argument("--p2", metavar="MS", help="use this value of p2, and not the median")
     parser.add_argument("--runs", type=int, default=40, help="simulated runs of each setting, 2 or more (default: 40)")
     choice = parser.add_mutually_exclusive_group()
@@ -216,10 +217,7 @@ def main() -> int:
     with open(os.devnull, "w", encoding="ascii") as nothing:
         os.dup2(nothing.fileno(), sys.stdout.fileno())
     try:
-        measured = Measured()
-        for folder in args.folders:
-            for path in sorted(folder.glob("*.json")):
-                measured.add(path)
+        measured = measured_runs(args.folders, args.until)
         times = Times(
             p=[p for run in measured.p for p in run],
             e=one_value("e", None, measured.e),

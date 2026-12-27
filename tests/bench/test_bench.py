@@ -626,9 +626,9 @@ class Plan(unittest.TestCase):
             runs = plan.plan(plan.CAMPAIGNS[name])
             return len(runs), {tuple(run[column] for column in columns) for run in runs}
 
-        self.assertEqual(values("e12", "delay_ms", "delay_down_ms"), (15, {(100, 510), (305, 305), (510, 100)}))
-        delays = (0, 200, 300, 400, 600, 780, *range(792, 821, 4))
-        self.assertEqual(values("e13", "delay_ms", "bridge"), (70, {(delay, "gateway") for delay in delays}))
+        self.assertEqual(values("e12", "delay_ms", "delay_down_ms"), (15, {(100, 542), (321, 321), (542, 100)}))
+        delays = (0, 200, 300, 400, 600, 780, *range(802, 830, 3))
+        self.assertEqual(values("e13", "delay_ms", "bridge"), (80, {(delay, "gateway") for delay in delays}))
         self.assertEqual(values("e14", "delay_ms", "jitter_ms"), (20, {(300, 40), (343, 40), (400, 40), (343, "")}))
         four = {(devices, delay, factor, 1, 1, 300, 0) for devices in (10, 50) for delay in (100, 380) for factor in (12, 9)}
         self.assertEqual(values("e15", "devices", "delay_ms", "rx2_sf", "half_duplex", "stat", "duration_s", "gap_s"), (40, four))
@@ -686,10 +686,11 @@ class Trial(unittest.TestCase):
         "e2": {"d100-l5-R1-n8-01"}, "e8": {"d100-l0-R1-n10-w1-t60-01"},
         "e11": {f"d{first}-l0-R1-n8-g{second}-01" for first, second in (
             (50, "150-em1x8"), (250, "460-em1x8"), (290, "400-em1x8"), (290, "500-em1x8"), (290, "470"), (290, "470-v100x1"))},
-        "e12": {"d100-l0-R1-n8-b510-01", "d510-l0-R1-n8-b100-01"}, "e13": {"d600-l0-R1-n8-igateway-01"},
+        "e13": {"d600-l0-R1-n8-igateway-01"},
         "e14": {"d400-l0-R1-n8-j40-01"}, "e15": {"d380-l0-R1-n50-t60-h1-c1-01", "d100-l0-R1-n50-s9-t60-h1-c1-01"},
         "e16": {"d100-l0-R1-n8-a1-o3-f1-01", "d500-l0-R1-n8-a1-o3-f1-01"},
-        "": {"d100-l0-R1-n8-a1-o3-01"},  # repeated frames without the check of the counter: only in the trial
+        # Repeated frames without the check of the counter: only in the trial. And two settings of e12, which had another sum then.
+        "": {"d100-l0-R1-n8-a1-o3-01", "d100-l0-R1-n8-b510-01", "d510-l0-R1-n8-b100-01"},
     }  # fmt: skip
 
     def setUp(self):
@@ -710,7 +711,7 @@ class Trial(unittest.TestCase):
         target = self.root / "target"
         names = trial.sort_runs(target, [self.root / "pilot2", self.root / "pilot6"], ROOT / "data")
         self.assertEqual({name: set(runs) for name, runs in names.items()}, self.EXPECTED)
-        self.assertEqual({path.name for path in target.iterdir() if path.is_dir()}, set(self.EXPECTED) - {""})
+        self.assertEqual({path.name for path in target.iterdir() if path.is_dir()}, set(self.EXPECTED) - {""} | {"p-315"})
         for name in set(self.EXPECTED) - {""}:
             rows = validate.read_csv(target / name / "runs.csv")
             self.assertEqual({row["run"] for row in rows}, self.EXPECTED[name])
@@ -718,6 +719,7 @@ class Trial(unittest.TestCase):
             files = {path.name for path in (target / name / "runs").iterdir()}
             self.assertEqual(files, {run + ending for run in self.EXPECTED[name] for ending in trial.FILES})
         self.assertTrue((target / "prediction-e11.csv").exists())
+        self.assertTrue((target / "p-315/prediction-e11.csv").exists())
 
     def test_refused(self):
         with self.assertRaises(ValueError):  # the same trial two times
@@ -839,32 +841,38 @@ class Checks(unittest.TestCase):
 
 class Publication(unittest.TestCase):
     """The predictions of e11 to e16 are on GitHub before the first run. Until then, section 14 has the word DATE.
-    For e17, it is section 15, and for e18 and e19 the sections 16 and 17."""
+    For e17, it is section 15, and for e18 and e19 the sections 16 and 17. Section 19 has the second set, for a faster
+    server: e5, e7, e9 to e15 and e20 wait for it."""
 
     SPECIFICATION = ROOT / "docs/spec/SPEC.md"
     NAMES = ("e11", "e12", "e13", "e14", "e15", "e16")
+    FASTER = ("e5", "e7", "e9", "e10", "e11", "e12", "e13", "e14", "e15", "e20")
 
     def test_no_run_before_the_publication(self):
-        for name in (*self.NAMES, "e17", "e18", "e19"):
+        for name in campaign.SECTIONS:
             if campaign.waits_for_publication(name, self.SPECIFICATION):
                 self.assertFalse((ROOT / "data" / name).exists(), f"data/{name}, and its section has no date")
 
     def test_which_campaigns_wait(self):
-        text = "## 13. DATE\n## 14. Predictions\non GitHub since {}, before\n## 15. Other\nDATE\n"
+        text = "## 13. DATE\n## 14. Predictions\non GitHub since {}, before\n## 15. Other\nDATE\n## 19. Again\nsince {}\n"
         path = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())) / "SPEC.md"
         no_section = "## 13. Several gateways\n"
-        for content, waits in ((text.format("DATE"), True), (text.format("28 December 2026"), False), (no_section, True)):
+        for content, first, again in (
+            (text.format("DATE", "DATE"), 14, 19), (text.format("28 December 2026", "DATE"), 0, 19),
+            (text.format("28 December 2026", "28 December 2026"), 0, 0), (no_section, 14, 19),
+        ):  # fmt: skip
             path.write_text(content, encoding="utf-8")
-            for name in self.NAMES:
-                self.assertEqual(campaign.waits_for_publication(name, path), waits)
+            for name in {*self.NAMES, *self.FASTER}:
+                waits = (first if name in self.NAMES else 0) or (again if name in self.FASTER else 0)
+                self.assertEqual(campaign.waits_for_publication(name, path), waits, (name, content))
         for content, waits in (("## 14. A\nDATE\n## 15. B\nsince 28 December\n", False), ("## 14. A\n## 15. B\nsince DATE\n", True), ("## 14. A\n", True)):
             path.write_text(content, encoding="utf-8")
-            self.assertEqual(campaign.waits_for_publication("e17", path), waits)
+            self.assertEqual(bool(campaign.waits_for_publication("e17", path)), waits)
             for name, number in (("e18", "16."), ("e19", "17.")):
                 path.write_text(content.replace("15.", number), encoding="utf-8")
-                self.assertEqual(campaign.waits_for_publication(name, path), waits)
+                self.assertEqual(bool(campaign.waits_for_publication(name, path)), waits)
         path.unlink()  # the other campaigns do not read it
-        for name in ("e1", "e4", "e10", "pilot2", "trial", "e0-tts", "pilot3", "pilot4", "pilot5", "pilot6"):
+        for name in ("e1", "e2", "e3", "e4", "e8", "pilot2", "trial", "e0-tts", "pilot3", "pilot4", "pilot5", "pilot6"):
             self.assertFalse(campaign.waits_for_publication(name, path))
 
     def test_section_14_is_there(self):
@@ -878,7 +886,7 @@ class Publication(unittest.TestCase):
         """Before it asks the server something, and before it makes a folder."""
         server = unittest.mock.Mock(side_effect=AssertionError("the campaign started"))
         with (
-            unittest.mock.patch.object(campaign, "waits_for_publication", return_value=True),
+            unittest.mock.patch.object(campaign, "waits_for_publication", return_value=14),
             unittest.mock.patch.object(campaign.settings, "Server", server),
             unittest.mock.patch.object(sys, "argv", ["campaign.py", "e11", "1"]),
             contextlib.redirect_stderr(io.StringIO()) as output,

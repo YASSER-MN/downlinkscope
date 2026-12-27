@@ -13,8 +13,8 @@ Before a run, settings.py gives the server the settings of the list. At the end 
 its default settings again, also if the campaign is stopped or if its terminal closes. A run is
 finished when its line is in runs.csv, and it is not measured again. The folder of an attempt
 that failed or that was stopped is moved, never deleted.
-The campaigns e11 to e17 do not start before the publication of their predictions: section 14 of
-docs/spec/SPEC.md, or section 15 for e17, has the word DATE until then.
+A campaign does not start before the publication of its predictions: until then, its section of
+docs/spec/SPEC.md has the word DATE (SECTIONS).
 Exit code: 0 all the asked runs are finished, 1 a run failed 3 times, 2 an error. If 3
 runs one after the other failed 3 times, the campaign stops.
 """
@@ -298,18 +298,25 @@ class Campaign:
         return failed
 
 
-# The section of the specification with the prediction of a campaign, for those that wait for its publication.
-SECTIONS = dict.fromkeys(("e11", "e12", "e13", "e14", "e15", "e16"), 14) | {"e17": 15, "e18": 16, "e19": 17}
+# The sections of the specification with the prediction of a campaign, for those that wait for its publication.
+# Section 19 has the second set, for the faster server.
+SECTIONS = {
+    **dict.fromkeys(("e5", "e7", "e9", "e10", "e20"), (19,)), **dict.fromkeys(("e11", "e12", "e13", "e14", "e15"), (14, 19)),
+    "e16": (14,), "e17": (15,), "e18": (16,), "e19": (17,),
+}  # fmt: skip
 
 
-def waits_for_publication(name: str, specification: pathlib.Path) -> bool:
-    """True for e11 to e19 if the section is missing, or has the word DATE in the place of its date. For the other
-    campaigns, the file is not read."""
+def waits_for_publication(name: str, specification: pathlib.Path) -> int:
+    """The number of a section that is missing, or that has the word DATE in the place of its date. 0: all are published. For
+    the campaigns without a section, the file is not read."""
     if name not in SECTIONS:
-        return False
+        return 0
     text = specification.read_text(encoding="utf-8")
-    section = re.search(rf"^## {SECTIONS[name]}\. .*?(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
-    return section is None or re.search(r"\bDATE\b", section[0]) is not None
+    for number in SECTIONS[name]:
+        section = re.search(rf"^## {number}\. .*?(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+        if section is None or re.search(r"\bDATE\b", section[0]):
+            return number
+    return 0
 
 
 def stop(number: int, _: object) -> None:
@@ -325,9 +332,8 @@ def main() -> int:
         runs = [complete(run) for run in read_csv(ROOT / "bench/campaigns" / f"{args.name}.csv")]
         if not runs or list(runs[0]) != PLAN_FIELDS or len({run["run"] for run in runs}) != len(runs):
             raise ValueError("wrong list of runs")
-        if waits_for_publication(args.name, ROOT / "docs/spec/SPEC.md"):
-            raise ValueError("the predictions of this campaign are not published: "
-                             f"section {SECTIONS[args.name]} of docs/spec/SPEC.md has no date")  # fmt: skip
+        if section := waits_for_publication(args.name, ROOT / "docs/spec/SPEC.md"):
+            raise ValueError(f"the predictions of this campaign are not published: section {section} of docs/spec/SPEC.md has no date")
         note = ROOT / "results/server.json"
         second = settings.server_of(runs)
         server = settings.SecondServer(note, second) if second else settings.Server(note, log_folder=f"results/{args.name}")

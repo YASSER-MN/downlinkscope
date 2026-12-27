@@ -78,17 +78,19 @@ CAMPAIGNS = {
         "delay_ms": steps((0, 1000, 50), (2200, 2250, 50), (2285, 2330, 5), (2400, 2400, 1)),
         "rx1_delay_s": [5], "region_delay_s": [5],
     },
-    "e5": NORMAL | {"delay_ms": steps((295, 325, 2), (394, 416, 2)), "lead_time_ms": [32.5]},
+    # The server is faster since 26 December 2026 (section 19 of the specification): p is 315 ms, and it was 342 ms. So the
+    # fine steps of e5, e7, e9, e10, e12 and e13 are at other delays than in section 7. They contain the limits of both.
+    "e5": NORMAL | {"delay_ms": steps((306, 332, 2), (402, 418, 2)), "lead_time_ms": [32.5]},
     # E1 again on a second machine, shorter. Its server can have another p, so the fine steps are correct for 300 to 400 ms.
     "e6": NORMAL | {"delay_ms": steps((0, 200, 200), (265, 340, 5), (380, 420, 5), (500, 500, 1)), "repetitions": 3},
-    "e7": NORMAL | {"delay_ms": steps((0, 1000, 100), (790, 820, 2)), "rx_window": [2]},
+    "e7": NORMAL | {"delay_ms": steps((0, 1000, 100), (802, 828, 2)), "rx_window": [2]},
     "e8": RANDOM | {"devices": [10, 50], "groups": [
         {"delay_ms": [100], "rx_window": [1]}, {"delay_ms": [100, 380], "rx2_sf": [9]},
     ]},
     "e9": NORMAL | {
-        "delay_ms": steps((250, 250, 1), (290, 320, 5), (350, 350, 1), (392, 412, 5), (500, 500, 1)), "rx1_delay_s": [5],
+        "delay_ms": steps((250, 250, 1), (303, 330, 3), (350, 350, 1), (399, 417, 3), (500, 500, 1)), "rx1_delay_s": [5],
     },
-    "e10": NORMAL | {"delay_ms": steps((366, 396, 2), (430, 450, 2)), "dedup_ms": [50]},
+    "e10": NORMAL | {"delay_ms": steps((376, 402, 2), (436, 452, 2)), "dedup_ms": [50]},
     # Two gateways. The slow one has the better signal (-1,8), or both have the same one. The last group has only
     # the fast one.
     "e11": NORMAL | {"groups": [
@@ -98,10 +100,10 @@ CAMPAIGNS = {
         {"delay_ms": [290], "second_delay_ms": [470], "priority": ["", "100,1"]},
         {"delay_ms": [290]},
     ]},
-    # The same round trip, 610 ms, with other directions.
-    "e12": NORMAL | {"groups": [{"delay_ms": [up], "delay_down_ms": [610 - up]} for up in (100, 305, 510)]},
+    # The same round trip, 642 ms, with other directions.
+    "e12": NORMAL | {"groups": [{"delay_ms": [up], "delay_down_ms": [642 - up]} for up in (100, 321, 542)]},
     "e13": NORMAL | {
-        "delay_ms": steps((0, 0, 1), (200, 400, 100), (600, 600, 1), (780, 780, 1), (792, 820, 4)), "bridge": ["gateway"],
+        "delay_ms": steps((0, 0, 1), (200, 400, 100), (600, 600, 1), (780, 780, 1), (802, 829, 3)), "bridge": ["gateway"],
     },
     "e14": NORMAL | {"groups": [{"delay_ms": [300, 343, 400], "jitter_ms": [40]}, {"delay_ms": [343]}]},
     "e15": RANDOM | {"delay_ms": [100, 380], "devices": [10, 50], "rx2_sf": [12, 9], "half_duplex": [1], "stat": [1]},
@@ -111,6 +113,8 @@ CAMPAIGNS = {
     # Time p of the second server. It is the source of the prediction of e17.
     "e0-tts": SECOND | {"delay_ms": [0, 100], "repetitions": 3},
     "e17": SECOND | {"delay_ms": sorted({*steps((0, 1000, 50)), 225, 275, 475, 525, 575, 725, 775})},
+    # E1 again, near its two limits: the same settings, but the server is faster (section 19 of the specification).
+    "e20": NORMAL | {"delay_ms": steps((312, 328, 2), (404, 416, 2))},
     # One run for each case of the second server that has a loss or another R. It is not a result.
     "pilot3": SECOND | {"repetitions": 1, "groups": [{"delay_ms": [350, 650]}, {"delay_ms": [350], "rx1_delay_s": [5]}]},
     # The same server with one line changed (bench/tts/full-rtt.patch). First one run that is not a result.

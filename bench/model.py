@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """model.py - prediction of the losses for a delay of the network, from measured values.
 
-Usage: model.py FOLDER... [-m 42.5] [-R 1] [--rx-window 0] [--p-shift 0] [--delays START:STOP:STEP ...]
+Usage: model.py FOLDER... [--until DATE] [-m 42.5] [-R 1] [--rx-window 0] [--p-shift 0] [--delays START:STOP:STEP ...]
                 [--second-delay MS --choice slow|random|priority] [--delay-down MS] [--jitter MS] [--bridge gateway]
 
 An uplink leaves the gateway at 0. The network has the delay d in each direction,
@@ -44,6 +44,9 @@ five runs of 50 uplinks together in 95 % of the cases (simulated campaigns, with
 the folders). The model has no loss of datagrams and no busy radio, and it assumes
 that p does not depend on d. All calculations use whole microseconds.
 
+With --until, only the runs that started before this moment count, for example 2026-12-27T06:00:00Z. A
+prediction from the first runs of a campaign then stays the same when the campaign gets more runs.
+
 --server tts: The Things Stack (experiment E17), with the runs of e0-tts. This server measures the round trip
 A = 2 d + e of the gateway, and it chooses one window. There is no second order after a refusal:
 
@@ -65,6 +68,7 @@ import dataclasses
 import json
 import pathlib
 import random
+import re
 import statistics
 import sys
 
@@ -132,6 +136,22 @@ class Measured:
             if [row["tmst"] for row in log] != [row["tmst"] for row in tool]:
                 raise ValueError(f"{gateway}: not the uplinks of the tool")
             self.k += [-value for value in lead_differences_us(log, tool)]
+
+
+def measured_runs(folders: list[pathlib.Path], until: str = "", server: str = "") -> Measured:
+    """The values of the runs of these folders. until: only the runs that started before, as in the date of RUN.json."""
+    if until and not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", until):
+        raise ValueError(f"not a moment like 2026-12-27T06:00:00Z: '{until}'")
+    measured = Measured(server)
+    for folder in folders:
+        paths = sorted(folder.glob("*.json"))
+        if until:
+            paths = [path for path in paths if json.loads(path.read_text(encoding="utf-8"))["date"] < until]
+        if not paths:
+            raise ValueError(f"no run in {folder}{f' before {until}' if until else ''}")
+        for path in paths:
+            measured.add(path)
+    return measured
 
 
 def delays_us(ranges: list[str]) -> list[int]:
@@ -336,6 +356,7 @@ def print_values(runs: list[list[int]], times: Times, server: str = "") -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Predicted losses for each delay of the network")
     parser.add_argument("folders", nargs="+", type=pathlib.Path, metavar="FOLDER")
+    parser.add_argument("--until", default="", metavar="DATE", help="only the runs that started before this moment")
     parser.add_argument("-m", "--lead-time", default="42.5", help="lead time of the gateway in ms (default: 42.5)")
     parser.add_argument("-R", "--rx1-delay", type=int, default=1, help="delay of the window RX1 in s (default: 1)")
     parser.add_argument("--rx-window", type=int, choices=(0, 2), default=0, help="0: RX1, then RX2 (default). 2: only RX2")
@@ -362,13 +383,7 @@ def main() -> int:
         parser.error("--second-delay and --choice slow|random|priority belong together")
 
     try:
-        measured = Measured(args.server or "")
-        for folder in args.folders:
-            paths = sorted(folder.glob("*.json"))
-            if not paths:
-                raise ValueError(f"no run in {folder}")
-            for path in paths:
-                measured.add(path)
+        measured = measured_runs(args.folders, args.until, args.server or "")
         times = Times(
             e=one_value("e", args.e, measured.e),
             p2=0 if args.server else one_value("p2", args.p2, measured.p2),

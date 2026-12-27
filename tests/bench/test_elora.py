@@ -246,7 +246,7 @@ class Publication(unittest.TestCase):
         """The question comes first: no run, no folder, and no other reason."""
         run = mock.Mock(side_effect=AssertionError("a run started"))
         for name, waits in (("e18", True), ("pilot4", False)):
-            self.assertEqual(experiment.waits_for_publication(name, pathlib.Path("/dev/null")), waits)
+            self.assertEqual(bool(experiment.waits_for_publication(name, pathlib.Path("/dev/null"))), waits)
         with mock.patch.multiple(experiment, waits_for_publication=lambda *_: True, measure=run, git=run):
             with self.assertRaisesRegex(SystemExit, "section 16"):
                 experiment.campaign("e18", [])

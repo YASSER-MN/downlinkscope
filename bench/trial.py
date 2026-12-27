@@ -52,8 +52,9 @@ def sort_runs(target: pathlib.Path, folders: list[pathlib.Path], data: pathlib.P
         if len(set(runs)) != len(runs):
             raise ValueError(f"{name}: two runs with the same name")
     target.mkdir(parents=True)
-    for path in data.glob("prediction-*.csv"):
-        shutil.copy(path, target)
+    for path in (*data.glob("prediction-*.csv"), *data.glob("p-*/prediction-*.csv")):  # the two sets of predictions
+        (target / path.relative_to(data)).parent.mkdir(exist_ok=True)
+        shutil.copy(path, target / path.relative_to(data))
     for name, runs in groups.items():
         if not name:
             continue
