@@ -347,6 +347,9 @@ git clone https://github.com/YASSER-MN/downlinkscope && cd downlinkscope
 bash bench/second_machine.sh check      # 5 minutes, no Docker, no root rights
 ```
 
+Make the clone on a disk of this computer, not on a network share (NFS). A home folder is often on one, and root cannot write there:
+`df -T .` shows the type. `measure` checks this first.
+
 `check` builds the program, starts the tests, and makes the predictions, the tables and the figures again. Expected:
 `check: PASS`. Each file of `data/` is then the same, byte for byte.
 

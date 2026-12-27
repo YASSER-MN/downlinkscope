@@ -90,6 +90,13 @@ check() {
     echo "check: PASS. The computer and the version are in ${OUT}/computer.log"
 }
 
+# tcpdump makes its file as root. On a network share (NFS), root often has no right to write, also with sudo.
+folder_for_root() {
+    local file="${OUT}/.root"
+    sudo touch "${file}" || die "root cannot write in this folder: it is probably on a network share (NFS). Make the clone on a disk of this computer"
+    rm -f "${file}"
+}
+
 # The routes of the bench would hide a part of a larger network, for example of a VPN with 10.10.0.0/16.
 free_addresses() {
     local network routes
@@ -158,6 +165,7 @@ measure() {
     keep_sudo
     trap leave EXIT
     step "computer" machine
+    step "root can write in this folder" folder_for_root
     step "build" make all bench-lib
     step "python libraries" python_libraries
     IS_BENCH_USED=true

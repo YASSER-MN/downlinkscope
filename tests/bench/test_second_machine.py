@@ -87,6 +87,13 @@ class SecondMachine(unittest.TestCase):
         self.assertIn("Docker does not answer", output)
         self.assertFalse([call for call in self.calls() if call.startswith(("sudo", "make"))])
 
+    def test_network_share(self):
+        """27 December 2026: the home folder on the server of the school is a share, and root cannot write there. The script says
+        it before the build and before a change of the network."""
+        output = self.measure(1, "sudo touch results/second-machine/.root")
+        self.assertIn("network share", output)
+        self.assertFalse([call for call in self.calls() if call.startswith(("make", "sudo bench", "bench.sh"))])
+
     def test_no_compose_plugin(self):
         """The package docker.io of Ubuntu does not have it."""
         self.assertIn("Compose", self.measure(1, "docker compose version"))
