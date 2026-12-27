@@ -650,15 +650,15 @@ class SecondAnalysis(unittest.TestCase):
         shutil.copytree(DATA / "e1", self.folder / "e1", ignore=shutil.ignore_patterns("runs"))
         command = [VENV, "-B", ROOT / "bench/figures.py", "servers", "--data", self.folder, "--output", self.folder / "figures"]
         subprocess.run(command, check=True, capture_output=True)
-        before = (self.folder / "figures/servers.png").read_bytes()
+        before = (self.folder / "figures/servers.svg").read_text(encoding="utf-8")
         delays = [text for delay in self.DELAYS for text in [f"{delay}:{delay}:1"]]
         options = ("--server", "tts", "--full-rtt", "--e", "0.8", "--k", "0.7", "--delays", *delays)
         (self.folder / "prediction-e19.csv").write_text(self.program("model.py", self.folder / "e0-tts/runs", *options)[1], encoding="ascii")
         self.campaign("e19", (200, 250, 300, 350, 400, 450, 500, 600, 700), 5, half=False)
         self.assertEqual(self.program("analyse.py", "e19", "--data", self.folder)[0], 0)
         subprocess.run(command, check=True, capture_output=True)
-        after = (self.folder / "figures/servers.png").read_bytes()
-        self.assertEqual((before[:4], after[:4]), (b"\x89PNG", b"\x89PNG"))
+        after = (self.folder / "figures/servers.svg").read_text(encoding="utf-8")
+        self.assertTrue("<svg" in before and "<svg" in after)
         self.assertNotEqual(before, after)
 
     def test_changed_server_needs_its_option(self):

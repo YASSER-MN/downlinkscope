@@ -20,6 +20,9 @@ compile_commands.json
 !/data/live/*.pcap
 !/data/token/*.pcap
 
+# The PDF and SVG files of the figures are the same on each computer. A PNG file is not (figures.py --png)
+/figures/*.png
+
 # Python
 __pycache__/
 .venv/

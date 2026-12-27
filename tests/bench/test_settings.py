@@ -695,21 +695,26 @@ class Figures(unittest.TestCase):
             subprocess.run(command, check=True, capture_output=True)
 
     def draw(self, output, *names):
+        """names: also options."""
         command = [VENV, "-B", ROOT / "bench/figures.py", *names, "--data", self.folder, "--output", self.folder / output]
         return subprocess.run(command, check=False, capture_output=True, text=True)
 
     def test_each_figure(self):
-        """Two times: equal data give equal files, so that 'git diff' shows a real change."""
+        """Two times: equal data give equal files, so that 'git diff' shows a real change. The text of a PDF is not compressed, and
+        its letters are those of matplotlib, so the file does not depend on the computer. A PNG only with its option."""
         self.add(*sorted({name for names in self.NEEDS.values() for name in names}))
         for output in ("one", "two"):
             result = self.draw(output)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual([line.split(":")[1].strip() for line in result.stderr.splitlines()], self.WITHOUT_DATA)
         for figure in self.NEEDS:
-            for form, start in (("pdf", b"%PDF"), ("png", b"\x89PNG")):
+            for form, start in (("pdf", b"%PDF"), ("svg", b"<?xm")):
                 content = (self.folder / f"one/{figure}.{form}").read_bytes()
                 self.assertEqual(content[:4], start)
                 self.assertEqual(content, (self.folder / f"two/{figure}.{form}").read_bytes(), (figure, form))
+            fonts = set(re.findall(rb"/BaseFont /[A-Z]{6}\+([\w-]+)", (self.folder / f"one/{figure}.pdf").read_bytes()))
+            self.assertTrue(fonts and all(font.startswith(b"DejaVuSans") for font in fonts), fonts)
+            self.assertNotIn(b"/FlateDecode", (self.folder / f"one/{figure}.pdf").read_bytes())
 
     def test_two_servers(self):
         """The figure of the limits has E1 and E20 together. A later campaign changes it, and it can be drawn with and without E20."""
@@ -717,7 +722,7 @@ class Figures(unittest.TestCase):
         self.assertEqual(self.draw("one", "limits").returncode, 0)
         self.add("e20")
         self.assertEqual(self.draw("two", "limits").returncode, 0)
-        self.assertNotEqual(*((self.folder / name / "limits.png").read_bytes() for name in ("one", "two")))
+        self.assertNotEqual(*((self.folder / name / "limits.svg").read_bytes() for name in ("one", "two")))
 
     def test_default_setting(self):
         """The figure of the settings takes the limits of e20, which has the same server as the others, and e1 without them."""
@@ -731,7 +736,9 @@ class Figures(unittest.TestCase):
         self.add("e2")
         result = self.draw("all")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(sorted(path.name for path in (self.folder / "all").iterdir()), ["loss.pdf", "loss.png"])
+        self.assertEqual(sorted(path.name for path in (self.folder / "all").iterdir()), ["loss.pdf", "loss.svg"])
+        self.assertEqual(self.draw("all", "loss", "--png").returncode, 0)
+        self.assertEqual((self.folder / "all/loss.png").read_bytes()[:4], b"\x89PNG")
         self.assertEqual(len(result.stderr.splitlines()), 8)
         self.assertEqual(self.draw("one", "load").returncode, 1)
         self.assertEqual(self.draw("one", "other").returncode, 2)
@@ -988,7 +995,7 @@ class Rhythm(unittest.TestCase):
             for output in ("one", "two"):
                 result = draw(output)
                 self.assertEqual(result.returncode, 0, result.stderr)
-            for form in ("pdf", "png"):
+            for form in ("pdf", "svg"):
                 self.assertEqual(*((folder / output / f"rhythm.{form}").read_bytes() for output in ("one", "two")))
 
     def test_known_rhythm(self):

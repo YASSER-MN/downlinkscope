@@ -39,6 +39,8 @@ the experiments.
 - The emulator ELoRa as a second gateway, behind a slow link (`bench/elora.sh`). It is not used yet.
 - A second set of predictions for a faster server (`data/p-315/`). The analysis compares each campaign with the set whose
   server time is nearer to its own.
+- The figures are PDF and SVG files that are equal, byte for byte, on each computer: their letters come with matplotlib, and they are not
+  compressed. The CI compares them.
 - `bench/second_machine.sh` says before the build that a clone on a network share is not possible.
 - Correction: on a computer in French, or in another language with a decimal comma, `bench/run.sh` calculated wrong
   times, and the captures were too short. The language of the computer has no effect on the scripts now.

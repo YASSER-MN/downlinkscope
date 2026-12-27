@@ -723,8 +723,8 @@ costs 15 ms of the delay that the link can have.
 ## 2026-12-27: the second computer, experiment E6
 
 [SCHOOL] A server of the university: Debian 13 in an LXC container on Proxmox VE, processor AMD EPYC 9554, 4 CPUs, version `0418a16` in a new
-clone. `bench/second_machine.sh check`: PASS (build, tests, then the predictions, the tables and the figures again from `data/`: 1027
-files, all equal). Then `bench/second_machine.sh measure`: 84 runs, 4200 uplinks, from 16:04 to 18:59 UTC.
+clone. `bench/second_machine.sh check`: PASS (build, tests, then the predictions, the tables and the figures again. The 1027 files of
+`data/` are all equal). Then `bench/second_machine.sh measure`: 84 runs, 4200 uplinks, from 16:04 to 18:59 UTC.
 
 | Window | Measured limit | Equation with the `p` of this computer | Difference | Permitted (section 18) |
 |---|---|---|---|---|

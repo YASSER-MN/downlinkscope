@@ -48,4 +48,4 @@ jobs:
       - name: Reproduce the analysis and the figures
         run: |
           make reproduce
-          git diff --exit-code data
+          git diff --exit-code data figures

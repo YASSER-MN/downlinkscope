@@ -59,7 +59,7 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 | `second_machine.sh`, `second_machine.py` | the same work on another computer, and the limits of the two computers in one table (E6) |
 | `secondary.py` | a second method for the limits: it measures from the capture how much time was left for each uplink, and how much time the gateway really needs (`secondary.py --experiment e4`, or `secondary.py FOLDER` for other runs) |
 | `rhythm.py` | why the server has two speeds: its fast answers in E1 come back every 12.5 s (`rhythm.py data/e1`) |
-| `figures.py` | figures of the report, from `data/` (`make reproduce`) |
+| `figures.py` | figures of the report, from `data/` (`make reproduce`): PDF and SVG files that are the same on each computer, and PNG files with `--png` |
 | `plan.py` | list of the runs of a campaign, in `campaigns/` |
 | `trial.py` | puts the runs of a trial in the folders of their experiments, to test `analyse.py` and `causes.py` with real files |
 | `campaign.sh`, `campaign.py` | measure and check all the runs of a campaign, and continue after a stop |

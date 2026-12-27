@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """figures.py - the figures of the report, from data/*/points.csv, limits.csv, runs.csv, causes.csv and data/prediction-*.csv.
 
-Usage: figures.py [NAME...] [--data data] [--output figures]
+Usage: figures.py [NAME...] [--data data] [--output figures] [--png]
 NAME: delay, limits, causes, loss, load, settings, gateways, servers, rhythm. Without a name: each figure that has its data.
 The text of the figures is French, like the report. Lines and bands are the published
 predictions, points are measurements. A bar goes from the lowest to the highest of the five runs.
@@ -30,12 +30,12 @@ WIDTH = 16 / 2.54  # width of the text of the report, in inches
 SATELLITE_MS = 343.7
 M_MS = 42.5  # lead time that the gateway needs
 STYLE = {
-    "font.family": "sans-serif", "font.sans-serif": ["Arial", "Liberation Sans", "DejaVu Sans"], "font.size": 8.5,
+    "font.family": "DejaVu Sans", "font.size": 8.5,  # it comes with matplotlib, so each computer has it
     "text.color": TEXT, "axes.labelcolor": TEXT, "axes.edgecolor": "#bbbbbb", "axes.linewidth": 0.7,
     "axes.spines.top": False, "axes.spines.right": False, "axes.axisbelow": True, "axes.titlesize": 8.5,
     "axes.titlelocation": "left", "axes.titleweight": "bold", "xtick.color": SECOND, "ytick.color": SECOND,
     "xtick.major.width": 0.7, "ytick.major.width": 0, "grid.color": GRID, "grid.linewidth": 0.6,
-    "lines.linewidth": 1.6, "lines.solid_capstyle": "round", "pdf.fonttype": 42, "svg.hashsalt": "downlinkscope",
+    "lines.linewidth": 1.6, "lines.solid_capstyle": "round", "pdf.fonttype": 42, "pdf.compression": 0, "svg.hashsalt": "downlinkscope",
 }  # fmt: skip
 
 
@@ -127,8 +127,9 @@ def delay(data: pathlib.Path):
                 rows = [row for row in points(data, name, quantity) if row["delay_ms"] % coarse == 0]
                 measured(ax, [row["delay_ms"] for row in rows], rows, color)
         limits = {row["window"]: float(row["limit_ms"]) for row in read(data / name / "limits.csv")}
-        for window, value in limits.items():
-            ax.annotate(f"{french(value)}\u00a0ms", (value, 50), xytext=(5, 0), textcoords="offset points", va="center",
+        for window, value in limits.items():  # the limit of RX1 is on the left of its line: the place between the two lines is small
+            height, shift, side = (25, -7, "right") if window == "RX1" else (50, 5, "left")
+            ax.annotate(f"{french(value)}\u00a0ms", (value, height), xytext=(shift, 0), textcoords="offset points", va="center", ha=side,
                         fontweight="bold", bbox={"fc": WHITE, "ec": "none", "pad": 1, "alpha": 0.8}, zorder=6)  # fmt: skip
         first = limits.get("RX1", 0)
         last = limits["in_time"]
@@ -190,8 +191,8 @@ def limits(data: pathlib.Path):
                 equation = float(row["equation_ms"])
                 ax.axvline(equation, color=TEXT, lw=1.1, ls=(0, (1, 1.6)), zorder=2)
                 ax.text(equation - 0.8, 73, f"équation avec\np mesuré\u00a0:\n{french(equation, 1)}\u00a0ms", ha="right", va="top",
-                        fontsize=7.5, linespacing=1.3)  # fmt: skip
-            ax.text(x, y, lines, transform=ax.transAxes, ha=side, fontsize=7.5, linespacing=1.3)
+                        fontsize=7, linespacing=1.3)  # fmt: skip
+            ax.text(x, y, lines, transform=ax.transAxes, ha=side, fontsize=7, linespacing=1.3)
         ax.axhline(50, color=SECOND, lw=1.1, ls=(0, (6, 4)), zorder=2)
         ax.set_title(title)
         percent_axis(ax)
@@ -483,6 +484,7 @@ def main() -> int:
     parser.add_argument("names", nargs="*", metavar="NAME", help=f"{', '.join(FIGURES)} (default: all)")
     parser.add_argument("--data", type=pathlib.Path, default=pathlib.Path("data"))
     parser.add_argument("--output", type=pathlib.Path, default=pathlib.Path("figures"))
+    parser.add_argument("--png", action="store_true", help="write a PNG file too")
     args = parser.parse_args()
     unknown = set(args.names) - set(FIGURES)
     if unknown:
@@ -496,9 +498,11 @@ def main() -> int:
         except FileNotFoundError as exc:
             missing.append(f"{name}: no {exc.filename}")
             continue
-        # Without a date, equal data give equal files.
+        # Without a date and without compression, equal data give equal files on each computer. A PNG file is always compressed.
         figure.savefig(args.output / f"{name}.pdf", metadata={"CreationDate": None, "Producer": None, "Creator": None})
-        figure.savefig(args.output / f"{name}.png", dpi=300, metadata={"Software": None})
+        figure.savefig(args.output / f"{name}.svg", metadata={"Date": None, "Creator": None})
+        if args.png:
+            figure.savefig(args.output / f"{name}.png", dpi=300, metadata={"Software": None})
         plt.close(figure)
         print(args.output / f"{name}.pdf")
     for text in missing:
