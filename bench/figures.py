@@ -2,7 +2,7 @@
 """figures.py - the figures of the report, from data/*/points.csv, limits.csv, runs.csv, causes.csv and data/prediction-*.csv.
 
 Usage: figures.py [NAME...] [--data data] [--output figures]
-NAME: delay, limits, causes, loss, load, settings, gateways, servers. Without a name: each figure that has its data.
+NAME: delay, limits, causes, loss, load, settings, gateways, servers, rhythm. Without a name: each figure that has its data.
 The text of the figures is French, like the report. Lines and bands are the published
 predictions, points are measurements. A bar goes from the lowest to the highest of the five runs.
 
@@ -18,6 +18,7 @@ import sys
 import matplotlib
 
 from analyse import published
+from rhythm import FAST_US, uplinks_of
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
@@ -68,15 +69,17 @@ def extremes(data: pathlib.Path, name: str, quantity: str, row: dict[str, float]
     return min(rates), max(rates)
 
 
-def measured(ax, x, rows, color, size=4.6, bars=None):
-    """Points with a white ring. bars: (data, name, quantity), for a bar from the lowest to the highest run."""
+def measured(ax, x, rows, color, size=4.6, bars=None, hollow=False):
+    """Points with a white ring, or hollow points for a second series. bars: (data, name, quantity), for a bar from the lowest to
+    the highest run."""
     y = [row["mean_pct"] for row in rows]
     if bars:
         ends = [extremes(*bars, row) for row in rows]
         low = [max(0, a - end[0]) for a, end in zip(y, ends, strict=True)]
         high = [max(0, end[1] - a) for a, end in zip(y, ends, strict=True)]
         ax.errorbar(x, y, yerr=[low, high], fmt="none", ecolor=color, elinewidth=0.9, zorder=4)
-    ax.plot(x, y, "o", ms=size, mfc=color, mec=WHITE, mew=0.9, zorder=5, clip_on=False)
+    inside, ring = (WHITE, color) if hollow else (color, WHITE)
+    ax.plot(x, y, "o", ms=size, mfc=inside, mec=ring, mew=1.2 if hollow else 0.9, zorder=5, clip_on=False)
 
 
 def add_key(ax, **place):
@@ -144,41 +147,63 @@ def delay(data: pathlib.Path):
     return figure
 
 
+def zone(ax, data: pathlib.Path, name: str, window: str, color: str) -> dict[str, str]:
+    """One limit of one experiment: the published prediction as a line with its band, and the runs as points."""
+    limit = next(row for row in read(data / name / "limits.csv") if row["window"] == window)
+    centre = float(limit["predicted_ms"])
+    near = [row for row in points(data, name, window) if abs(row["delay_ms"] - centre) <= 21]
+    column = "rx1" if window == "RX1" else "rx2"
+    x, low = curve(data, name, f"{column}_low_pct")
+    high, middle = curve(data, name, f"{column}_high_pct")[1], curve(data, name, f"{column}_pct")[1]
+    if name in ("e1", "e20") and window == "in_time":  # below, RX1 and RX2 are together 100 %
+        keep = [index for index, value in enumerate(x) if value > 350]
+        x, low, high, middle = ([values[index] for index in keep] for values in (x, low, high, middle))
+    ax.fill_between(x, low, high, color=color, alpha=0.16, lw=0)
+    ax.plot(x, middle, color=color, zorder=3)
+    measured(ax, [row["delay_ms"] for row in near], near, color, bars=(data, name, window),
+             hollow=float(limit["p_ms"]) < FAST_MS)  # fmt: skip
+    return limit
+
+
+FAST_MS = 330  # the two values of p are 342 and 315 ms: below, the points are hollow
+
+
 def limits(data: pathlib.Path):
-    """The zones around the limits: published prediction and measurement."""
+    """The zones around the limits: published prediction and measurement. E1 and E20 are together: only the time p of the server is
+    different. The prediction of E4 has the old p, so the limit of the equation with the measured p is there too."""
     zones = [
         ("e1", "RX1", "a) RX1, R = 1 s", BLUE), ("e1", "in_time", "b) RX1 ou RX2, R = 1 s", ORANGE),
         ("e7", "in_time", "c) RX2 seulement, R = 1 s", ORANGE), ("e4", "RX1", "d) RX1, R = 5 s", BLUE),
     ]  # fmt: skip
     figure, axes = plt.subplots(2, 2, figsize=(WIDTH, 5.0), sharey=True, layout="constrained")
+    speeds = set()
     for ax, (name, window, title, color) in zip(axes.flat, zones, strict=True):
-        limit = next(row for row in read(data / name / "limits.csv") if row["window"] == window)
-        rows = points(data, name, window)
-        centre = float(limit["predicted_ms"])
-        near = [row for row in rows if abs(row["delay_ms"] - centre) <= 21]
-        column = "rx1" if window == "RX1" else "rx2"
-        x, low = curve(data, name, f"{column}_low_pct")
-        high, middle = curve(data, name, f"{column}_high_pct")[1], curve(data, name, f"{column}_pct")[1]
-        if name == "e1" and window == "in_time":  # below, RX1 and RX2 are together 100 %
-            keep = [index for index, value in enumerate(x) if value > 350]
-            x, low, high, middle = ([values[index] for index in keep] for values in (x, low, high, middle))
-        ax.fill_between(x, low, high, color=color, alpha=0.16, lw=0)
-        ax.plot(x, middle, color=color, zorder=3)
-        measured(ax, [row["delay_ms"] for row in near], near, color, bars=(data, name, window))
+        names = [name, "e20"] if name == "e1" and (data / "e20" / "limits.csv").exists() else [name]
+        rows = [zone(ax, data, one, window, color) for one in names]
+        speeds |= {float(row["p_ms"]) < FAST_MS for row in rows}
+        ax.set_xlim(min(float(row["predicted_ms"]) for row in rows) - 21, max(float(row["predicted_ms"]) for row in rows) + 21)
+        for row, (x, y, side) in zip(rows, ((0.03, 0.05, "left"), (0.99, 0.70, "right")), strict=False):
+            p, predicted, value = french(float(row["p_ms"])), french(float(row["predicted_ms"]), 1), french(float(row["limit_ms"]), 1)
+            lines = f"p = {p}\u00a0ms\nprédit\u00a0: {predicted}\u00a0ms\nmesuré\u00a0: {value}\u00a0ms"
+            if row["as_predicted"] == "0" and row["equation_confirmed"] == "1":  # only the value of p was wrong in the prediction
+                lines = f"prédit avec l’ancien p\u00a0:\n{predicted}\u00a0ms\nmesuré, p = {p}\u00a0ms\u00a0:\n{value}\u00a0ms"
+                equation = float(row["equation_ms"])
+                ax.axvline(equation, color=TEXT, lw=1.1, ls=(0, (1, 1.6)), zorder=2)
+                ax.text(equation - 0.8, 73, f"équation avec\np mesuré\u00a0:\n{french(equation, 1)}\u00a0ms", ha="right", va="top",
+                        fontsize=7.5, linespacing=1.3)  # fmt: skip
+            ax.text(x, y, lines, transform=ax.transAxes, ha=side, fontsize=7.5, linespacing=1.3)
         ax.axhline(50, color=SECOND, lw=1.1, ls=(0, (6, 4)), zorder=2)
-        numbers = [[french(float(limit[key]), 1) for key in keys] for keys in (
-            ("predicted_ms", "predicted_low_ms", "predicted_high_ms"), ("limit_ms", "limit_low_ms", "limit_high_ms"))]  # fmt: skip
-        for place, word, (value, start, end) in zip((0.31, 0.13), ("prédit", "mesuré"), numbers, strict=True):
-            ax.text(0.03, place, f"{word}\u00a0: {value}\u00a0ms\n[{start}\u00a0; {end}]", transform=ax.transAxes, va="center",
-                    fontweight="bold" if word == "mesuré" else "normal", fontsize=7.5, linespacing=1.25)  # fmt: skip
-        ax.set_xlim(centre - 21, centre + 21)
         ax.set_title(title)
         percent_axis(ax)
     for ax in axes[1]:
         ax.set_xlabel("délai de la liaison dans un sens, en ms")
     for ax in axes[:, 0]:
         ax.set_ylabel("ordres arrivés à temps")
-    add_key(axes[0, 1], loc="lower right", bbox_to_anchor=(1, 1.09))
+    key = [plt.Line2D([], [], color=SECOND, label="prédiction publiée")]
+    for fast in sorted(speeds):
+        key.append(plt.Line2D([], [], ls="", marker="o", ms=4.6, mfc=WHITE if fast else SECOND, mec=SECOND if fast else WHITE, mew=1.2 if fast else 0.9,
+                              label=f"mesure, serveur {'rapide' if fast else 'lent'} (p = {'315' if fast else '342'}\u00a0ms)"))  # fmt: skip
+    figure.legend(handles=key, ncols=3, loc="outside upper right", frameon=False, handlelength=1.5, columnspacing=1.2, borderaxespad=0, fontsize=7.5)
     return figure
 
 
@@ -414,7 +439,43 @@ def servers(data: pathlib.Path):
     return figure
 
 
-FIGURES = {"delay": delay, "limits": limits, "causes": causes, "loss": loss, "load": load, "settings": settings, "gateways": gateways, "servers": servers}
+def rhythm(data: pathlib.Path):
+    """The two speeds of the computer. Left: the time p of the server for each uplink. Right: p and k in E1, for each moment of the
+    period in which the fast answers come back (rhythm.py)."""
+    figure, axes = plt.subplots(2, 2, figsize=(WIDTH, 3.7), sharex="col", layout="constrained", gridspec_kw={"width_ratios": (1, 1.15)})
+    for ax, name, title in ((axes[0, 0], "e1", "a) E1, le 25 décembre"), (axes[1, 0], "e4", "b) E4, depuis le 26 décembre")):
+        runs = [row["run"] for row in read(data / name / "runs.csv")]
+        values = [p / 1000 for run in runs for _, p, _ in uplinks_of(data / name / "runs", run)]
+        counts, starts, _ = ax.hist(values, bins=range(300, 382, 2), color=SECOND, alpha=0.75, weights=[100 / len(values)] * len(values))
+        for edge, patch in zip(starts, ax.patches, strict=False):
+            if edge < FAST_US / 1000:
+                patch.set(color=GREEN, alpha=1)
+        ax.set_title(title)
+        ax.set_ylim(0, 1.12 * max(counts))
+        ax.set_yticks([])
+        ax.spines["left"].set_visible(False)
+        fast = 100 * sum(value < FAST_US / 1000 for value in values) / len(values)
+        ax.text(321, 0.93 * ax.get_ylim()[1], f"rapides\u00a0: {french(fast)}\u00a0%", va="top", fontsize=7.5, color=GREEN, fontweight="bold")
+        if name == "e1":
+            ax.text(358, 0.62 * ax.get_ylim()[1], f"lentes\u00a0: {french(100 - fast)}\u00a0%", va="top", fontsize=7.5, color=SECOND, fontweight="bold")
+    axes[1, 0].set_xlabel("temps p du serveur, en ms")
+    axes[1, 0].set_xlim(300, 381)
+    lines = read(data / "e1" / "rhythm.csv")
+    x = [float(row["moment_s"]) for row in lines]
+    top, bottom = axes[:, 1]
+    top.fill_between(x, [float(row["p_10_ms"]) for row in lines], [float(row["p_90_ms"]) for row in lines], color=SECOND, alpha=0.18, lw=0)
+    for ax, key, title, ticks in ((top, "p_50_ms", "c) E1 : le serveur (p, en ms)", (315, 330, 345)), (bottom, "k_50_ms", "d) E1 : la passerelle (k, en ms)", (0, 0.4, 0.8))):
+        ax.plot(x, [float(row[key]) for row in lines], color=TEXT, zorder=3)
+        ax.plot(x, [float(row[key]) for row in lines], "o", ms=3.4, mfc=TEXT, mec=WHITE, mew=0.6, zorder=4)
+        ax.set_yticks(ticks, [french(tick, 0 if tick > 1 or tick == 0 else 1) for tick in ticks])
+        ax.grid(axis="y")
+        ax.set_title(title)
+    bottom.set_ylim(0, 1)
+    bottom.set_xlabel("moment dans la période de 12,5 s, en s")
+    return figure
+
+
+FIGURES = {"delay": delay, "limits": limits, "causes": causes, "loss": loss, "load": load, "settings": settings, "gateways": gateways, "servers": servers, "rhythm": rhythm}
 
 
 def main() -> int:

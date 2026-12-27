@@ -57,7 +57,8 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 | `analyse.py` | compares the runs of an experiment with its published prediction |
 | `causes.py` | counts the answers of the gateway for each setting: `data/NAME/causes.csv` (`make reproduce`) |
 | `second_machine.sh`, `second_machine.py` | the same work on another computer, and the limits of the two computers in one table (E6) |
-| `secondary.py` | measures from the capture how much time the gateway really needs, and the two limits again (`secondary.py data/e1`) |
+| `secondary.py` | a second method for the limits: it measures from the capture how much time was left for each uplink, and how much time the gateway really needs (`secondary.py --experiment e4`, or `secondary.py FOLDER` for other runs) |
+| `rhythm.py` | why the server has two speeds: its fast answers in E1 come back every 12.5 s (`rhythm.py data/e1`) |
 | `figures.py` | figures of the report, from `data/` (`make reproduce`) |
 | `plan.py` | list of the runs of a campaign, in `campaigns/` |
 | `trial.py` | puts the runs of a trial in the folders of their experiments, to test `analyse.py` and `causes.py` with real files |

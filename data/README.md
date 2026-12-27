@@ -34,7 +34,8 @@ The other experiments get their folder after their measurement, with the same fi
 | `NAME/points.csv` | the runs of a setting together, next to the prediction | `bench/analyse.py` |
 | `NAME/limits.csv` | the measured limits of the delay, next to the prediction | `bench/analyse.py` |
 | `NAME/causes.csv` | the answers of the gateway for each setting | `bench/causes.py` |
-| `NAME/secondary.csv` | the time that the gateway really needs, from the captures | `bench/secondary.py` |
+| `NAME/secondary.csv` | the limits again with a second method, from the time that was left for each uplink, and the time that the gateway really needs | `bench/secondary.py --experiment NAME` |
+| `e1/rhythm.csv` | the time of the server and of the gateway program for each moment of a period of 12.5 s: the answers are fast for 2 s of each period | `bench/rhythm.py data/e1` |
 | `fuzz.csv` | the decoders (`fuzz_semtech`) and the linker with the report (`fuzz_sequence`) with random inputs and sanitizers: time limit in s, number of inputs, parts of the code that they reach, number of findings, and the commit | `make fuzz FUZZ_TIME=3600`, numbers copied from its output |
 
 The captures of the campaigns are not in the repository, because they are large. The other folders have

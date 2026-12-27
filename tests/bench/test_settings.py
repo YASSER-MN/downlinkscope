@@ -29,6 +29,7 @@ sys.dont_write_bytecode = True
 import analyse  # noqa: E402
 import campaign  # noqa: E402
 import plan  # noqa: E402
+import secondary  # noqa: E402
 import settings  # noqa: E402
 import steps  # noqa: E402
 import validate  # noqa: E402
@@ -671,7 +672,7 @@ def synthetic_runs(name):
 class Figures(unittest.TestCase):
     """From runs that have the predicted rates, with the real program of the analysis."""
 
-    WITHOUT_DATA = ["causes", "gateways", "servers"]  # causes.csv of e1, and the experiments e11 and e17
+    WITHOUT_DATA = ["causes", "gateways", "servers", "rhythm"]  # causes.csv of e1, the experiments e11 and e17, the raw files of e1
     NEEDS = {"delay": ("e1", "e7"), "limits": ("e1", "e7", "e4"), "loss": ("e2",), "load": ("e3", "e8"),
              "settings": ("e1", "e9", "e10", "e7", "e4")}  # fmt: skip
 
@@ -710,6 +711,14 @@ class Figures(unittest.TestCase):
                 self.assertEqual(content[:4], start)
                 self.assertEqual(content, (self.folder / f"two/{figure}.{form}").read_bytes(), (figure, form))
 
+    def test_two_servers(self):
+        """The figure of the limits has E1 and E20 together. A later campaign changes it, and it can be drawn with and without E20."""
+        self.add("e1", "e7", "e4")
+        self.assertEqual(self.draw("one", "limits").returncode, 0)
+        self.add("e20")
+        self.assertEqual(self.draw("two", "limits").returncode, 0)
+        self.assertNotEqual(*((self.folder / name / "limits.png").read_bytes() for name in ("one", "two")))
+
     def test_default_setting(self):
         """The figure of the settings takes the limits of e20, which has the same server as the others, and e1 without them."""
         self.add("e20", "e9", "e10", "e7", "e4")
@@ -723,7 +732,7 @@ class Figures(unittest.TestCase):
         result = self.draw("all")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(sorted(path.name for path in (self.folder / "all").iterdir()), ["loss.pdf", "loss.png"])
-        self.assertEqual(len(result.stderr.splitlines()), 7)
+        self.assertEqual(len(result.stderr.splitlines()), 8)
         self.assertEqual(self.draw("one", "load").returncode, 1)
         self.assertEqual(self.draw("one", "other").returncode, 2)
 
@@ -862,6 +871,15 @@ class Secondary(unittest.TestCase):
         for line in csv.DictReader(result.stdout.splitlines()):
             self.assertEqual((line["need_ms"], line["need_expected_ms"], line["need_confirmed"]), ("50.00", "43.20", "0"))
 
+    def test_faster_gateway(self):
+        """--k changes only what the equation expects: 42.5 + 0.14 ms."""
+        self.store(need=42.64)
+        for options, expected in ((("--k", "0.14"), ("42.64", "42.64", "1")), ((), ("42.64", "43.20", "0"))):
+            result = self.analyse(self.folder, *options)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for line in csv.DictReader(result.stdout.splitlines()):
+                self.assertEqual((line["need_ms"], line["need_expected_ms"], line["need_confirmed"]), expected, options)
+
     def test_refused_data(self):
         """Two values of m, or no run near the limit: no result."""
         self.store(lead_time="30.000")
@@ -869,8 +887,124 @@ class Secondary(unittest.TestCase):
             result = self.analyse(self.folder, *options)
             self.assertEqual((result.returncode, result.stdout), (2, ""), options)
 
-    def test_stored_experiment(self):
+    def test_order_for_rx2_alone(self):
+        """--experiment e7: the server sends only the order for RX2, so it loses 2 ms for each ms of delay, and not 4. The server is the
+        faster one, so k is 0.14 ms. The own limits of the uplinks of the three repetitions have the medians 819.25, 820.25 and 821.25 ms."""
+        folder, lines = self.folder / "e7", []
+        (folder / "runs").mkdir(parents=True)
+        shutil.copytree(ROOT / "data/p-315", self.folder / "p-315")
+        for repetition in (1, 2, 3):
+            for delay in (700, 818, 820, 822, 824):  # 700 ms is too far from the limit, and its values are wrong
+                rows = []
+                for step in range(-5, 6):
+                    left = 42.64 + 2 * (818.25 + repetition + step * 0.5 - delay) if delay > 700 else 1.0
+                    row = self.uplink(-1, left, 42.64) | {"rx1_arrival_ms": "", "rx1_answer": ""}
+                    rows.append(row)
+                with (folder / f"runs/d{delay}-r{repetition}.tool.csv").open("w", newline="", encoding="ascii") as handle:
+                    writer = csv.DictWriter(handle, list(rows[0]), lineterminator="\n")
+                    writer.writeheader()
+                    writer.writerows(rows)
+                lines.append(f"d{delay}-r{repetition},{delay},{repetition},315.4\n")
+        (folder / "runs.csv").write_text("run,delay_ms,repetition,p_50_ms\n" + "".join(lines), encoding="ascii")
+        (folder / "limits.csv").write_text("window,limit_ms\nin_time,820.9\n", encoding="ascii")
+        result = self.analyse("--experiment", "e7", "--data", self.folder)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        line = next(csv.DictReader((folder / "secondary.csv").read_text(encoding="ascii").splitlines()))
+        self.assertEqual((line["window"], line["runs"], line["need_ms"], line["need_expected_ms"], line["need_confirmed"]),
+                         ("in_time", "12", "42.64", "42.64", "1"))  # fmt: skip
+        self.assertAlmostEqual(float(line["limit_ms"]), 820.25, delta=0.011)
+
+    def test_stored_experiments(self):
+        """The stored tables, calculated again. E1 also with the options that were the only way before."""
         self.assertEqual(self.analyse(ROOT / "data/e1").stdout, (ROOT / "data/e1/secondary.csv").read_text(encoding="ascii"))
+        names = sorted(path.parent.name for path in (ROOT / "data").glob("*/secondary.csv"))
+        self.assertIn("e4", names)
+        for name in names:
+            text = io.StringIO()
+            secondary.write(secondary.experiment(name, ROOT / "data"), text)
+            self.assertEqual(text.getvalue(), (ROOT / f"data/{name}/secondary.csv").read_text(encoding="ascii"), name)
+
+
+class Rhythm(unittest.TestCase):
+    """bench/rhythm.py, on runs with one uplink every 2.2 s, where the moments of the fast answers are known."""
+
+    RUNS, UPLINKS, PERIOD_S, FAST_S = 24, 50, 12.5, 2.0
+
+    def store(self, folder, is_fast):
+        """is_fast(moment in the period, random generator): is the server fast? k is short only in the real window of 2 s."""
+        generator = random.Random(4)
+        (folder / "runs").mkdir(parents=True)
+        for run in range(self.RUNS):
+            start = generator.uniform(0, self.PERIOD_S)
+            tool, gateway = [], []
+            for index in range(self.UPLINKS):
+                time_s = 2.2 * index
+                moment = (start + time_s + 0.1) % self.PERIOD_S  # 0.1 s later at the server: the round trip is 200 ms
+                p = generator.gauss(315, 1.5) if is_fast(moment, generator) else max(326, generator.gauss(345, 8))
+                k = 0.2 if moment < self.FAST_S else 0.9
+                margin = 1000 - 42.5 - p - 200
+                tool.append({"time_s": f"{time_s:.6f}", "rx1_arrival_ms": f"{p + 200:.3f}", "rx1_margin_ms": f"{margin:.3f}", "m_ms": "42.500"})
+                gateway.append({"lead_us_rx1": str(round(1000 * (margin + 42.5 - k)))})
+            for name, rows in ((f"r{run}.tool.csv", tool), (f"r{run}.gateway.csv", gateway)):
+                with (folder / "runs" / name).open("w", newline="", encoding="ascii") as handle:
+                    writer = csv.DictWriter(handle, list(rows[0]), lineterminator="\n")
+                    writer.writeheader()
+                    writer.writerows(rows)
+            (folder / f"runs/r{run}.json").write_text(json.dumps({"round_trip_ms": {"avg": 200.0}}), encoding="utf-8")
+        (folder / "runs.csv").write_text("run\n" + "".join(f"r{run}\n" for run in range(self.RUNS)), encoding="ascii")
+
+    def rhythm(self, is_fast):
+        with tempfile.TemporaryDirectory() as name:
+            folder = pathlib.Path(name) / "e1"
+            self.store(folder, is_fast)
+            result = subprocess.run([sys.executable, "-B", ROOT / "bench/rhythm.py", folder], check=False, capture_output=True, text=True)
+            lines = analyse.read_csv(folder / "rhythm.csv") if result.returncode == 0 else []
+            return result.stdout + result.stderr, lines
+
+    def test_figure(self):
+        """The figure needs the raw files of e1 and e4 and the table of this program. Equal data give equal files."""
+        if subprocess.run([VENV, "-c", "import matplotlib"], capture_output=True, check=False).returncode != 0:
+            self.skipTest("no matplotlib")
+        with tempfile.TemporaryDirectory() as name:
+            folder = pathlib.Path(name)
+            self.store(folder / "e1", lambda moment, _: moment < self.FAST_S)
+            self.store(folder / "e4", lambda *_: True)
+            draw = lambda output: subprocess.run([VENV, "-B", ROOT / "bench/figures.py", "rhythm", "--data", folder, "--output", folder / output],
+                                                 check=False, capture_output=True, text=True)  # fmt: skip
+            self.assertEqual(draw("none").returncode, 1)
+            subprocess.run([sys.executable, "-B", ROOT / "bench/rhythm.py", folder / "e1"], check=True, capture_output=True)
+            for output in ("one", "two"):
+                result = draw(output)
+                self.assertEqual(result.returncode, 0, result.stderr)
+            for form in ("pdf", "png"):
+                self.assertEqual(*((folder / output / f"rhythm.{form}").read_bytes() for output in ("one", "two")))
+
+    def test_known_rhythm(self):
+        text, lines = self.rhythm(lambda moment, _: moment < self.FAST_S)
+        found = re.search(r"come back every ([\d.]+) s, for about ([\d.]+) s", text)
+        self.assertIn(f"{self.RUNS} of {self.RUNS} runs count", text)
+        self.assertAlmostEqual(float(found[1]), self.PERIOD_S, delta=0.06)
+        self.assertAlmostEqual(float(found[2]), self.FAST_S, delta=0.3)
+        middle, far = lines[12], lines[0]
+        self.assertEqual((middle["moment_s"], middle["fast_pct"], far["fast_pct"]), ("0.00", "100.0", "0.0"))
+        self.assertLess(float(middle["p_90_ms"]), 320)
+        self.assertGreater(float(far["p_10_ms"]), 325)
+        self.assertEqual((middle["k_50_ms"], far["k_50_ms"]), ("0.200", "0.900"))
+
+    def test_control(self):
+        """The same number of fast answers, but at random: nearly no run has its fast answers close together."""
+        text, _ = self.rhythm(lambda _, generator: generator.random() < self.FAST_S / self.PERIOD_S)
+        found = re.search(r"(\d+) of 24 runs count, mean vector ([\d.]+)", text)
+        self.assertTrue(found is None and "no uplink" in text or found and int(found[1]) <= 8 and float(found[2]) < 0.5, text)
+
+    def test_stored_experiment(self):
+        """data/e1/rhythm.csv, calculated again."""
+        with tempfile.TemporaryDirectory() as name:
+            folder = pathlib.Path(name) / "e1"
+            shutil.copytree(ROOT / "data/e1", folder)
+            (folder / "rhythm.csv").unlink()
+            subprocess.run([sys.executable, "-B", ROOT / "bench/rhythm.py", folder], check=True, capture_output=True)
+            self.assertEqual((folder / "rhythm.csv").read_bytes(), (ROOT / "data/e1/rhythm.csv").read_bytes())
 
 
 class Night(unittest.TestCase):

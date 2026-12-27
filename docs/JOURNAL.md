@@ -670,3 +670,52 @@ concerned: the campaign measures these runs again.
 **The network share.** On a server of the school, `bench/second_machine.sh measure` stopped at its first capture: `tcpdump:
 Permission denied`. The home folder is on a network share, where root has no right to write, and `tcpdump` makes its file as
 root. With a clone on a local disk of the same server, the measurement started. The script now checks this before the build.
+
+## 2026-12-27: the second method for all the limits
+
+`bench/secondary.py` measures how much time was left for each uplink when its order arrived. Until now it was used for E1 only. The
+new option `--experiment NAME` uses it for each experiment about the delay: the runs at most 21 ms from the measured limit, and
+the value of `k` of the state of the server (0.70 ms in `e0` and `e1`, 0.14 ms since 26 December). For E1 the result is the same
+file, byte for byte. For E4 (`data/e4/secondary.csv`):
+
+- the gateway needs 42.79 ms, and `m` + `k` is 42.64 ms: confirmed;
+- the limit of RX1 is **2320.84 ms** (2320.68 to 2320.99). The equation with the `p` of these runs gives 2320.3 ms. With their `e` and
+  `k` too (0.20 and 0.14 ms), it gives 2320.9 ms.
+
+So the equation is right to 0.1 ms if each of its values comes from the same runs. The published method has a difference of 1.8 ms: 1.2 ms
+come from its steps of 5 ms (it draws a straight line between 2320 and 2325 ms), and 0.6 ms from the older `e` and `k` in the
+prediction. The published method stays the main result.
+
+## 2026-12-27: why the server has two speeds
+
+**The server is fast when the computer is already awake. When the computer rests, each program needs more time.** The two states
+of the server, 341 and 315 ms, are both in E1. The histogram of the 11 500 values of `p` in E1 has two peaks: 315 ms, with 17.5 % of
+the uplinks below 320 ms, and 345 ms. In E4, 95.7 % are below 320 ms.
+
+**The fast answers of E1 have a rhythm** (`bench/rhythm.py data/e1`, `data/e1/rhythm.csv`): they come back every **12.51 s, for
+about 2.2 s**. The times of all the uplinks, put into one period:
+
+| Moment in the period | `p`, median | below 320 ms | `k`, median |
+|---|---|---|---|
+| in the middle of the fast part | 314.9 ms | 92.8 % | 0.17 ms |
+| 3 s before or later, and farther | 344 to 346 ms | 1 to 3 % | 0.86 to 0.91 ms |
+
+- **It is not ChirpStack.** `k` is the time of the gateway program, another program, which does not wait for the server. The search
+  for the rhythm does not use it. It is five times shorter at the same moments, and then it has the value of E4 (0.14 ms).
+- **The rhythm is not made by the uplinks.** They come every 2.2 s. In the validation runs, with one uplink every 0.7 s, two or three
+  fast answers follow each other, and the period is the same: 12.5 s.
+- **Another program worked at these moments.** The rhythm starts on 24 December at 23:28 UTC, during `e0`. Before, 1.2 % of the
+  uplinks are fast and the load of the computer is 0.24. After it, 20 % are fast and the load is 0.46, as in E1 (0.48). A load that is 0.24
+  higher is a program that works about 3 s in each period of 12.5 s. Its name is not known.
+- **All the steps are slower at rest**, also those without the disk (entry above: 17.0 and 6.5 ms, 0.15 and 0.05 ms). The most
+  probable reason is the energy saving of the processor, which slows down when nothing runs.
+
+**What this explains.** (1) The end of the curve RX1 in E1: at 320 ms, 14 % of the answers were still in RX1, and the prediction
+was 3 %. These are the fast answers. There were fewer in `e0` (5.5 %), which gave the prediction. (2) The new state since 26 December:
+now something keeps the computer awake the whole time. The load of Linux can be 0, so it is outside of this distribution.
+
+**What is not known:** which program keeps the computer awake since 26 December. The round trip of a `ping` on the bench shows the state
+in some seconds: 0.18 ms at rest, 0.04 ms awake.
+
+**For a real server:** a server with little work can answer later than a busy one. On this laptop the difference is 30 ms, and it
+costs 15 ms of the delay that the link can have.

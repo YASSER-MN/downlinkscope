@@ -1,0 +1,2 @@
+window,runs,uplinks,without_order,other_answers,need_ms,need_expected_ms,need_confirmed,accepted_from_ms,late_up_to_ms,limit_ms,limit_low_ms,limit_high_ms,repetitions_ms
+RX1,21,1050,0,0,42.79,42.64,1,42.79,43.62,2320.84,2320.68,2320.99,2320.92 2320.70 2320.84 2320.89
