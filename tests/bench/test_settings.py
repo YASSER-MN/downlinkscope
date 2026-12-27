@@ -863,6 +863,18 @@ class Secondary(unittest.TestCase):
             for name, expected in (("limit_ms", limit), ("limit_low_ms", limit - half), ("limit_high_ms", limit + half)):
                 self.assertAlmostEqual(float(line[name]), expected, delta=0.011, msg=(window, name))
 
+    def test_no_order_near_the_need(self):
+        """Large steps: the late orders for RX1 have 40.7 ms or less, and the accepted ones 50.7 ms or more. 43.2 ms is possible, 39 ms is not."""
+        self.DELAYS = (300, 312, 396, 412)
+        self.store()
+        for k, expected, text in (("0.7", "", "possible"), ("-3.5", "0", "NOT confirmed")):
+            result = self.analyse(self.folder, "--k", k)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            line = next(csv.DictReader(result.stdout.splitlines()))
+            self.assertEqual((line["window"], line["late_up_to_ms"], line["accepted_from_ms"]), ("RX1", "40.70", "50.70"))
+            self.assertEqual(line["need_confirmed"], expected)
+            self.assertIn(text, result.stderr.splitlines()[1])
+
     def test_another_gateway(self):
         """A gateway that needs 50 ms: a result, not an error. The program finds the value without knowing it."""
         self.store(need=50)

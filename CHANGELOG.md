@@ -49,3 +49,5 @@ the experiments.
   402.8 ms for RX2 (predicted 403.0 ms).
 - Experiment E4 (`R` = 5 s), the first 119 of its 170 runs: the limit is 2322.1 ms, 14.9 ms above its prediction, because the
   server is faster than before. The equation with the new time of the server gives 2320.3 ms.
+- Experiment E6, a short E1 on a second computer: 84 runs. The server answers in 310.8 ms there. The limits are 322.5 ms for RX1
+  (equation 322.6 ms) and 412.5 ms for RX2 (equation 410.7 ms).

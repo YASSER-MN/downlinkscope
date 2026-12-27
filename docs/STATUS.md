@@ -31,6 +31,7 @@ Last update: 27 December 2026.
 | Lists of the campaigns, and the settings of the server as parameters of a run | done, run on the laptop | `bench/campaigns/`, `bench/settings.py`: one short run for each setting, and a run with a wrong setting is refused |
 | Experiment E1 | done, the prediction was right | `data/e1/`, `docs/JOURNAL.md`: 230 runs, limits 307.6 ms (predicted 307.2) and 402.8 ms (predicted 403.0) |
 | Experiment E4 | in progress: 119 of 170 runs. The prediction is wrong by 15 ms, and the equation with the new `p` is right | `data/e4/`, `docs/JOURNAL.md`: limit 2322.1 ms, predicted 2307.2 ms, equation 2320.3 ms |
+| Second computer, a server of the university (E6) | done: all the tables and figures again from the stored data, equal byte for byte, then 84 runs | `data/e6/`, `docs/JOURNAL.md`: limits 322.5 ms (equation 322.6) and 412.5 ms (equation 410.7) |
 | Second set of predictions, for the faster server | done, published before the first run of E5, E7, E9 to E15 and E20 | `docs/spec/SPEC.md`, section 19, `data/p-315/`. `make predictions` makes the files again from the first 119 runs of `data/e4` |
 | Second server (The Things Stack), its time `p` and the predictions of E17 to E19 | done, published before their first run | `data/e0-tts/`: 6 runs. `docs/spec/SPEC.md`, sections 15 to 17, `data/prediction-e17.csv`, `-e19.csv` and `-limits-3.csv` |
 | Causes of the losses, and the time that the gateway needs, from the data of E1 | done | `data/e1/causes.csv`, `data/e1/secondary.csv` (43.37 and 43.21 ms, equation 43.20 ms), `docs/JOURNAL.md` |

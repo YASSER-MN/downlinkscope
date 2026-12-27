@@ -27,7 +27,9 @@ Rules, fixed now:
      An uplink without the order is never in time. An uplink that got RX1 has no order for RX2, and it is in time.
   2. The interval at 95 % is mean +- t * sd / sqrt(n) of the limits of the n repetitions, with t of Student for n - 1.
      A repetition is the unit, not a run: neighbouring runs have similar values of p (statistics.md, question 1).
-  3. The equation is confirmed for a window if `need` differs by 0.5 ms or less from m + k.
+  3. The equation is confirmed for a window if `need` differs by 0.5 ms or less from m + k. With large steps of the delay and a
+     regular server, no order has a time near `need`: the answers then say only between which two times it is. If m + k is
+     between them, the answers agree with the equation, but they cannot confirm it, and need_confirmed is empty.
 
 Only the standard library is necessary.
 """
@@ -115,11 +117,12 @@ def analyse(folder: pathlib.Path, window: str, low: float, high: float, k: float
     middle = statistics.mean(limits)
     half = STUDENT[len(limits)] * statistics.stdev(limits) / math.sqrt(len(limits))
     expected = lead_times.pop() + k
+    confirmed = "1" if abs(need - expected) <= TOLERANCE_MS else "" if last_late < expected < first_accepted else "0"
     others = sum(1 for _, _, answer in lines if answer and not accepted(answer) and answer not in LATE)
     return {
         "window": window, "runs": str(len(runs)), "uplinks": str(len(lines)),
         "without_order": str(sum(1 for left, _, _ in lines if left == -math.inf)), "other_answers": str(others),
-        "need_ms": f"{need:.2f}", "need_expected_ms": f"{expected:.2f}", "need_confirmed": str(int(abs(need - expected) <= TOLERANCE_MS)),
+        "need_ms": f"{need:.2f}", "need_expected_ms": f"{expected:.2f}", "need_confirmed": confirmed,
         "accepted_from_ms": f"{first_accepted:.2f}", "late_up_to_ms": f"{last_late:.2f}",
         "limit_ms": f"{middle:.2f}", "limit_low_ms": f"{middle - half:.2f}", "limit_high_ms": f"{middle + half:.2f}",
         "repetitions_ms": " ".join(f"{value:.2f}" for value in limits),
@@ -142,7 +145,7 @@ def experiment(name: str, data: pathlib.Path) -> list[dict[str, str]]:
 
 def explain(line: dict[str, str]) -> str:
     name = {"RX1": "RX1", "in_time": "RX1 or RX2"}[line["window"]]
-    verdict = "confirmed" if line["need_confirmed"] == "1" else "NOT confirmed"
+    verdict = {"1": "confirmed", "0": "NOT confirmed", "": "possible, but no order had a time near it"}[line["need_confirmed"]]
     return (
         f"{name}: {line['uplinks']} uplinks of {line['runs']} runs, {line['without_order']} without the order, {line['other_answers']} with another answer.\n"
         f"  The gateway needs {line['need_ms']} ms. Equation: {line['need_expected_ms']} ms, {verdict} (tolerance {TOLERANCE_MS} ms).\n"

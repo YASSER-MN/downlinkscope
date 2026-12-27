@@ -12,6 +12,7 @@ measurement. `bench/README.md` explains the bench, and `docs/spec/SPEC.md` the e
 | `e0-tts/` | time `p` of the second server, The Things Stack: 6 runs of 55 uplinks at 0 and 100 ms. The source of the predictions of E17 and E19 | 27 December 2026 |
 | `e1/` | experiment E1, the delay from 0 to 1000 ms: 230 runs of 50 uplinks | 25 December 2026 |
 | `e4/` | experiment E4, `R` = 5 s: the first 119 of its 170 runs. The source of the second set of predictions | 26 and 27 December 2026 |
+| `e6/` | a short E1 on a second computer, a server of the university: 84 runs of 50 uplinks at 28 delays (specification, section 18) | 27 December 2026 |
 | `p-315/` | the second set of predictions, for a faster server: `p` = 315.4 ms (specification, section 19) | calculated |
 | `validation/` | the tool against the log of the gateway and the events of ChirpStack: 7 runs of 200 uplinks, with the captures | 25 December 2026 |
 | `live/` | the tool captures itself, 100 uplinks at 306 ms | 25 December 2026 |
@@ -33,6 +34,7 @@ The other experiments get their folder after their measurement, with the same fi
 | `NAME/runs/RUN.json` | the settings and the environment of the run: commit, date, kernel, versions, digests of the images | `bench/run.sh` |
 | `NAME/points.csv` | the runs of a setting together, next to the prediction | `bench/analyse.py` |
 | `NAME/limits.csv` | the measured limits of the delay, next to the prediction | `bench/analyse.py` |
+| `e6/limits.csv` | the limits of the two computers, and the equation with the `p` of each one | `bench/second_machine.py` |
 | `NAME/causes.csv` | the answers of the gateway for each setting | `bench/causes.py` |
 | `NAME/secondary.csv` | the limits again with a second method, from the time that was left for each uplink, and the time that the gateway really needs | `bench/secondary.py --experiment NAME` |
 | `e1/rhythm.csv` | the time of the server and of the gateway program for each moment of a period of 12.5 s: the answers are fast for 2 s of each period | `bench/rhythm.py data/e1` |

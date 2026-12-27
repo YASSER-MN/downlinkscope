@@ -719,3 +719,25 @@ in some seconds: 0.18 ms at rest, 0.04 ms awake.
 
 **For a real server:** a server with little work can answer later than a busy one. On this laptop the difference is 30 ms, and it
 costs 15 ms of the delay that the link can have.
+
+## 2026-12-27: the second computer, experiment E6
+
+[SCHOOL] A server of the university: Debian 13 in an LXC container on Proxmox VE, processor AMD EPYC 9554, 4 CPUs, version `0418a16` in a new
+clone. `bench/second_machine.sh check`: PASS (build, tests, then the predictions, the tables and the figures again from `data/`: 1027
+files, all equal). Then `bench/second_machine.sh measure`: 84 runs, 4200 uplinks, from 16:04 to 18:59 UTC.
+
+| Window | Measured limit | Equation with the `p` of this computer | Difference | Permitted (section 18) |
+|---|---|---|---|---|
+| RX1 | 322.5 ms | 322.6 ms | -0.1 ms | 4.0 ms |
+| RX1 or RX2 | 412.5 ms | 410.7 ms | +1.8 ms | 2.0 ms |
+
+- **The time of the server is another one, and the equation is right again.** `p` is 310.8 ms here (medians of the runs: 310.3 to 311.2 ms),
+  and 341.5 ms in E1. The limits of E1 are 307.6 and 402.8 ms.
+- **The change is sharp.** 150 of 150 uplinks are in RX1 at 320 ms, and 0 of 150 at 325 ms. 149 of 150 are in RX2 at 410 ms, and 0 at 415 ms.
+  So the limits of this table are not more precise than the steps of 5 ms. With the other times of this computer too (`e` 0.13, `k` 0.20 and
+  `p2` 0.41 ms) the equation gives 323.2 and 411.5 ms, between the two delays of each step.
+- **It confirms where the width of the curves in E1 comes from.** On this computer 90 % of the values of `p` are between 309.3 and
+  312.2 ms, and in E1 they are between 314.1 and 357.9 ms. The rate of RX1 needs 29 ms of delay in E1 to go from 90 to 10 %, and less than
+  5 ms here.
+- The second method (`secondary.py`) cannot say more: no order had a time between 41.3 and 46.6 ms, and the gateway needs 42.6 ms. The
+  program says this now. Before, it said "NOT confirmed" for such data.

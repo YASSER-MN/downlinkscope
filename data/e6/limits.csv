@@ -1,0 +1,5 @@
+machine,window,limit_ms,limit_low_ms,limit_high_ms,p_ms,equation_ms,equation_difference_ms,equation_confirmed
+first,RX1,307.6,307.2,308.4,341.5,307.2,0.3,1
+first,in_time,402.8,402.3,403.1,341.5,403.0,-0.2,1
+second,RX1,322.5,322.5,322.5,310.8,322.6,-0.1,1
+second,in_time,412.5,412.4,412.5,310.8,410.7,1.8,1
