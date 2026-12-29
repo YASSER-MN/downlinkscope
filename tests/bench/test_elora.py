@@ -108,7 +108,8 @@ class Stop(unittest.TestCase):
     small programs take the place of ip (no TAP device), of the emulator and of the tool."""
 
     PROGRAM = """#!/usr/bin/env python3
-import os, pathlib, sys, time
+import os, pathlib, signal, sys, time
+signal.signal(signal.SIGINT, signal.default_int_handler)  # as downlinkscope does it. A shell starts a program in the background without this signal
 path = pathlib.Path(sys.argv[0]).resolve()
 path.with_name(path.name + ".new").write_text(str(os.getpid()))
 path.with_name(path.name + ".new").rename(path.with_name(path.name + ".pid"))
