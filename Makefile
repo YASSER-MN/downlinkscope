@@ -170,10 +170,8 @@ fuzz: $(FUZZ_DIR)/fuzz_semtech $(FUZZ_DIR)/fuzz_sequence
 # symbol pcap_next_ex must be there: an empty list would hide an error of nm.
 SEND_FUNCTIONS := pcap_inject|pcap_sendpacket|send|sendto|sendmsg|sendmmsg
 
-# In French, awk writes and reads a decimal comma: each script chooses the language C. netns.sh does not do it
-# yet: its installed copy (/usr/local/sbin/dls-netns) must stay equal to it until the last campaign, and the
-# scripts that call it give it their language.
-LANGUAGE_SRC := $(filter-out bench/netns.sh,$(wildcard bench/*.sh tests/*.sh))
+# In French, awk writes and reads a decimal comma: each script chooses the language C.
+LANGUAGE_SRC := $(wildcard bench/*.sh tests/*.sh)
 
 lint: $(TARGET) check-data
 	@! grep -L '^export LC_ALL=C$$' $(LANGUAGE_SRC) | grep . || { echo "lint: 'export LC_ALL=C' is missing in these scripts"; exit 1; }

@@ -41,6 +41,7 @@ from test_diagnose_cases import DiagnoseCases, DnsProgram  # noqa: E402, F401
 from test_gateways import (  # noqa: E402, F401
     Compared, HalfDuplex, Pause, Repeated, Status, TokensOfTwoGateways, TwoGateways, Unchanged,
 )  # fmt: skip
+from test_netns import NetworkScript  # noqa: E402, F401
 from test_relay import Relay, SecondPlace  # noqa: E402, F401
 from test_second_machine import SecondMachine  # noqa: E402, F401
 from test_server_load import Background, ServerLoad  # noqa: E402, F401

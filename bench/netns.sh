@@ -41,6 +41,8 @@
 #   down                               remove the topology
 
 set -euo pipefail
+# In French, awk writes 3,4 and reads 2.2 as 2: each script of the bench uses the language C.
+export LC_ALL=C
 
 readonly NS_GW="dls-gw"
 readonly NS_WAN="dls-wan"
@@ -141,12 +143,13 @@ check_netem() {
 }
 
 check_no_conflict() {
-    # Refuse to start if the bench subnets are in use on this host.
-    local net
+    # Refuse to start if this host already has a route to a part of the bench subnets, or to a larger network that
+    # contains them, for example a VPN with 10.10.0.0/16: the bench would hide a part of it. The default route is no conflict.
+    local net routes
     for net in "${NET_GW}" "${NET_SRV}"; do
-        if ip -4 route show | grep -q -F "${net%.*}."; then
-            die "the subnet ${net} is already in the routing table of this host"
-        fi
+        routes="$(ip -4 route show root "${net}" && ip -4 route show match "${net}")"
+        routes="$(sed '/^default /d' <<<"${routes}" | sort -u)"
+        [[ -z ${routes//[[:space:]]/} ]] || die "this host already uses the addresses ${net} of the bench: ${routes}"
     done
 }
 
@@ -369,11 +372,14 @@ cmd_capture() {
     topology_exists || die "the topology does not exist. Use 'up' first."
     [[ ($# -eq 2 || ($# -eq 3 && $3 == lo)) && $2 =~ ^[1-9][0-9]*$ ]] || die "usage: capture FILE SECONDS [lo]"
     command -v tcpdump >/dev/null || die "tcpdump is not installed"
-    # tcpdump opens the interface as root, then continues as the calling user
-    # (-Z), so the capture file belongs to this user.
-    local rc=0
-    ip netns exec "${NS_GW}" timeout --signal=INT "$2" \
-        tcpdump -i "${3:-${IF_GW}}" -n -U -Z "${SUDO_USER:-root}" -w "$1" udp port 1700 || rc=$?
+    # tcpdump runs as the calling user, with the right to capture and no other right. So it writes no file that this
+    # user cannot write, and the file belongs to this user. (tcpdump -Z of Debian opens the file as root.)
+    local rc=0 program=(timeout --signal=INT "$2" tcpdump -i "${3:-${IF_GW}}" -n -U -w "$1")
+    if called_by_a_user; then
+        (run_as_user capture "${program[@]}" udp port 1700) || rc=$?
+    else
+        ip netns exec "${NS_GW}" "${program[@]}" -Z root udp port 1700 || rc=$?
+    fi
     # 124: the time is over, which is the normal end.
     [[ ${rc} -eq 0 || ${rc} -eq 124 ]] || die "tcpdump failed (exit ${rc})"
 }
