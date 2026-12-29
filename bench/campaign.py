@@ -196,6 +196,13 @@ def measure(run: dict, folder: pathlib.Path) -> None:
     settings.execute(command, folder / f"{run['run']}.log")
 
 
+def server_time(run: dict, result: dict) -> str:
+    """The time p that shows the settings of the server: the median of the run. If the bridge is on the gateway and the link
+    loses packets, an order can wait for a repair of TCP. In one run of E22, this was more than half of the orders, and this
+    check refused the run although it was good. So there, the lowest 5 % show the time of the server."""
+    return result["p_5_ms" if run.get("bridge") == "gateway" and float(run["loss_pct"]) else "p_50_ms"]
+
+
 def check(run: dict, folder: pathlib.Path, tries: int) -> tuple[dict, list[str]]:
     """The line of runs.csv, and the reasons why the run is not good."""
     base = folder / run["run"]
@@ -207,7 +214,7 @@ def check(run: dict, folder: pathlib.Path, tries: int) -> tuple[dict, list[str]]
     seen = settings.seen(details["packets"], orders)
     result = result_line(run, env, line, tool, tries, seen)
     found = problems(run, env, line, differences, n_open) + wrong_parameters(run, tool)
-    found += settings.wrong_settings(run, details["packets"], orders, result["p_50_ms"])
+    found += settings.wrong_settings(run, details["packets"], orders, server_time(run, result))
     if details["token_case"]:  # it replaces nothing: the run stays refused, with a clear first reason
         found.insert(0, details["token_case"])
     return result, found

@@ -295,6 +295,14 @@ class Seen(unittest.TestCase):
         self.assertEqual(settings.p_range_ms(RUN | {"rx1_delay_s": "5"}), (4300, 4400))
         self.assertEqual(settings.p_range_ms(RUN | {"rx1_delay_s": "5", "region_delay_s": "5"}), (300, 400))
 
+    def test_time_with_repairs_of_tcp(self):
+        """A good run of E22: more than half of its orders waited for a repair of TCP, so its median of p was 512 ms."""
+        result = {"p_5_ms": "313.100", "p_50_ms": "512.563"}
+        cases = (({"bridge": "gateway", "loss_pct": "10"}, []), ({"bridge": "gateway", "loss_pct": "0"}, ["median of p"]),
+                 ({"bridge": "", "loss_pct": "10"}, ["median of p"]))  # fmt: skip
+        for changes, expected in cases:
+            self.assertEqual(self.wrong(p=campaign.server_time(RUN | changes, result)), expected, changes)
+
     def test_time_with_random_delays(self):
         """p then contains the difference of two delays from their mean. A good run with p = 315 ms is not refused because
         the median of its few values is a little below 300 ms, but a wrong deduplication delay (150 ms less) is."""
