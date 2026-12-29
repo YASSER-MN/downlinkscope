@@ -1,26 +1,48 @@
 # DownlinkScope
 
-Passive measurement of LoRaWAN downlink losses on the Semtech UDP link
-between a gateway and a network server.
+Passive measurement of LoRaWAN downlink losses on the link between a gateway and a network server.
 
-DownlinkScope captures the UDP traffic (port 1700) between a LoRaWAN gateway
-and its network server. It links each confirmed uplink to the downlink order
-that the server sends, and each order to the result that the gateway reports.
-It then measures how many downlinks the gateway cannot send in time, and why,
-when the delay and the loss on the gateway-to-server link increase.
+**The question.** A LoRaWAN device listens for the answer of its server only two times: 1 s and 2 s after its message (the
+windows RX1 and RX2). The order to send this answer crosses an IP link, from the server to the radio gateway. Which part of
+the answers is lost, and why, when this link is slow or loses packets?
 
-Academic project, course "Administration réseau", M2 GLIA, ISIMA
-(Université Clermont Auvergne), 2026-2027.
+**The answer**, with ChirpStack 4.20.1, the original queue of the Semtech gateway and a link with a controlled delay:
 
-## Status
+![Part of the answers in RX1 and in RX2 for each delay of the link, with two settings of the server](figures/delay.svg)
 
-| Milestone | Content | State |
-|---|---|---|
-| v0.1 | Project skeleton, build, tests, CI, `tmst` counter arithmetic | done |
-| v0.2 | Test bench: network namespaces with `netem`, ChirpStack v4, provisioning | done |
-| J1 | First answers from ChirpStack in RX1 and RX2, reference captures | done |
-| J2 | Capture, decoding, linking, timing margin, CSV export, validation | done, see `docs/STATUS.md` |
-| J3 | Experiments with `tc netem` and report | in progress: E1 (`data/e1/`) and a part of E4 (`data/e4/`) are measured, the other experiments follow |
+1. **Three regimes.** Up to 307.6 ms in one direction, the answers go in RX1. Up to 402.8 ms, they go in RX2, where
+   each answer occupies the radio 28 times longer. Above, all the answers are lost. The prediction, published in this
+   repository before the measurement, was 307.2 and 403.0 ms.
+2. **The limits follow the time of the server.** During the project, the server became 27.5 ms faster. The two limits moved by
+   13.7 and 8.1 ms. The equation of the model says 14.3 and 7.6 ms. On a second computer, whose
+   server needs 310.8 ms, the limit of RX1 is 322.5 ms, and the equation says 322.6 ms.
+3. **The place of one program doubles the limit.** With the ChirpStack Gateway Bridge on the gateway, and no other change, the limit is
+   823 ms, and not 411 ms (on the second computer).
+4. **To measure the round trip is not enough.** The Things Stack 3.37.0 measures it, but its scheduler counts one half of it. With
+   an RX1 delay of 1 s, it loses most of the answers between 253 and 514 ms, although RX2 was possible. With one line
+   changed, almost all of them arrive. The captured traffic alone shows this rule: it separates 6,996 orders without an
+   exception ([figure](figures/rule.svg)).
+
+Each number comes from `data/`: 1,706 runs, 122,145 messages.
+
+## Check it in 5 minutes
+
+On Debian 13 or Ubuntu 24.04, without Docker. Only the installation of the packages needs root rights.
+
+```sh
+sudo apt install build-essential pkg-config libpcap-dev libssl-dev python3-venv jq git
+git clone https://github.com/YASSER-MN/downlinkscope && cd downlinkscope
+bash bench/second_machine.sh check
+build/downlinkscope -r tests/golden/smoke-d380.pcap -s
+```
+
+The third command builds the program, starts all the tests, and makes the predictions, the tables and the figures again from
+`data/`. Expected: `check: PASS`, and no file of `data/` changes. The last command reads a real capture of the test
+bench, with a delay of 380 ms. Expected: 10 confirmed uplinks, and the 10 answers in RX2.
+
+To do an experiment again, see [`bench/README.md`](bench/README.md): it needs Docker, and root rights for the virtual network.
+
+Academic project, course "Administration réseau", M2 GLIA, ISIMA (Université Clermont Auvergne), 2026-2027.
 
 ## Requirements
 

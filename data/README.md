@@ -40,8 +40,6 @@ measurement. `bench/README.md` explains the bench, and `docs/spec/SPEC.md` the e
 | `token/` | one case of two orders with the same token (fact F16 of the specification) | 25 December 2026 |
 | `diagnose/` | `bench/diagnose.py` on the gateway of the bench, four cases: a good link, a slow one, a closed port, an unknown name. The complete text of each case, and `cases.csv` with the expected and the measured exit codes (`bench/run.sh diagnose`) | 26 December 2026 |
 
-The other experiments get their folder after their measurement, with the same files as `e1/`.
-
 ## Files
 
 | File | Content | Made by |
@@ -111,7 +109,10 @@ the smallest value, the values for 5, 50 and 95 %, and the largest one.
 
 ## Computer and versions
 
-The runs of the table above are from one laptop: Windows 11, WSL 2 with Debian 13, kernel 6.18.58.1, 8 processors.
+- **Laptop:** `e0`, `e1`, `e2`, `e4`, `e17` to `e20`, and all the folders without a number. Windows 11, WSL 2 with Debian 13, kernel 6.18.58.1, 8 processors.
+- **Server of the university:** `e3`, `e5` to `e16`, and `e21`. Debian 13 in an LXC container on Proxmox VE, AMD EPYC 9554, 4 processors.
+
+The same versions on the two computers:
 
 - ChirpStack 4.20.1, Gateway Bridge 4.1.2, Mosquitto 2, PostgreSQL 14, Redis 7. Each `RUN.json` has the digests of the images.
 - `downlinkscope` 0.1.0 with libpcap 1.10.5.

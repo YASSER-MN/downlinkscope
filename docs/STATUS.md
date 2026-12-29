@@ -1,6 +1,6 @@
 # Project status
 
-Last update: 27 December 2026.
+Last update: 29 December 2026.
 
 ## State
 
@@ -19,25 +19,23 @@ Last update: 27 December 2026.
 | Decoders: Semtech messages, base64, LoRaWAN header | done | 53 unit tests. `make fuzz`, three hours for each of its two programs, with sanitizers: 51.7 million random inputs, no finding (`data/fuzz.csv`) |
 | Capture source and display (`-r`, `-i`, `-w`, `-v`) | done | `make test`: 7 reference captures equal byte for byte, 2000 random datagrams equal to the second reader, live capture with a stop directly after the last packet: 66 of 66 datagrams. On the bench: `data/live/`, 484 datagrams, 0 lost |
 | Linker, margin, classes, busy radio, CSV file, indicators (`-o`, `-s`, `-R`, `-m`) | done | 77 unit tests, `make fuzz` with sequences of datagrams. `make test`: the classes, the answers and the busy radio of the two real captures are equal to the log of the simulated gateway, and a live capture gives the CSV file of its own capture file |
-| Copies of a frame from several gateways, time of the link and of the server (`-d`), transmitted orders (`txnb`) | done, used on the bench in short trials (`pilot2`, `pilot6`), no campaign yet | sections 11 and 13 of the specification, unit tests `test_copy`, `test_delays`, `test_stat`, `make fuzz`. Reference captures `gateways.pcap` and `status.pcap`, equal byte for byte to the second implementation |
+| Copies of a frame from several gateways, time of the link and of the server (`-d`), transmitted orders (`txnb`) | done, used on the bench in E11 and E15 | sections 11 and 13 of the specification, unit tests `test_copy`, `test_delays`, `test_stat`, `make fuzz`. Reference captures `gateways.pcap` and `status.pcap`, equal byte for byte to the second implementation |
 | Alarms (`-a`): repeated frame, burst of join requests, transmit time | done. On captures of the bench: the transmit time is that of the log of the gateway, and normal repetitions give no alarm. No capture of the bench has an alarm yet | section 12 of the specification, unit tests `test_alarm`, `test_txtime`, `make fuzz`. Reference captures `alarms.pcap` and `alarms-time.pcap`, and random traffic, equal byte for byte to the second implementation |
 | Transmit time of the gateway (`-a -s`) against the log of the simulated gateway | done, from stored data | `tests/bench/test_bench.py`, `TransmitTime`: the 8 captures of `data/validation/` and `data/live/`, 1500 uplinks, 390.769 s in total, each band equal to the millisecond, no alarm |
 | Validation of the tool on the bench (`bench/run.sh validate`, `bench/validate.py`) | done, run on the laptop | `data/validation/`, `docs/JOURNAL.md`: 5 delays, 2 runs with loss, 1400 uplinks, 0 differences from the log of the gateway and from the events of ChirpStack |
-| Predictions of all the experiments, with the program of the analysis | done, published before the first run of E1 | `docs/spec/SPEC.md`, section 7, `data/prediction-*.csv`. `make predictions` makes the files again from `data/e0`, which contains no order that is late |
 | Campaigns (`bench/campaign.sh`), campaign e0 | done, run on the laptop | `data/e0/`, `docs/JOURNAL.md`: 60 runs, 3000 uplinks. No visible effect of the delay on `p`. `p` changes with the time: 7.1 ms between the first and the last 20 runs, cause not known |
 | CSV files of the reference captures from a second implementation (D8) | done | `tests/golden/check.sh` compares the tool with `tests/golden/linker.py`: 10 captures, 3000 uplinks, equal |
 | Validation of `p` with the log of the server (`bench/steps.py --compare`) | done, from stored data | `docs/JOURNAL.md`: 3000 uplinks of `data/e0`, correlation 0.977 |
-| Cause of the change of `p` (`bench/run.sh server-load`) | open, but it is not the load | `data/server-load/`, `docs/JOURNAL.md`, entry 2026-12-27: `p` is 26 ms shorter since 26 December, also on a quiet computer. Each step of the server is faster |
+| Cause of the change of `p` | found: the laptop has two speeds. It is slow at rest, and fast when another program keeps it awake | `data/e1/rhythm.csv`, `docs/JOURNAL.md`, entry 2026-12-27. It is not known which program did it. The second computer has one speed only |
 | Lists of the campaigns, and the settings of the server as parameters of a run | done, run on the laptop | `bench/campaigns/`, `bench/settings.py`: one short run for each setting, and a run with a wrong setting is refused |
-| Experiment E1 | done, the prediction was right | `data/e1/`, `docs/JOURNAL.md`: 230 runs, limits 307.6 ms (predicted 307.2) and 402.8 ms (predicted 403.0) |
-| Experiment E4 | in progress: 119 of 170 runs. The prediction is wrong by 15 ms, and the equation with the new `p` is right | `data/e4/`, `docs/JOURNAL.md`: limit 2322.1 ms, predicted 2307.2 ms, equation 2320.3 ms |
+| Experiments E1 to E21 | done | `data/NAME/` for each one, `data/README.md`, and `docs/JOURNAL.md` for the results: 1,640 runs, 118,815 uplinks. Their predictions were published before their first run |
+| Limits of the delay against the equation (`data/*/limits.csv`) | done: 15 limits, each one confirmed | the largest difference is 1.8 ms, 2.5 ms are permitted. One published prediction of a limit was wrong, E4: the server became faster |
+| Predictions, three sets, and the program of the analysis | done, each one published before the runs that it is for | `docs/spec/SPEC.md`, sections 7 and 14 to 20, `data/prediction-*.csv`, `data/p-315/`, `data/p-311/`. `make predictions` makes the files again |
 | Second computer, a server of the university (E6) | done: all the tables again from the stored data, equal byte for byte, then 84 runs | `data/e6/`, `docs/JOURNAL.md`: limits 322.5 ms (equation 322.6) and 412.5 ms (equation 410.7) |
-| Second set of predictions, for the faster server | done, published before the first run of E5, E7, E9 to E15 and E20 | `docs/spec/SPEC.md`, section 19, `data/p-315/`. `make predictions` makes the files again from the first 119 runs of `data/e4` |
-| Third set of predictions, for the second computer | published before the first run of E5, E7, E9 to E15 and E21 | `docs/spec/SPEC.md`, section 20, `data/p-311/`. `make predictions` makes the files again from the 84 runs of `data/e6` |
-| Second server (The Things Stack), its time `p` and the predictions of E17 to E19 | done, published before their first run | `data/e0-tts/`: 6 runs. `docs/spec/SPEC.md`, sections 15 to 17, `data/prediction-e17.csv`, `-e19.csv` and `-limits-3.csv` |
-| Causes of the losses, and the time that the gateway needs, from the data of E1 | done | `data/e1/causes.csv`, `data/e1/secondary.csv` (43.37 and 43.21 ms, equation 43.20 ms), `docs/JOURNAL.md` |
-| Figures of the report (`make reproduce`) | two are made, the causes in E1 and the two speeds of the server. The others need their experiments | `figures/` |
-| Other experiments and report | in progress | |
+| Second server (The Things Stack, E17 and E19) and the emulator of another team (ELoRa, E18) | done | `data/e0-tts/`, `data/e17/`, `data/e18/`, `data/e19/`, and the rule of this server from the traffic alone, `data/rule.csv` |
+| Refused attempts of the campaigns | 35 attempts, each one with its reason | `data/refused.csv` |
+| Causes of the losses, and the time that the gateway needs | done | `data/*/causes.csv`, `data/*/secondary.csv` |
+| Figures of the report (`make reproduce`) | done | `figures/` |
 
 ## Milestone J2: reached on 25 December 2026
 
@@ -50,7 +48,7 @@ J2: `downlinkscope` measures the margin and the class of each uplink.
 | 3. A stop signal loses no packet | `make test`, line `live:`. On the bench: `data/live/d306-l0.live.last.txt` |
 | 4. The classes are equal to the log of the simulated gateway for 4 delays, with 200 uplinks or more for each one (V1) | `data/validation/validation.csv`: 5 delays without loss, 200 uplinks each, 0 differences. The original queue of Semtech decides. `bench/run.sh compare data/validation` repeats it without a bench |
 
-Next: the other experiments.
+All the experiments are finished. Next: a measurement with a real gateway (phase 2 of the proposal, an option).
 
 The requirements are in `docs/spec/SPEC.md`.
 

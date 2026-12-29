@@ -70,8 +70,8 @@ the configuration decides it (F1, F14):
 ## 3. Facts from the source code
 
 Versions: ChirpStack 4.20.1, Gateway Bridge 4.1.2, `sx1302_hal` 2.1.0.
-F23 to F26 are about another server, The Things Stack 3.37.0 (commit 0bfcfcd2e). F28 and F29 are
-about the emulator ELoRa 0.3.0 (commit f4c19837), on ns-3.49.
+F23 to F26 and F30 are about another server, The Things Stack 3.37.0 (commit 0bfcfcd2e). F28 and
+F29 are about the emulator ELoRa 0.3.0 (commit f4c19837), on ns-3.49.
 
 | # | Fact | Source |
 |---|---|---|
@@ -104,6 +104,7 @@ about the emulator ELoRa 0.3.0 (commit f4c19837), on ns-3.49.
 | F27 | After each `PUSH_DATA`, the gateway waits for the `PUSH_ACK`, two times 50 ms at the most, before it reads its radio again. So with a round trip above 100 ms, its status has `ackr` = 0 %, although no datagram is lost. A frame that the radio receives during this wait goes to the server up to 100 ms later. Its orders then have a smaller margin than the capture shows, because the tool does not see this wait | `lora_pkt_fwd.c`, `thread_up`, lines 2013 and 2457 to 2485; the time: lines 81, 165 and 1997; `ackr`: lines 1760 to 1764 |
 | F28 | ELoRa has the queue of the old `packet_forwarder`: an order must arrive 32.5 ms before its transmission (30 + 1.5 + 1 ms), and not 42.5 ms. It reads its radio every 10 ms, and after each packet it waits for the `PUSH_ACK`, 2 x 50 ms at the most (as in F27). Its example puts 2 ms between the gateways and the outside, in each direction. So an order needs a margin of about 5 ms plus the wait of its uplink, and not 0 | `third-party/packet_forwarder/jitqueue.cc`, lines 35 to 39 and 162; `model/app/udp-forwarder.h`, lines 54 and 59, `udp-forwarder.cc`, `ThreadUp`; `examples/elora-tts-example.cc`, line 208 |
 | F29 | It asks The Things Stack for RX1 after 1 s, and for the plan `EU_863_870`, whose RX2 uses SF12. An ACK then needs 1.2 s on the radio, and 2.3 s if it contains the first MAC commands. During this time the gateway cannot send another answer, and the server sends no order for it | `helper/the-things-stack-helper.cc`, lines 302, 311 and 405 |
+| F30 | The Things Stack: the server asks Redis to wait until the time of its next order (`XREADGROUP` with `BLOCK`, in ms). If Redis answers less than 1 ms before this time, the server asks for a wait below 1 ms. `go-redis` 9.18.0 writes it as 0, and for Redis 0 has no end. The order then stays in the queue until the next uplink, and it is too late: `NO_ORDER`. It does not depend on `d`, and it is rare: Redis must answer at the end of its cycle of 100 ms (F26). `go-redis` 9.24.0 writes 1 ms (pull request 4292, 13 November 2026). The server still asks for 9.18.0, also in its development branch on 28 December 2026 | `pkg/redis/redis.go`, `dispatchTask`; `go.mod`, `replace`; `go-redis` 9.18.0, `stream_commands.go`, `XReadGroup`. Observed in `data/e17` and `data/e19`: each uplink without an order is where `p` starts again after its longest value |
 
 F6 and F7 decide the second ground truth (requirement V2). F8 is the reason
 for `mac_commands_disabled` in the bench configuration. F9 means that the

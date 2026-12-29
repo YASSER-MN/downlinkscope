@@ -225,6 +225,26 @@ passerelle a vraiment besoin :
 La ligne `The gateway needs` donne le temps mesuré pour RX1, puis pour RX2. Il est un peu plus long
 que `m` : 0,7 ms de plus sur le banc d'essai, le temps entre l'arrivée de l'ordre et la décision.
 
+### Quand la marge est trop petite
+
+Une marge négative veut dire que l'ordre arrive trop tard. Souvent, vous ne pouvez pas changer le délai de la liaison. Les
+réglages du tableau donnent plus de temps à l'ordre. Le délai maximal est celui d'un sens, mesuré sur le banc avec ChirpStack
+4.20.1 (`data/*/limits.csv`). Sans changement, il est de 323,0 ms pour RX1, et de 411,0 ms
+avec RX2. Ces valeurs dépendent du temps de réponse de votre serveur : l'option `-d` le mesure.
+
+| Changement | Où | Délai maximal | Coût |
+|---|---|---|---|
+| Installer le pont (ChirpStack Gateway Bridge) sur la passerelle | son fichier de configuration : l'adresse du serveur MQTT dans `[integration.mqtt.auth.generic]` | 822,6 ms | un programme de plus sur la passerelle |
+| Délai RX1 de 5 s | dans **deux** endroits : `rx1_delay=5` dans `[regions.network]` de la région, et le délai RX1 du profil des capteurs | 2 322,2 ms | le capteur attend 4 s de plus |
+| Seulement la fenêtre RX2 | `rx_window=2` dans `[regions.network]` de la région | 823,0 ms | une seule bande de fréquences, et des réponses plus longues |
+| Déduplication plus courte | `deduplication_delay="50ms"` dans `[network]` de `chirpstack.toml` | 398,6 ms pour RX1 | les copies tardives des autres passerelles sont ignorées |
+
+Un réglage ne donne pas de temps à la liaison : un délai RX1 plus long dans le profil des capteurs seulement. ChirpStack attend
+alors la différence avant de répondre, et la limite de RX1 reste à 322,6 ms.
+
+Si beaucoup de capteurs demandent une réponse, réglez aussi RX2 à SF9 (`rx2_dr=3` dans la région, et le même débit dans le profil
+des capteurs). Avec 50 capteurs et un délai de 100 ms, la radio émet alors 93 % des réponses, et non 59 %.
+
 ## 7. Messages d'erreur
 
 | Message | Cause | Action |

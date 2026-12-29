@@ -763,3 +763,278 @@ whose `p` is nearer to its own. E3, E8 and E16 keep their predictions: their del
 - **E12:** the sum of the two directions is now 646 ms. With 642 ms, nearly all the uplinks would be in RX1 for the three settings, and the
   experiment would show nothing.
 - **E3** had started on the laptop: 5 of its 30 runs. All its runs are measured again on the server of the school.
+
+## 2026-12-27: the laptop is slower again, for 20 minutes
+
+[LAPTOP] At 19:22 UTC, `p` changed from 315 to 334 ms, at the same minute as the start of a VPN on this computer. It stayed high
+until the end of the measurements at 19:40: seven runs, five of E4 (321 to 334 ms) and two of E2 (317 and 333 ms). It is not proven that the VPN is the cause.
+
+- **No check of a run saw it.** They compare the packets, the log of the gateway and the events of the server, and a slower server breaks none of them.
+- **The five runs of E4 are measured again**, because a limit needs one value of `p`. They are complete, and they are not deleted:
+  `data/refused.csv` has their numbers. Each one agrees with the equation. With `p` = 321.4 ms, for example, the limit is 2317.9 ms, and at
+  2310 ms 43 of 50 orders were in time.
+- **The two runs of E2 stay.** At 100 and 380 ms, the rate does not depend on `p`.
+
+**Two protections since 23:43 UTC.** (1) `bench/background.py processor`, a loop with the lowest priority, keeps the processor of the laptop
+awake during its measurements. `data/speed.csv` has the time of a fixed calculation each 15 s. (2) In an experiment near a limit, a run whose median of `p`
+is more than 3 ms from the median of the other runs is measured again on the laptop. The normal difference is much smaller: 1.2 ms at the most in 142 runs of E4.
+
+With the loop, `p` is 314.1 ms (35 runs, 313.7 to 315.3 ms). Before, it was 315.2 ms. So the loop makes the server 1.1 ms faster, and the limit of RX1 moves by 0.6 ms.
+
+## 2026-12-28: short trials on the second computer, before the long measurements
+
+[SCHOOL] The settings of E5 and E7 to E15 had their trials on the laptop only. 35 hours of measurements start now on the other computer, so
+each setting ran there one time first: 19 runs (lists `pilot2`, `pilot6` and `check`). All of them finished at the first attempt, and each
+result is the calculated one: a gateway that is deaf while it transmits, the bridge on the gateway, two gateways with both priorities, two different directions, a random delay,
+repeated frames, losses, only RX2, `R` = 5 s.
+
+## 2026-12-28: results of E2, E3, E4 and E16
+
+**E4, `R` = 5 s, complete:** 170 runs, 8500 uplinks. No answer is lost from 0 to 1000 ms. The limit is 2322.2 ms. The prediction with the old `p` was
+2307.2 ms, so it is wrong by 15 ms, and the equation with the new `p` (315.2 ms) gives 2320.4 ms. The second method gives 2320.95 ms: the difference comes mostly from
+the step of 5 ms between two delays.
+
+**E2, losses:** 40 runs, 2000 uplinks. All the nine independent rates have the prediction in their Wilson interval.
+
+| Delay | Loss in each direction | Accepted, measured | Accepted, model |
+|---|---|---|---|
+| 100 ms | 1, 5, 10 % | 96.8, 90.4, 83.2 % | 98.0, 90.2, 81.0 % |
+| 380 ms | 1, 5, 10 % | 94.4, 81.6, 61.2 % | 96.1, 81.5, 65.6 % |
+
+**E3, several devices, on the second computer:** 30 runs, 9150 uplinks. The six rates of the transmitted answers are in the interval of the simulation, in each run.
+
+| Delay | Devices | Accepted by the gateway | Transmitted, measured | Transmitted, simulation |
+|---|---|---|---|---|
+| 100 ms | 1, 10, 50 | 100, 98.8, 80.5 % | 100, 97.2, 59.0 % | 100, 97.9, 59.0 % |
+| 380 ms | 1, 10, 50 | 100, 92.1, 73.4 % | 100, 63.7, 24.7 % | 99.8, 63.1, 24.6 % |
+
+- **Where the answers go**, with 50 devices and 380 ms: of 3750 answers, the gateway refuses 997 (`COLLISION_PACKET`), it accepts 1825 and then drops them
+  without a message because the radio is busy, and it transmits 928.
+- **The rate of the accepted orders depends on `p`**, and it has no published interval. The file of the prediction says 79.1 % for 50 devices and 380 ms, with `p` = 341.6 ms. The same
+  simulation with the `p` of the second computer (`bench/load.py data/e6/runs`) says 74.0 %, and 73.4 % are measured. The rate of the transmitted answers does not depend on `p`: 24.6 and 24.5 %.
+
+**E16, a frame that comes two times:** 4 runs, 80 frames. The repeated frame never gets an order, also when the first answer was lost: 12 of 12 rates as predicted.
+
+## 2026-12-28: results of E20 and E21, the direct test of the equation
+
+The same experiment as E1 near its two limits, two times: on the laptop, whose server is faster since 26 December, and on the second computer.
+80 runs and 4000 uplinks each.
+
+| Experiment | Window | Published prediction | Measured, interval at 95 % | Equation with the `p` of the experiment | Second method |
+|---|---|---|---|---|---|
+| E20, `p` = 314.0 ms | RX1 | 320.9 ms (318.4 to 323.4) | 321.3 ms (321.2 to 321.4) | 321.6 ms | 321.50 ms |
+| | RX1 or RX2 | 410.3 ms (408.8 to 411.8) | 410.9 ms (410.8 to 411.0) | 410.6 ms | 410.60 ms |
+| E21, `p` = 310.9 ms | RX1 | 323.2 ms (320.7 to 325.7) | 323.0 ms (323.0 to 323.0) | 323.1 ms | 323.05 ms |
+| | RX1 or RX2 | 411.5 ms (410.0 to 413.0) | 411.0 ms (411.0 to 411.0) | 411.5 ms | 411.42 ms |
+
+- **The limits moved as the equation says.** Section 19 announced 13.7 ms more for RX1 and 7.3 ms more for RX1 or RX2. The limits of E20 are 13.7 and 8.1 ms above those of E1.
+- **The four limits are in their intervals.** In E21, all the 160 rates are too. In E20, 154 of 160 are: the six others are at 322 and 410 ms, the last delays before the two limits.
+  There, `p` = 314.0 ms and not 315.4 ms as in the prediction is enough to change a rate from 6.5 to 27.6 %.
+- **The interval of E21 has no width.** The passage is shorter than the step of 2 ms: 99.2 % in RX1 at 322 ms, and 2.4 % at 324 ms. The second method does not depend on the step.
+
+**One attempt of E21 failed before its first packet, and the next one was good.** `bench.sh up` said that the address of the bench did not exist, and it existed.
+The check was `ip ... | grep -q`: `grep -q` ends when it finds the line, and if `ip` still writes, the system stops it with an error (SIGPIPE). With `pipefail`,
+the check then fails. With 13 addresses, 5 of 3000 checks failed. No result is concerned, because the check comes before the measurement. Three scripts had this
+error, and two tests now have a long list of addresses.
+
+## 2026-12-28: result of E13, the bridge on the gateway
+
+| Experiment | Window | Published prediction | Measured, interval at 95 % | Equation with the `p` of the experiment | Second method |
+|---|---|---|---|---|---|
+| E13, `p` = 311.1 ms | RX1 or RX2 | 823.0 ms (820.5 to 825.5) | 822.6 ms (822.2 to 823.2) | 822.9 ms | 822.94 ms |
+
+- **The place of one program doubles the delay that the link can have.** E21 and E13 have the same computer, the same server, the same gateway and the same RX1 delay.
+  With the bridge near the server, the limit is 411.0 ms. With the bridge on the gateway, the refusal does not cross the link, and the limit is 822.6 ms.
+- 80 runs, 4000 uplinks, no refused attempt. 159 of 160 rates of a run are in their interval. The other one is at 823 ms, the delay of the limit: 12 answers of 50
+  in time, and the interval begins at 28 %. Its `p` is 311.5 ms, the largest of the five runs of this delay. There, 0.7 ms more changes the count from 24 to 12.
+
+## 2026-12-28: results of E17 and E19, the server The Things Stack
+
+| Experiment | Window | Published prediction | Measured, interval at 95 % | Equation with the `p` of the experiment | Second method |
+|---|---|---|---|---|---|
+| E17 | end of RX1 | 251.8 ms (247.1 to 255.7) | 252.8 ms (251.4 to 254.2) | 252.8 ms |  |
+|  | start of RX2 | 513.9 ms (504.5 to 521.8) | 514.4 ms (513.1 to 515.8) | 515.9 ms |  |
+|  | end of RX2 | 751.8 ms (747.1 to 755.7) | 752.1 ms (751.4 to 753.0) | 752.8 ms |  |
+
+- **E17**: 140 runs, 7700 uplinks, 0 refused attempts, `p` = 451.4 ms (runs: 444.4 to 460.7). 535 of 560 rates of a run are in their interval, and 107 of 112 settings have all their runs in it.
+
+**E19**: 45 runs, 2475 uplinks, 0 refused attempts, `p` = 451.5 ms (runs: 445.0 to 457.6). 160 of 180 rates of a run are in their interval, and 32 of 36 settings have all their runs in it. Measured rate, and in parentheses the published prediction or its interval:
+
+| Delay | RX1 | RX2 | LOST | No order | Lost, RX2 was possible |
+|---|---|---|---|---|---|
+| 200 ms | 100.0 % (100.0) | 0.0 % (0.0) | 0.0 % (0.0) | 0.0 % (0.0) | 0.0 % (0.0) |
+| 250 ms | 56.8 % (45.2 to 61.6) | 33.6 % (27.6 to 45.6) | 9.6 % (5.6 to 14.8) | 0.0 % (0.0) | 9.6 % (9.3) |
+| 300 ms | 0.0 % (0.0) | 100.0 % (100.0) | 0.0 % (0.0) | 0.0 % (0.0) | 0.0 % (0.0) |
+| 350 ms | 0.0 % (0.0) | 100.0 % (100.0) | 0.0 % (0.0) | 0.0 % (0.0) | 0.0 % (0.0) |
+| 400 ms | 0.0 % (0.0) | 100.0 % (100.0) | 0.0 % (0.0) | 0.0 % (0.0) | 0.0 % (0.0) |
+| 450 ms | 0.0 % (0.0) | 99.2 % (100.0) | 0.0 % (0.0) | 0.8 % (0.0) | 0.0 % (0.0) |
+| 500 ms | 0.0 % (0.0) | 99.6 % (100.0) | 0.0 % (0.0) | 0.4 % (0.0) | 0.0 % (0.0) |
+| 600 ms | 0.0 % (0.0) | 100.0 % (100.0) | 0.0 % (0.0) | 0.0 % (0.0) | 0.0 % (0.0) |
+| 700 ms | 0.0 % (0.0) | 100.0 % (100.0) | 0.0 % (0.0) | 0.0 % (0.0) | 0.0 % (0.0) |
+
+- **The model of the second server is right.** Its three limits are in their intervals, 0.3 to 1.0 ms from the published prediction. From 253 to 514 ms, the server loses
+  most of the answers although RX2 was possible.
+- **One line is the cause.** With the complete round trip in the scheduler and not one half (`bench/tts/full-rtt.patch`), the gateway refuses no order between 300 and 700 ms.
+- The first five uplinks of each run do not count in the table and in the limits, as published before: the server uses the round trip only with five values (F26).
+
+**Seven uplinks of 10,175 got no order, and the model does not predict this.** Their delays are 350, 450 (two), 500, 650, 775 and 850 ms, and the tool and the log of the
+gateway agree. `p` of this server has a cycle: it grows by 12 ms from one uplink to the next, and after 100 ms it starts again (F26). All the seven are where the cycle starts again.
+The uplink before has a `p` of 31 to 46 ms more than the median of its run, and the one after of 33 to 45 ms less. The source code explains it (new fact F30): if Redis answers less
+than 1 ms before the time of an order, the server asks for one more wait below 1 ms. `go-redis` 9.18.0 writes this wait as 0, and for Redis 0 has no end. The order then waits for
+the next uplink. The library corrected this on 13 November 2026 (pull request 4292, version 9.24.0), and the server still asks for 9.18.0. No conclusion changes: the effect is
+0.07 % of the uplinks, and it does not depend on the delay of the link.
+
+## 2026-12-28: result of E15, a gateway that cannot receive while it transmits
+
+**E15**: 40 runs, 18000 uplinks, 0 refused attempts, `p` = 310.7 ms (runs: 310.3 to 311.2). 115 of 120 rates of a run are in their interval, and 23 of 24 settings have all their runs in it. Means outside: 380 ; 50 ; 9 not_received 24.5 % and not 24.9 to 27.5 %. Measured rate, and in parentheses the published prediction or its interval:
+
+| Delay | Devices | SF of RX2 | Uplinks not received | Accepted | Transmitted |
+|---|---|---|---|---|---|
+| 100 ms | 10 | 9 | 5.2 % (3.1 to 6.3) | 94.5 % (93.6 to 96.8) | 94.5 % (93.6 to 96.8) |
+| 100 ms | 10 | 12 | 7.5 % (4.7 to 8.2) | 91.6 % (91.3 to 95.0) | 90.9 % (90.3 to 94.4) |
+| 100 ms | 50 | 9 | 22.5 % (21.6 to 23.7) | 74.9 % (73.8 to 75.9) | 74.9 % (73.8 to 75.9) |
+| 100 ms | 50 | 12 | 37.9 % (35.6 to 38.7) | 55.7 % (55.0 to 58.0) | 49.3 % (48.0 to 51.5) |
+| 380 ms | 10 | 9 | 6.7 % (6.2 to 10.0) | 86.3 % (83.9 to 88.4) | 83.9 % (82.0 to 86.6) |
+| 380 ms | 10 | 12 | 27.9 % (25.8 to 31.3) | 67.5 % (64.2 to 69.6) | 49.7 % (46.2 to 50.0) |
+| 380 ms | 50 | 9 | 24.5 % (24.9 to 27.5) | 56.9 % (55.3 to 57.3) | 52.3 % (50.8 to 52.8) |
+| 380 ms | 50 | 12 | 51.5 % (50.8 to 54.2) | 36.0 % (34.7 to 37.0) | 17.5 % (16.9 to 17.7) |
+
+- 115 of 120 rates of a run are in their interval, and 23 of 24 means. The mean outside is 24.5 % of uplinks not received, and its interval begins at 24.9 %
+  (50 devices, 380 ms, RX2 with SF9). With 24 comparisons at 95 %, at least one outside happens in 71 % of the cases.
+- **A slow link also costs uplinks.** With 50 devices at 380 ms, the gateway does not receive 51.5 % of them if RX2 uses SF12, the default, and 24.5 % if it uses SF9.
+
+## 2026-12-28: results of E18, the emulator of another team
+
+**E18**: 12 runs, 960 uplinks, 0 refused attempts, `p` = 452.0 ms (runs: 445.4 to 461.0).
+
+| Added delay | Runs | Uplinks | RX1 | RX2 | Lost | No order | Lost, RX2 was possible | Orders with the right sign of the margin | Waiting time in the gateway, median ; maximum |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 ms | 3 | 232 | 99.6 % | 0.4 % | 0.0 % | 0.0 % | 0.0 % | 232 of 232 | 4.9 ; 10.0 ms |
+| 250 ms | 3 | 220 | 48.6 % | 2.3 % | 48.6 % | 0.5 % | 48.6 % | 198 of 219 | 5.3 ; 61.1 ms |
+| 350 ms | 3 | 258 | 0.0 % | 0.4 % | 99.6 % | 0.0 % | 99.6 % | 258 of 258 | 4.4 ; 17.8 ms |
+| 600 ms | 3 | 250 | 0.0 % | 70.8 % | 6.4 % | 22.8 % | 6.4 % | 193 of 193 | 5.4 ; 85.5 ms |
+
+- **All the rates are in the ranges of section 16**, and also the statements about the wait in the gateway. The two results that show a wrong
+  explanation did not come: no order for RX1 was accepted at 350 ms, and the margin minus the wait of a refused order is 4.5 ms at the most.
+- At 250 ms, the gateway refused 21 orders with a positive margin, up to 31.5 ms. With the margin minus the wait, one limit separates all the 902
+  orders: the refused ones up to 4.5 ms, the accepted ones from 5.8 ms.
+- **The 57 uplinks without an order at 600 ms:** the answer before still occupies the radio. If the window RX2 of an uplink opens less than 1.26 s after
+  the start of another answer, there is never an order. After 2.0 s, there is always one. Between them, it depends on the length of that answer. 232
+  uplinks have an answer before them, and all agree.
+- At 600 ms, 15 of the 16 lost answers are among the first five uplinks of a run. The other one (`d600-r2`, uplink 42) comes from the wait in
+  the gateway: the next uplink waited 85 ms there, so the clock of the server was late by 85 ms more than usual, and the server took RX1.
+- One uplink at 250 ms got no order (`d250-r2`, uplink 15). Its cause is not known: no other answer is near, and the cause of section C.7 of the report
+  does not agree with the uplink after it.
+
+## 2026-12-28: how does The Things Stack choose the window? The answer of the traffic alone
+
+This analysis is new. It was written after the measurements, so it has no published prediction (`bench/tts/rule.py`, `data/rule.csv`,
+`figures/rule.svg`). For each order, the capture gives the window and the time that was left before RX1 when the order left the server.
+
+| Experiment | Orders after five round trips | Factor of the round trip, nothing known | Constant, with the factor of the source code |
+|---|---|---|---|
+| E17, the official server | 6996 | 0.498 to 0.508 | 32.55 to 32.74 ms (factor 1/2) |
+| E19, one line changed | 2247 | 0.634 to 9.7 (the two windows exist at one delay only) | 32.52 to 32.83 ms (factor 1) |
+| E18, the traffic of another team | 841 | 0.256 or more | 22.13 to 42.23 ms (factor 1/2) |
+
+- **One line separates all the 6996 orders of E17**, and its factor is one half of the round trip. The source code says one half plus 32.5 ms (F24). The round
+  trip of the server contains also the time of the gateway program, which can explain the 0.05 to 0.24 ms.
+- **The rule of E17 gives the orders of the two others.** E19 needs the complete round trip and the same constant, so the change of the server changed the factor
+  and nothing else. In E18, 834 of 841 orders follow the rule. The 7 others are for RX2, because an older answer occupies the radio at the start of RX1.
+- E18 shows also that the clock of the server comes from the last uplink that arrived (F23): with the own uplink of each order, one order is wrong.
+
+## 2026-12-28: results of E8, load and windows
+
+**E8**: 30 runs, 13500 uplinks, 2 refused attempts, `p` = 310.6 ms (runs: 310.3 to 311.2). 30 of 30 rates of a run are in their interval, and 6 of 6 settings have all their runs in it. Measured rate, and in parentheses the published prediction or its interval:
+
+| Delay | Devices | `rx_window` | SF of RX2 | Accepted | Transmitted |
+|---|---|---|---|---|---|
+| 100 ms | 10 | 0 | 9 | 99.6 % (99.9) | 99.6 % (99.6 to 100.0) |
+| 100 ms | 10 | 1 | 12 | 95.2 % (95.9) | 95.2 % (94.5 to 97.3) |
+| 100 ms | 50 | 0 | 9 | 93.0 % (93.0) | 93.0 % (92.1 to 93.9) |
+| 100 ms | 50 | 1 | 12 | 81.5 % (82.1) | 81.5 % (81.1 to 83.1) |
+| 380 ms | 10 | 0 | 9 | 92.5 % (95.1) | 89.9 % (88.8 to 93.1) |
+| 380 ms | 50 | 0 | 9 | 73.1 % (79.1) | 65.9 % (65.8 to 67.6) |
+
+- 30 of 30 rates of a run are in their interval. With RX2 at SF9, 50 devices at 380 ms get 65.9 % of their answers, and 24.7 % with SF12 (E3).
+- Without RX2, 50 devices at 100 ms get 81.5 % of their answers, and 59.0 % with RX2 at SF12 (E3): a long answer in RX2 costs more answers than it saves.
+- The accepted orders have no published interval. At 380 ms, the bridge accepts 73.1 %, and the file of the prediction says 79.1 % for the older `p`
+  of 341.6 ms. The entry about E3 explains it: this rate depends on `p`, and the transmitted rate does not.
+- Two attempts were refused and measured again: the server used an older token (F16).
+
+## 2026-12-29: results of E5, E7, E9 and E10, the settings of an operator
+
+| Experiment | Window | Published prediction | Measured, interval at 95 % | Equation with the `p` of the experiment | Second method |
+|---|---|---|---|---|---|
+| E5 | RX1 | 328.2 ms (325.7 to 330.7) | 328.5 ms (328.3 to 328.7) | 328.2 ms | 328.14 ms |
+|  | RX1 or RX2 | 414.0 ms (412.5 to 415.5) | 413.9 ms (413.6 to 414.3) | 414.0 ms | 413.95 ms |
+| E7 | RX2 | 823.2 ms (820.7 to 825.7) | 823.0 ms (823.0 to 823.0) | 823.1 ms | 823.09 ms |
+| E9 | RX1 | 323.2 ms (320.7 to 325.7) | 322.6 ms (322.5 to 322.6) | 323.2 ms | 323.14 ms |
+|  | RX1 or RX2 | 411.5 ms (410.0 to 413.0) | 412.4 ms (412.4 to 412.5) | 411.5 ms | 411.45 ms |
+| E10 | RX1 | 398.2 ms (395.7 to 400.7) | 398.6 ms (398.5 to 398.7) | 398.1 ms | 398.09 ms |
+|  | RX1 or RX2 | 449.0 ms (447.5 to 450.5) | 449.0 ms (449.0 to 449.0) | 449.0 ms | 449.03 ms |
+
+- **E5**: 115 runs, 5750 uplinks, 1 refused attempt, `p` = 310.8 ms (runs: 310.3 to 311.3). 230 of 230 rates of a run are in their interval, and 46 of 46 settings have all their runs in it.
+- **E7**: 125 runs, 6250 uplinks, 0 refused attempts, `p` = 311.0 ms (runs: 310.4 to 311.6). 249 of 250 rates of a run are in their interval, and 49 of 50 settings have all their runs in it.
+- **E9**: 100 runs, 5000 uplinks, 0 refused attempts, `p` = 4310.9 ms (runs: 4310.4 to 4311.4). 200 of 200 rates of a run are in their interval, and 40 of 40 settings have all their runs in it.
+- **E10**: 115 runs, 5750 uplinks, 0 refused attempts, `p` = 160.9 ms (runs: 160.5 to 161.5). 230 of 230 rates of a run are in their interval, and 46 of 46 settings have all their runs in it.
+
+- **The seven limits are in their intervals.** The reference is E21, with the same computer: 323.0 ms and 411.0 ms.
+- **E5:** a gateway that needs the order 10 ms later moves the two limits by 5.5 ms and 2.9 ms. The equations say 5.1 and 2.5 ms, with the `p` of the two
+  experiments. This change has the size of an error of measurement in other methods, so it needs steps of 1 or 2 ms.
+- **E7:** without the attempt in RX1, the limit is 823.0 ms, 2.0 times the limit of E21. At 816 ms, one uplink of 250 is lost: for this one message, the server needed
+  16 ms more than the median, and the margin was 15 ms.
+- **E9:** an RX1 delay of 5 s in the devices only changes nothing for the link, because the server waits 4 s more: `p` is 4310.9 ms.
+- **E10:** 150 ms less in the server move the limits by 75.6 ms and 38.0 ms: one half and one quarter of 150 ms, as the equations say (75.0 and 37.5 ms).
+
+## 2026-12-29: results of E11, E12 and E14, two gateways, unequal delays and random delays
+
+**E11**: 85 runs, 4250 uplinks, 1 refused attempt, `p` = 311.1 ms (runs: 310.4 to 311.7). 255 of 255 rates of a run are in their interval, and 51 of 51 settings have all their runs in it. Measured rate, and in parentheses the published prediction or its interval:
+
+| Delay | Delay of the second gateway | Better signal, or priorities | RX1 | RX2 | LOST |
+|---|---|---|---|---|---|
+| 50 ms | 150 ms | slow | 100.0 % (100.0) | 0.0 % (0.0) | 0.0 % (0.0) |
+| 50 ms | 240 ms | slow | 100.0 % (100.0) | 0.0 % (0.0) | 0.0 % (0.0) |
+| 50 ms | 260 ms | slow | 100.0 % (100.0) | 0.0 % (0.0) | 0.0 % (0.0) |
+| 250 ms | 350 ms | slow | 100.0 % (100.0) | 0.0 % (0.0) | 0.0 % (0.0) |
+| 250 ms | 380 ms | slow | 100.0 % (100.0) | 0.0 % (0.0) | 0.0 % (0.0) |
+| 250 ms | 440 ms | slow | 0.0 % (0.0) | 100.0 % (100.0) | 0.0 % (0.0) |
+| 250 ms | 460 ms | slow | 100.0 % (100.0) | 0.0 % (0.0) | 0.0 % (0.0) |
+| 290 ms |  | alone | 100.0 % (100.0) | 0.0 % (0.0) | 0.0 % (0.0) |
+| 290 ms | 330 ms | slow | 100.0 % (100.0) | 0.0 % (0.0) | 0.0 % (0.0) |
+| 290 ms | 400 ms | slow | 0.0 % (0.0) | 100.0 % (100.0) | 0.0 % (0.0) |
+| 290 ms | 430 ms | slow | 0.0 % (0.0) | 100.0 % (100.0) | 0.0 % (0.0) |
+| 290 ms | 440 ms | slow | 0.0 % (0.0) | 100.0 % (100.0) | 0.0 % (0.0) |
+| 290 ms | 455 ms | slow | 0.0 % (0.0) | 0.0 % (0.0) | 100.0 % (100.0) |
+| 290 ms | 470 ms | priority | 98.0 % (97.6 to 100.0) | 0.0 % (0.0) | 2.0 % (0.0 to 2.4) |
+| 290 ms | 470 ms | random | 52.4 % (43.6 to 56.0) | 0.0 % (0.0) | 47.6 % (44.0 to 56.4) |
+| 290 ms | 480 ms | slow | 0.0 % (0.0) | 0.0 % (0.0) | 100.0 % (100.0) |
+| 290 ms | 500 ms | slow | 100.0 % (100.0) | 0.0 % (0.0) | 0.0 % (0.0) |
+
+**E12**: 15 runs, 750 uplinks, 0 refused attempts, `p` = 310.8 ms (runs: 310.6 to 311.2). 45 of 45 rates of a run are in their interval, and 9 of 9 settings have all their runs in it. Measured rate, and in parentheses the published prediction or its interval:
+
+| To the server | Back | RX1 | RX2 | LOST |
+|---|---|---|---|---|
+| 100 ms | 546 ms | 63.6 % (46.0 to 86.0) | 36.4 % (14.0 to 54.0) | 0.0 % (0.0) |
+| 323 ms | 323 ms | 61.6 % (46.0 to 86.0) | 38.4 % (14.0 to 54.0) | 0.0 % (0.0) |
+| 546 ms | 100 ms | 61.2 % (46.0 to 86.0) | 38.8 % (14.0 to 54.0) | 0.0 % (0.0) |
+
+**E14**: 20 runs, 1000 uplinks, 0 refused attempts, `p` = 310.6 ms (runs: 289.7 to 327.6). 50 of 60 rates of a run are in their interval, and 10 of 12 settings have all their runs in it. Means outside: 343 ; 40 RX1 18.0 % and not 18.8 to 29.6 %, 343 ; 40 RX2 82.0 % and not 70.4 to 81.2 %. Measured rate, and in parentheses the published prediction or its interval:
+
+| Delay | Standard deviation | RX1 | RX2 | LOST |
+|---|---|---|---|---|
+| 300 ms | 40 ms | 82.0 % (74.4 to 84.0) | 18.0 % (16.0 to 25.6) | 0.0 % (0.0) |
+| 343 ms | 0 ms | 0.0 % (0.0) | 100.0 % (100.0) | 0.0 % (0.0) |
+| 343 ms | 40 ms | 18.0 % (18.8 to 29.6) | 82.0 % (70.4 to 81.2) | 0.0 % (0.0 to 0.4) |
+| 400 ms | 40 ms | 0.0 % (0.0 to 1.2) | 71.2 % (65.6 to 76.8) | 28.8 % (22.8 to 34.0) |
+
+- **E11: the slow gateway can remove all the answers of the fast one** (290 and 455 ms, 290 and 480 ms). With 500 ms, its copy arrives after the 200 ms of the server, so the
+  server does not see it, and all the answers are accepted again. The priority of the gateways repairs the network when the two signals are good: 98.0 % and not 52.4 %.
+- **E12: only the sum of the two directions counts.** The sum is 646 ms, near the limit of RX1. The three ways to divide it give 63.6, 61.6 and 61.2 % in RX1 (published: 66.3 %, 46 to 86).
+  These three rates do not differ (chi-square: 0.35 with 2 degrees of freedom). The round trip, measured with `ping` before each run, is 646.1 ms
+  for the three settings: a program at the gateway cannot see which direction is slow, and it does not need to know it.
+- **E14: at 343 ms, the mean is just outside its range.** RX1 has 18.0 % of the answers, and the range is 18.8 to 29.6 %. The network drew delays that are on average 7.8 ms
+  longer than the setting for these 250 messages (standard error: 3.5 ms). With these longer delays, a normal distribution gives 20 % and not 24 %, so chance explains most of the difference.
+  Over the 750 messages of the three settings, the delays are 1.2 ms longer (standard error: 2.1 ms). The two other settings are in their ranges. No run was repeated, and the
+  prediction did not change.
+- A random delay makes the limits soft: at 300 ms, 18.0 % of the answers use RX2, and at 400 ms, 28.8 % are lost. With a constant delay on the same computer, the two rates are 0 (E6: 150 of 150 in RX1 at 300 ms, 150 of 150 in RX2 at 400 ms).
