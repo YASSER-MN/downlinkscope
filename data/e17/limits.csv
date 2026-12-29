@@ -1,0 +1,4 @@
+window,limit_ms,limit_low_ms,limit_high_ms,difference_ms,predicted_ms,predicted_low_ms,predicted_high_ms,as_predicted,p_ms,equation_ms,equation_difference_ms,equation_confirmed
+RX1_end,252.8,251.4,254.2,1.0,251.8,247.1,255.7,1,451.4,252.8,0.0,
+RX2_start,514.4,513.1,515.8,0.5,513.9,504.5,521.8,1,451.4,515.9,-1.5,
+RX2_end,752.1,751.4,753.0,0.3,751.8,747.1,755.7,1,451.4,752.8,-0.7,

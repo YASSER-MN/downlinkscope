@@ -26,6 +26,9 @@ measurement. `bench/README.md` explains the bench, and `docs/spec/SPEC.md` the e
 | `e14/` | experiment E14, a random delay: 20 runs | 29 December 2026 |
 | `e15/` | experiment E15, a gateway that hears nothing while it transmits: 40 runs of 300 s | 28 December 2026 |
 | `e16/` | experiment E16, each frame comes two times: 4 runs of 20 frames | 27 December 2026 |
+| `e17/` | experiment E17, The Things Stack, 0 to 1000 ms: 140 runs of 55 uplinks | 28 December 2026 |
+| `e18/` | experiment E18, the emulator ELoRa with The Things Stack at 0, 250, 350 and 600 ms: 12 runs of 5 minutes (`bench/elora/experiment.py`) | 28 December 2026 |
+| `e19/` | experiment E19, E17 with one line of the server changed: 45 runs | 28 December 2026 |
 | `e20/` | experiment E20, E1 again near its two limits, with the faster server of the laptop: 80 runs | 28 December 2026 |
 | `e21/` | experiment E21, the same list on the second computer: the reference for E5, E7, E9, E10 and E13. 80 runs | 28 December 2026 |
 | `p-315/` | the second set of predictions, for a faster server: `p` = 315.4 ms (specification, section 19) | calculated |
