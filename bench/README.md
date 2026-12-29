@@ -53,7 +53,8 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 | `measures.py` | times of one run, used by the programs above |
 | `gateway/`, `semtech_queue.py` | the original queue of the Semtech gateway (`third_party/semtech`), for Python. `make bench-lib` builds it |
 | `load.py` | simulation of several devices with this queue |
-| `predict.sh` | makes all the files `data/prediction-*.csv` again |
+| `predict.sh` | makes the files `data/prediction-*.csv` again, but not the one of `e22` |
+| `tcp_link.py` | the prediction of `e22`: what the TCP of Linux does on a slow link that loses packets |
 | `analyse.py` | compares the runs of an experiment with its published prediction |
 | `causes.py` | counts the answers of the gateway for each setting: `data/NAME/causes.csv` (`make reproduce`) |
 | `second_machine.sh`, `second_machine.py` | the same work on another computer, and the limits of the two computers in one table (E6) |
@@ -177,8 +178,16 @@ together with the rules and the program of the analysis (`docs/spec/SPEC.md`,
 section 7). They use only the measured times of the server in `data/e0`. The experiments
 `e11` to `e16` came later: their predictions are in section 14, and `campaign.py` refuses to
 start them while this section has the word DATE and not the date of its publication.
-The same rule is for `e17`, `e18` and `e19` with the sections 15, 16 and 17. The source of the predictions of `e17` and
-`e19` is `data/e0-tts`.
+The same rule is for `e17`, `e18` and `e19` with the sections 15, 16 and 17, and for `e22` with section 21. The source of the
+predictions of `e17` and `e19` is `data/e0-tts`.
+
+`e22` has the bridge on the gateway and a link that loses packets. TCP then sends the lost segments again, and no equation of the model
+says when. So `tcp_link.py` measures its prediction, with the TCP of Linux on an imitated link, without the bench. This is a matter of chance, so
+`make predictions` does not make this file again:
+
+```sh
+python3 bench/tcp_link.py data/e20/runs >FILE   # 22 minutes. Needs user namespaces, no root rights
+```
 
 Since 26 December the server is faster, so `e5`, `e7` and `e9` to `e15` have a second set of predictions in `data/p-315/`, from the
 first 119 runs of `e4` (specification, section 19). `campaign.py` waits for the date of this section too. `analyse.py` compares a campaign
@@ -250,7 +259,8 @@ from `bench.sh up`) in the namespace of the gateway, with `chirpstack/bridge-on-
 process. `relay.py` copies its MQTT connection to the broker, which has an address only in the network of the
 containers. The capture is on `lo`. A second capture on `gw0` must stay empty: else the bridge of the container
 also took part, and the run is refused. This bridge forgets a gateway after 60 to 120 s, so the campaign waits 125 s
-before the first of these runs.
+before the first of these runs. With losses, the connection and its subscription can need several seconds more, and a late order must still be in the
+capture. So these runs wait 15 s more before the first uplink, and 10 s more after the last one.
 
 `campaign.py` applies all the settings at the start of each call, and after a run that shows a wrong
 one. Else it changes a setting only if the last run had another one (`results/server.json`). After

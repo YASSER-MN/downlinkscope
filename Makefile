@@ -131,6 +131,7 @@ test: $(TEST_BIN) $(TARGET) $(GATEWAY_LIB)
 	python3 tests/bench/test_analyse.py
 	python3 tests/bench/test_elora.py
 	python3 tests/bench/test_rule.py
+	python3 tests/bench/test_tcp_link.py
 	bash tests/cli.sh $(TARGET)
 	tests/golden/check.sh $(TARGET)
 	tests/golden/live.sh $(TARGET)

@@ -45,6 +45,7 @@ measurement. `bench/README.md` explains the bench, and `docs/spec/SPEC.md` the e
 | File | Content | Made by |
 |---|---|---|
 | `prediction-*.csv`, `p-315/prediction-*.csv`, `p-311/prediction-*.csv` | the three sets of predictions. Each one is published before the first run of its experiment | `bench/predict.sh` |
+| `prediction-e22.csv` | the prediction of E22, also published before its first run (specification, section 21) | `bench/tcp_link.py data/e20/runs`. It is measured with the TCP of Linux, so another start gives nearly the same numbers |
 | `NAME/runs.csv` | one line for each run, see below | `bench/campaign.py` |
 | `NAME/runs/RUN.tool.csv` | output of `downlinkscope` for the capture, one line for each uplink (specification, section 10) | the tool |
 | `NAME/runs/RUN.gateway.csv` | log of the simulated gateway, one line for each uplink | `bench/refsim.py` |

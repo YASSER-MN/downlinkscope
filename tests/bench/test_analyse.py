@@ -236,6 +236,19 @@ class Campaign(unittest.TestCase):
         self.assertEqual({row["quantity"]: row["runs_as_predicted"] for row in self.run_analysis("e2")},
                          {"RX1": "0", "RX2": "1", "LOST": "1", "NO_ORDER": "0"})  # fmt: skip
 
+    def test_loss_with_the_bridge_on_the_gateway(self):
+        """e22: the five runs together, and an uplink without an order is lost too. One run far from the others changes nothing."""
+        table = "".join(f",{name}{part}_pct" for name in ("rx1", "rx2", "lost") for part in ("", "_low", "_high"))
+        (self.folder / "prediction-e22.csv").write_text(f"delay_ms,loss_pct{table}\n380,10,0,0,0,76,70,82,24,18,30\n", encoding="ascii")
+        for lost, expected in (((20, 20, 20, 20, 38), "5"), ((16, 16, 16, 16, 16), "0")):
+            rows = [{"run": f"a{number}", "delay_ms": 380, "loss_pct": 10, "uplinks": 50, "radio_busy": 0, "RX1": 0,
+                     "RX2": 50 - count // 2, "LOST": count // 2 - 1, "NO_ORDER": 1} for number, count in enumerate(lost)]  # fmt: skip
+            self.write("e22/runs.csv", rows)
+            lines = {row["quantity"]: row for row in self.run_analysis("e22")}
+            self.assertEqual(list(lines), ["RX1", "RX2", "LOST"])
+            self.assertEqual([line["runs_as_predicted"] for line in lines.values()], ["5", expected, expected])
+            self.assertEqual(lines["LOST"]["mean_pct"], f"{sum(lost) / 5:.1f}")
+
     # --- E11 to E16: artificial campaigns with the published tables ---
 
     TABLES = ("e11", "e12", "e13", "e14", "e15")
@@ -757,13 +770,13 @@ class Published(unittest.TestCase):
         self.assertLess(e4[(2305,)]["in_time"][0], 100)
 
     def test_each_experiment_has_its_prediction(self):
-        for name in ("e1", "e2", "e3", "e4", "e5", "e7", "e8", "e9", "e10"):
+        for name in ("e1", "e2", "e3", "e4", "e5", "e7", "e8", "e9", "e10", "e22"):
             self.assertTrue(analyse.predictions(name, DATA), name)
 
     def test_each_run_has_its_prediction(self):
         """The settings of the lists are those of the published tables, not one more and not one less. e5, e7 and e9 to
         e15: of the two later sets, but the second one has another sum of the two directions of e12."""
-        for folder, names in (("", ("e4", "e16")), ("p-315", (*analyse.FASTER_EXPERIMENTS, "e20")), ("p-311", (*analyse.FASTER_EXPERIMENTS, "e21"))):
+        for folder, names in (("", ("e4", "e16", "e22")), ("p-315", (*analyse.FASTER_EXPERIMENTS, "e20")), ("p-311", (*analyse.FASTER_EXPERIMENTS, "e21"))):
             for name in names:
                 planned = {analyse.setting(name, plan.complete(run)) for run in analyse.read_csv(ROOT / f"bench/campaigns/{name}.csv")}
                 check = self.assertNotEqual if (folder, name) == ("p-315", "e12") else self.assertEqual

@@ -7,7 +7,8 @@
 #
 # The files data/prediction-*.csv were published before the first run of E1 (see docs/spec/SPEC.md, section 7), the files of
 # data/p-315/ before the first run of E5, E7, E9 to E15 and E20 (section 19), and those of data/p-311/ before the first run on the
-# second computer after E6 (section 20). This script makes the same files: 'git diff data' then shows no difference.
+# second computer after E6 (section 20). This script makes the same files: 'git diff data' then shows no difference. The file of E22
+# (section 21) is not here: bench/tcp_link.py measures it.
 
 set -euo pipefail
 export LC_ALL=C

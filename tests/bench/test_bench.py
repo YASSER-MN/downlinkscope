@@ -842,7 +842,7 @@ class Checks(unittest.TestCase):
 
 class Publication(unittest.TestCase):
     """The predictions of e11 to e16 are on GitHub before the first run. Until then, section 14 has the word DATE.
-    For e17, it is section 15, and for e18 and e19 the sections 16 and 17. Section 19 has the second set, for a faster
+    For e17, it is section 15, for e18 and e19 the sections 16 and 17, and for e22 section 21. Section 19 has the second set, for a faster
     server, and section 20 the third one, for the second computer: e5, e7 and e9 to e15 wait for the two, e20 and e21 for one."""
 
     SPECIFICATION = ROOT / "docs/spec/SPEC.md"
@@ -870,11 +870,11 @@ class Publication(unittest.TestCase):
         for content, waits in (("## 14. A\nDATE\n## 15. B\nsince 28 December\n", False), ("## 14. A\n## 15. B\nsince DATE\n", True), ("## 14. A\n", True)):
             path.write_text(content, encoding="utf-8")
             self.assertEqual(bool(campaign.waits_for_publication("e17", path)), waits)
-            for name, number in (("e18", "16."), ("e19", "17.")):
+            for name, number in (("e18", "16."), ("e19", "17."), ("e22", "21.")):
                 path.write_text(content.replace("15.", number), encoding="utf-8")
                 self.assertEqual(bool(campaign.waits_for_publication(name, path)), waits)
         path.unlink()  # the other campaigns do not read it
-        for name in ("e1", "e2", "e3", "e4", "e8", "pilot2", "trial", "e0-tts", "pilot3", "pilot4", "pilot5", "pilot6"):
+        for name in ("e1", "e2", "e3", "e4", "e8", "pilot2", "trial", "e0-tts", "pilot3", "pilot4", "pilot5", "pilot6", "pilot7"):
             self.assertFalse(campaign.waits_for_publication(name, path))
 
     def test_section_14_is_there(self):

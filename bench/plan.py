@@ -120,6 +120,10 @@ CAMPAIGNS = {
     "e21": NORMAL | {"delay_ms": steps((312, 328, 2), (404, 416, 2))},
     # One run for each case of the second server that has a loss or another R. It is not a result.
     "pilot3": SECOND | {"repetitions": 1, "groups": [{"delay_ms": [350, 650]}, {"delay_ms": [350], "rx1_delay_s": [5]}]},
+    # The bridge on the gateway, as in e13, and a link that loses packets: TCP sends them again (section 21 of the specification).
+    "e22": NORMAL | {"delay_ms": [100, 380, 600], "loss_pct": [1, 5, 10], "bridge": ["gateway"]},
+    # One short run with its hardest setting, before it. It is not a result.
+    "pilot7": NORMAL | {"delay_ms": [600], "loss_pct": [10], "bridge": ["gateway"], "uplinks": [10], "repetitions": 1},
     # The same server with one line changed (bench/tts/full-rtt.patch). First one run that is not a result.
     "pilot5": CHANGED | {"delay_ms": [350], "repetitions": 1},
     "e19": CHANGED | {"delay_ms": [*range(200, 501, 50), 600, 700]},

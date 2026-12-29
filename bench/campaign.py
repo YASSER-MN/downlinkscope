@@ -299,10 +299,10 @@ class Campaign:
 
 
 # The sections of the specification with the prediction of a campaign, for those that wait for its publication.
-# Section 19 has the second set, for the faster server, and section 20 the third one, for the second computer.
+# Section 19 has the second set, for the faster server, section 20 the third one, for the second computer, and section 21 e22.
 SECTIONS = {
     **dict.fromkeys(("e5", "e7", "e9", "e10"), (19, 20)), **dict.fromkeys(("e11", "e12", "e13", "e14", "e15"), (14, 19, 20)),
-    "e16": (14,), "e17": (15,), "e18": (16,), "e19": (17,), "e20": (19,), "e21": (20,),
+    "e16": (14,), "e17": (15,), "e18": (16,), "e19": (17,), "e20": (19,), "e21": (20,), "e22": (21,),
 }  # fmt: skip
 
 

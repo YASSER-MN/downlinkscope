@@ -295,6 +295,13 @@ drain_s() {
         print r + 1 + (slowest + 8 * jitter) / 1000 + 1 }'
 }
 
+# pause_s DELAY LOSS: seconds from the first answer of the bridge on the gateway to the first uplink. The bridge answers PULL_DATA
+# when it is connected. Then its subscription crosses the link, and the server can send an order. Three round trips are
+# enough for the connection and the subscription. With losses, TCP can send a part of them again: 15 s more.
+pause_s() {
+    awk -v d="$1" -v q="$2" 'BEGIN { print 6 * d / 1000 + 1 + (q > 0 ? 15 : 0) }'
+}
+
 # setting NAME: one value of SETTINGS, or an empty text
 setting() {
     jq -r --arg name "$1" '.[$name] | values' <<<"${SETTINGS}"
@@ -353,15 +360,15 @@ validate_run() {
         sending="${RANDOM_TIMES[0]}"
     fi
     if ${BRIDGE_ON_GATEWAY}; then
-        # The bridge answers PULL_DATA when it is connected. Then its subscription crosses the link, and the
-        # server can send an order. Three round trips are enough for the connection and the subscription.
-        pause="$(awk -v d="$2" 'BEGIN { print 6 * d / 1000 + 1 }')"
+        pause="$(pause_s "$2" "$3")"
         traffic+=(--pause "${pause}")
         sending="$(awk -v t="${sending}" -v p="${pause}" 'BEGIN { print t + p }')"
         interface=(lo)
     fi
     sending="$(jq -r --argjson t "${sending}" '$t + (.repeat // 0) * (.repeat_after_s // 0)' <<<"${SETTINGS}")"
     drain="$(drain_s "${RX1_DELAY_S}" "$2" "$(setting delay_down_ms)" "$(setting second_delay_ms)" "$(setting jitter_ms)")"
+    # A segment of TCP that is lost two or three times in a row: its order arrives late, and it must still be in the capture.
+    ! ${BRIDGE_ON_GATEWAY} || drain="$(awk -v w="${drain}" -v q="$3" 'BEGIN { print w + (q > 0 ? 10 : 0) }')"
     # Wait below, PULL_DATA up to 10 times, uplinks, drain, last PULL_ACK, reserve.
     seconds="$(awk -v t="${sending}" -v w="${drain}" 'BEGIN { printf "%d", 2 + 10 + t + 2 * w + 8 }')"
 
@@ -630,6 +637,7 @@ main() {
     one:9) one "${@:2}" ;;
     warm-up:[234]) warm_up "${@:2}" ;;
     drain:3 | drain:6) drain_s "${@:2}" ;;
+    pause:3) pause_s "${@:2}" ;;
     options:2) print_options "$2" ;;
     wrong-setting:1) require_build && python3 bench/wrong_setting.py ;;
     campaign:[23]) campaign "${@:2}" ;;

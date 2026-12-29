@@ -32,6 +32,7 @@ import plan  # noqa: E402
 import secondary  # noqa: E402
 import settings  # noqa: E402
 import steps  # noqa: E402
+import tcp_link  # noqa: E402
 import validate  # noqa: E402
 
 PROGRAM = ROOT / os.environ.get("DLS_PROGRAM", "build/downlinkscope")
@@ -328,7 +329,8 @@ def published(name, column="delay_ms"):
 
 
 class Lists(unittest.TestCase):
-    COUNTS = {"e1": 230, "e2": 40, "e3": 30, "e4": 170, "e5": 115, "e7": 125, "e8": 30, "e9": 100, "e10": 115, "e20": 80, "e21": 80}
+    COUNTS = {"e1": 230, "e2": 40, "e3": 30, "e4": 170, "e5": 115, "e7": 125, "e8": 30, "e9": 100, "e10": 115, "e20": 80, "e21": 80,
+              "e22": 45}  # fmt: skip
 
     def runs(self, name):
         return plan.plan(plan.CAMPAIGNS[name])
@@ -353,11 +355,19 @@ class Lists(unittest.TestCase):
         self.assertEqual(sorted([*self.values("e3", *columns), *self.values("e8", *columns)]), sorted(predicted))
         self.assertEqual({setting[:2] for setting in self.values("e3", *columns)}, {(0, 12)})
 
+    def test_published_losses(self):
+        """e22: the settings of its prediction, and the bridge on the gateway in each run."""
+        rows = validate.read_csv(ROOT / "data/prediction-e22.csv")
+        self.assertEqual(self.values("e22", "delay_ms", "loss_pct"), {(int(row["delay_ms"]), int(row["loss_pct"])) for row in rows})
+        for name in ("e22", "pilot7"):
+            self.assertEqual(self.values(name, "bridge"), {("gateway",)})
+        self.assertLessEqual(self.values("pilot7", "delay_ms", "loss_pct"), self.values("e22", "delay_ms", "loss_pct"))
+
     def test_settings(self):
         """The settings of the server and of the gateway, one form for each campaign, but e8 has two."""
         columns = ("rx1_delay_s", "region_delay_s", "dedup_ms", "rx2_sf", "rx_window", "lead_time_ms")
         normal = (1, 1, 200, 12, 0, 42.5)
-        expected = {name: {normal} for name in ("e0", "e1", "e2", "e3", "e20", "e21", "pilot")} | {
+        expected = {name: {normal} for name in ("e0", "e1", "e2", "e3", "e20", "e21", "e22", "pilot")} | {
             "e4": {(5, 5, 200, 12, 0, 42.5)}, "e5": {(1, 1, 200, 12, 0, 32.5)}, "e7": {(1, 1, 200, 12, 2, 42.5)},
             "e8": {(1, 1, 200, 12, 1, 42.5), (1, 1, 200, 9, 0, 42.5)}, "e9": {(5, 1, 200, 12, 0, 42.5)},
             "e10": {(1, 1, 50, 12, 0, 42.5)},
@@ -365,7 +375,7 @@ class Lists(unittest.TestCase):
         self.assertEqual({name: self.values(name, *columns) for name in expected}, expected)
 
     def test_traffic(self):
-        for name in ("e1", "e2", "e4", "e5", "e7", "e9", "e10", "e20", "e21"):
+        for name in ("e1", "e2", "e4", "e5", "e7", "e9", "e10", "e20", "e21", "e22"):
             self.assertEqual(self.values(name, "devices", "uplinks", "gap_s", "duration_s"), {(8, 50, 2.2, "")}, name)
         self.assertEqual(self.values("e3", "devices", "uplinks", "duration_s"), {(1, 15, 300), (10, 150, 300), (50, 750, 300)})
         self.assertEqual(self.values("e2", "delay_ms", "loss_pct"), {(d, q) for d in (100, 380) for q in (0, 1, 5, 10)})
@@ -417,6 +427,19 @@ class Times(unittest.TestCase):
         for others, slowest in ((("", 500, ""), 4 * 500), (("", 50, ""), 4 * 100), ((510, "", ""), 2 * 610), ((0, "", ""), 2 * 100)):
             self.assertAlmostEqual(self.drain(1, 100, *others), 1 + 1 + slowest / 1000 + 1, 6, others)
         self.assertAlmostEqual(self.drain(1, 400, "", "", 40) - self.drain(1, 400), 8 * 0.040, 6)
+
+    def pause(self, delay, loss):
+        command = ["bash", ROOT / "bench/run.sh", "pause", str(delay), str(loss)]
+        return float(subprocess.run(command, check=True, capture_output=True, text=True).stdout)
+
+    def test_pause(self):
+        """Without losses, the runs of e13 stay the same. With losses, it is the time that the prediction of e22 has."""
+        self.assertEqual([self.pause(delay, 0) for delay in (0, 100, 600)], [1, 1.6, 4.6])
+        for delay, loss in self.lossy_settings():
+            self.assertAlmostEqual(self.pause(delay, loss), tcp_link.pause_s(delay / 1000), 6, (delay, loss))
+
+    def lossy_settings(self):
+        return {(run["delay_ms"], run["loss_pct"]) for run in plan.plan(plan.CAMPAIGNS["e22"])}
 
     def test_language_with_a_decimal_comma(self):
         """In French, awk writes 3,4 and reads 2.2 as 2. Then a capture is too short and the pauses are wrong."""

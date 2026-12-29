@@ -10,8 +10,8 @@ Usage: analyse.py NAME [--data data]
        analyse.py --limits FOLDER --server tts --e MS --k MS
          the three limits of e17, from the runs of e0-tts (data/prediction-limits-3.csv)
 
-The rules are in docs/spec/SPEC.md: section 7, section 14 for e11 to e16, section 15 for e17, section 17 for e19. They and this
-program were published before the first run of E1, and before the first run of E11. Each rate that
+The rules are in docs/spec/SPEC.md: section 7, section 14 for e11 to e16, section 15 for e17, section 17 for e19, section 21 for
+e22. They and this program were published before the first run of E1, and before the first run of E11. Each rate that
 is not as predicted has one line on the error output. Exit code: 0 also if a prediction is wrong,
 because this is a result. 2 an error.
 
@@ -73,7 +73,7 @@ NOT_MEASURED = {("e13", "RX1")}
 COLUMNS = {
     "e2": ("delay_ms", "loss_pct"), "e11": ("delay_ms", "second_delay_ms", "choice"), "e12": ("delay_up_ms", "delay_down_ms"),
     "e14": ("delay_ms", "jitter_ms"), "e15": ("delay_ms", "devices", "rx2_sf"), "e16": ("delay_ms",),
-    "e17": ("delay_ms",), "e19": ("delay_ms",),
+    "e17": ("delay_ms",), "e19": ("delay_ms",), "e22": ("delay_ms", "loss_pct"),
 }  # fmt: skip
 CHOICES = {("-1,8", ""): "slow", ("", ""): "random", ("", "100,1"): "priority"}  # signal and priority of a run of e11
 WINDOWS = {"RX1": ("RX1",), "in_time": ("RX1", "RX2")}  # in_time: RX1 or RX2
@@ -195,7 +195,7 @@ def predictions(name: str, data: pathlib.Path) -> dict[tuple, dict[str, tuple[fl
         near = {"first_RX1": 100, "first_LOST": 0, "repeated_NO_ORDER": 100}
         far = {"first_RX1": 0, "first_LOST": 100, "repeated_NO_ORDER": 100}
         return {(float(delay),): {key: (float(value),) * 3 for key, value in rates.items()} for delay, rates in ((100, near), (500, far))}
-    if name in COLUMNS:  # e11, e12, e14, e15, e17, e19
+    if name in COLUMNS:  # e11, e12, e14, e15, e17, e19, e22
         table = {}
         for row in read_csv(data / f"prediction-{name}.csv"):
             key = tuple(row[column] if column == "choice" or row[column] == "" else float(row[column]) for column in columns(name))
@@ -237,7 +237,7 @@ def setting(name: str, run: dict) -> tuple:
         return (float(run["delay_ms"]), float(run["jitter_ms"] or 0))
     if name == "e15":
         return (float(run["delay_ms"]), float(run["devices"]), float(run["rx2_sf"]))
-    if name == "e2":
+    if name in ("e2", "e22"):
         return (float(run["delay_ms"]), float(run["loss_pct"]))
     return (float(run["delay_ms"]), int(run["devices"]), int(run.get("rx_window", 0)), int(run.get("rx2_sf", 12)))
 
@@ -246,6 +246,8 @@ def quantities(name: str) -> dict[str, tuple[str, ...]]:
     """The columns of a run that belong to each quantity."""
     if name in ("e11", "e12", "e14"):
         return {key: (key,) for key in ("RX1", "RX2", "LOST")}
+    if name == "e22":  # an order that comes after the end of the run is not in the capture, and it is lost too
+        return {"RX1": ("RX1",), "RX2": ("RX2",), "LOST": ("LOST", "NO_ORDER")}
     if name == "e15":
         return {"not_received": ("not_received",), "accepted": ("RX1", "RX2"), "transmitted": ("SENT",)}
     if name == "e16":
@@ -288,7 +290,7 @@ def without_first(run: dict, folder: pathlib.Path) -> dict:
 
 def is_together(name: str, key: tuple) -> bool:
     """The experiments with a result that is a matter of chance: the runs of a setting are compared together."""
-    return name in ("e14", "e15", *SECOND_EXPERIMENTS) or (name == "e11" and key[2] in ("random", "priority"))
+    return name in ("e14", "e15", "e22", *SECOND_EXPERIMENTS) or (name == "e11" and key[2] in ("random", "priority"))
 
 
 def points(name: str, runs: list[dict], data: pathlib.Path) -> list[dict]:
@@ -313,7 +315,7 @@ def points(name: str, runs: list[dict], data: pathlib.Path) -> list[dict]:
                 good = ""  # a delay that this set does not have: p changed after the list was made
             elif quantity in ("in_time", POSSIBLE) or (quantity == "accepted" and name != "e15"):
                 good = ""  # no rule: RX1 and RX2, or the transmitted part, have it
-            elif is_together(name, key):  # sections 14, 15 and 17. The last digit of the mean can be too low
+            elif is_together(name, key):  # sections 14, 15, 17 and 21. The last digit of the mean can be too low
                 good = len(group) if expected_low - 1e-9 <= statistics.mean(rates) <= expected_high + 1e-9 else 0
             elif name in DELAY_EXPERIMENTS or name in ("e11", "e12", "e16"):  # rule 3: each run in the interval between the runs of e0
                 good = sum(expected_low <= value <= expected_high for value in rates)
@@ -420,7 +422,7 @@ def write(lines: list[dict], handle) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Compare an experiment with its published prediction")
-    parser.add_argument("name", nargs="?", choices=[f"e{number}" for number in range(1, 22) if number not in (6, 18)])
+    parser.add_argument("name", nargs="?", choices=[f"e{number}" for number in range(1, 23) if number not in (6, 18)])
     parser.add_argument("--data", type=pathlib.Path, default=pathlib.Path("data"))
     parser.add_argument("--limits", type=pathlib.Path, metavar="FOLDER", help="write the predicted limits from the runs of FOLDER")
     parser.add_argument("--p2", metavar="MS", help="only with --limits")
