@@ -76,7 +76,8 @@ require_root() {
 }
 
 topology_exists() {
-    ip netns list 2>/dev/null | grep -q -E "^${NS_GW}( |$)"
+    # No pipe: grep -q ends at the first match, and an ip that still writes would then end with an error.
+    grep -q -E "^${NS_GW}( |$)" <<<"$(ip netns list 2>/dev/null)"
 }
 
 # Read the options. DOWN_MS, SECOND_MS and JITTER_MS stay empty without their option.
@@ -265,7 +266,7 @@ cmd_set() {
     parse_impairment "$@"
     validate_impairment
     # A topology of an older version of this script has no second address.
-    if ! ip -n "${NS_GW}" -4 addr show dev "${IF_GW}" | grep -q -F " ${IP_GW2}/"; then
+    if ! grep -q -F " ${IP_GW2}/" <<<"$(ip -n "${NS_GW}" -4 addr show dev "${IF_GW}")"; then
         ip -n "${NS_GW}" addr add "${IP_GW2}/24" dev "${IF_GW}"
         set_static_neighbours
     fi

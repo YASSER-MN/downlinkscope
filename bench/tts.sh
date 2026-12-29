@@ -121,7 +121,8 @@ ensure_changed() {
 # start_server VARIANT: official or full-rtt
 start_server() {
     local other
-    ip -4 -o addr show | grep -q -F " ${SERVER_IP}/" ||
+    # No pipe: grep -q ends at the first match, and an ip that still writes would then end with an error.
+    grep -q -F " ${SERVER_IP}/" <<<"$(ip -4 -o addr show)" ||
         die "the address ${SERVER_IP} does not exist. Run 'sudo bench/netns.sh up' first."
     other="$(docker ps --quiet --filter label=com.docker.compose.project=dls)" || die "the Docker Engine does not answer"
     [[ -z ${other} ]] || die "ChirpStack runs, and it has the same address and port. Run 'bench/bench.sh down' first."

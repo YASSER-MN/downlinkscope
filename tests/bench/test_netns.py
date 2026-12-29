@@ -50,6 +50,14 @@ class NetworkScript(unittest.TestCase):
                 self.assertEqual(result.returncode, 0 if is_free else 1, result.stderr)
                 self.assertEqual(route in result.stderr, not is_free, result.stderr)
 
+    def test_many_namespaces(self):
+        """The bench is the first one of a long list: the check does not stop the program ip before its end."""
+        (self.root / "ip").write_text("#!/bin/bash\necho 'dls-gw (id: 0)'\nseq -f 'other-network-namespace-%.0f' 30000\n", encoding="ascii")
+        (self.root / "ip").chmod(0o755)
+        self.assertEqual(self.bash("topology_exists").returncode, 0)
+        self.functions = self.functions.replace("dls-gw", "dls-g")  # the begin of a name is not the name
+        self.assertEqual(self.bash("topology_exists").returncode, 1)
+
     def capture(self, **user):
         """The arguments of tcpdump, and the options of setpriv."""
         for name, text in (("ip", IP), ("setpriv", SETPRIV), ("tcpdump", TCPDUMP)):

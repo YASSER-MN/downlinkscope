@@ -245,6 +245,12 @@ class Scripts(unittest.TestCase):
         self.assertIn("netns.sh up", self.script("tts.sh", "up", code=1))
         self.assertEqual(self.calls(), [])
 
+    def test_many_addresses(self):
+        """The address is the first one of a long list: the check does not stop the program ip before its end."""
+        (self.root / "bin/ip").write_text(IP + "seq -f '%.0f: x inet 10.99.0.1/24 scope global' 30000\n", encoding="ascii")
+        for script in ("tts.sh", "bench.sh"):
+            self.script(script, "up")
+
     def test_down_and_reset(self):
         """A campaign calls down before the first start: there is nothing to stop, and this is not an error."""
         self.script("tts.sh", "down")

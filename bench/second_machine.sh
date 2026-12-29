@@ -67,7 +67,7 @@ machine() {
     uname -srm
     sed -n 's/^PRETTY_NAME=//p' /etc/os-release
     awk -F ': *' '/^model name/ { print $2; exit }' /proc/cpuinfo
-    cc --version | head -n 1
+    cc --version | sed -n 1p
     python3 --version
     git log -1 --format='commit %H' 2>/dev/null || echo "no commit: this is an archive"
     date -u +'%FT%TZ'
