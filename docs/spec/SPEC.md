@@ -154,8 +154,10 @@ number in this column cannot be removed.
 
 ### Validation and experiments
 
-Each point has five repetitions. The report gives the mean, the dispersion,
-and the Wilson interval at 95 %.
+Each point has five repetitions. `points.csv` has the mean, the dispersion,
+and the Wilson interval at 95 %. This interval is correct if the uplinks are independent, as for the
+losses of E2. Near a limit they are not, so the interval of a limit comes from complete runs
+(`limits.csv`, `data/README.md`).
 
 | ID | Requirement | Proposal | Evidence |
 |---|---|---|---|
@@ -166,12 +168,15 @@ and the Wilson interval at 95 %.
 | E2 | Loss `q`: 0, 1, 5 and 10 %, at `d` = 100 and 380 ms | table 5 | figure, data |
 | E3 | Devices `N`: 1, 10 and 50, at `d` = 100 and 380 ms. Collisions of orders, and orders accepted but not transmitted | table 5 | figure, data |
 | E4 | RX1 delay `R` = 5 s, in the region and in the devices (F14): `d` from 0 to 1000 ms, steps of 50 ms, then 2200 ms, 2250 ms, steps of 5 ms from 2285 to 2330 ms, and 2400 ms | table 5, 3.4 | figure, data |
-| E5 | Maximum delay: the value of `d` where the rate of RX1 goes below 50 %, with its uncertainty, compared with `(R - p - m) / 2`. From E1, and for the older gateway (`m` = 32.5 ms) from a sweep in steps of 2 ms from 295 to 325 ms and from 394 to 416 ms | table 6 | table |
+| E5 | Maximum delay: the value of `d` where the rate of RX1 goes below 50 %, with its uncertainty, compared with `(R - p - m) / 2`. From E1, and for the older gateway (`m` = 32.5 ms) from a sweep in steps of 2 ms from 306 to 332 ms and from 402 to 418 ms (*) | table 6 | table |
 | E6 | `make reproduce` builds each figure again from the raw data in a new clone, on a second machine. The same machine measures a short E1: 28 delays, 3 runs for each one (section 18) | 8, method | log of the second machine, table |
-| E7 | Only RX2 (`rx_window = 2`), `R` = 1 s: `d` from 0 to 1000 ms, steps of 100 ms, and steps of 2 ms from 790 to 820 ms | | figure, data |
+| E7 | Only RX2 (`rx_window = 2`), `R` = 1 s: `d` from 0 to 1000 ms, steps of 100 ms, and steps of 2 ms from 802 to 828 ms (*) | | figure, data |
 | E8 | Load and window: 10 and 50 devices with only RX1 at 100 ms, and with RX2 at SF9 (`rx2_dr = 3`) at 100 and 380 ms, compared with E3 | | figure, data |
-| E9 | RX1 delay `R` = 5 s only in the devices (F14): `d` = 250, 350 and 500 ms, and steps of 5 ms from 290 to 320 ms and from 392 to 412 ms | | table |
-| E10 | A shorter time of the server: `deduplication_delay` = 50 ms, steps of 2 ms from 366 to 396 ms and from 430 to 450 ms. With E1, E4 and E5, each quantity of the equation changes alone one time | | table |
+| E9 | RX1 delay `R` = 5 s only in the devices (F14): `d` = 250, 350 and 500 ms, and steps of 3 ms from 303 to 330 ms and from 399 to 417 ms (*) | | table |
+| E10 | A shorter time of the server: `deduplication_delay` = 50 ms, steps of 2 ms from 376 to 402 ms and from 436 to 452 ms (*). With E1, E4 and E5, each quantity of the equation changes alone one time | | table |
+
+(*) These delays changed on 27 December 2026, before the first run of each experiment, because the server was faster (section 19).
+The experiments E11 to E22 are in the sections 14 to 21.
 
 ## 5. Out of scope
 
@@ -195,7 +200,7 @@ It is now the requirement T17, and section 12 defines it.
 | D6 | After a stop signal, the program waits for the current block of the kernel, then reads the packets that were captured before the signal | the kernel gives the packets in blocks, up to 100 ms later. Test with a stop directly after the last packet: 0 of 44 packets read without this step, 44 of 44 with it. A later packet ends the program: else, it never stops while the traffic is faster than the output |
 | D7 | The live mode can write the packets that it receives, and `-r` reads this file | two programs that capture the same traffic have time stamps that differ by 1 us, so only this file can give an equal result |
 | D8 | A second implementation in Python (`tests/golden/reader.py`, `linker.py`) gives the expected texts of the reference captures | two programs from one specification, without common code: a common error is improbable |
-| D9 | An answer closes the older orders without an answer | the gateway answers in the order of arrival. In a simulation that knows the truth, 80 of 10 000 uplinks got a wrong class without this rule, and 0 of 75 000 with it |
+| D9 | An answer closes the older orders without an answer | the gateway answers in the order of arrival. Unit tests have the difficult cases (two orders with one token, a lost answer). In 150 random captures whose truth is known (`tests/golden/compare_links.py build/downlinkscope 150`), 0 of 79,800 uplinks get a wrong class |
 | D10 | An uplink whose window is not over at the end of the capture does not count in the rates | its class can still change. A rate with such uplinks depends on the moment of the stop |
 
 ## 7. Predictions, published before the measurements

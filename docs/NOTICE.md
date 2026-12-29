@@ -15,11 +15,11 @@ make
 ```
 
 Le programme est `build/downlinkscope`. Il n'a pas besoin d'installation.
-`make test` lance les tests, sans droits d'administrateur. Il a aussi besoin de `python3` et de `jq`.
+`make test` lance les tests, sans droits d'administrateur. Les tests ont aussi besoin de `python3` et de `jq`.
 
 ## 2. Premier essai, sans réseau
 
-Le dépôt contient de vraies captures du banc d'essai. Cette commande analyse dix
+Le dépôt contient des captures du banc d'essai. Cette commande analyse dix
 messages, avec un délai de 380 ms dans chaque sens :
 
 ```sh
@@ -38,8 +38,9 @@ Confirmed uplinks (R = 1 s, m = 42.500 ms)
   NO_ORDER                     0    0.0 %
 ```
 
-Aucune réponse n'est arrivée à temps pour RX1, et les dix sont arrivées à temps
-pour RX2.
+Aucun ordre n'est arrivé à temps pour RX1, et les dix ordres pour RX2 sont arrivés à temps.
+`open at the end` compte les messages dont la deuxième fenêtre n'était pas terminée à la fin de la
+capture. Ils ne comptent pas dans les taux.
 
 ## 3. Capturer en direct
 
@@ -52,11 +53,23 @@ sudo setcap cap_net_raw+ep build/downlinkscope       # pour toujours, sans sudo 
 
 - Remplacez `eth0` par le nom de l'interface (`ip link` donne la liste).
 - Arrêtez avec Ctrl-C. Le programme lit d'abord les derniers paquets, puis écrit
-  le résultat.
-- Capturez du côté de la passerelle. L'heure de capture est alors l'heure de la
-  passerelle, et la marge est exacte.
+  le résultat. Il fait de même si la session SSH se ferme.
+- Avec `sudo`, le programme abandonne les droits d'administrateur dès que la capture et les
+  fichiers sont ouverts.
 - Ajoutez `-w capture.pcap` pour garder les paquets. L'analyse de ce fichier avec
   `-r` donne le même résultat.
+
+**Où capturer ?** Du côté de la passerelle. L'instant de capture est alors celui où la passerelle envoie
+ou reçoit le paquet, et la marge est exacte. Une capture du côté du serveur donne une marge trop
+grande d'un aller-retour.
+
+Si vous ne pouvez pas installer l'outil sur la passerelle, `tcpdump` suffit. Analysez ensuite le
+fichier sur votre ordinateur :
+
+```sh
+tcpdump -i eth0 -w capture.pcap udp port 1700        # sur la passerelle
+build/downlinkscope -r capture.pcap -s               # sur votre ordinateur
+```
 
 ## 4. Options
 
@@ -68,10 +81,10 @@ sudo setcap cap_net_raw+ep build/downlinkscope       # pour toujours, sans sudo 
 | `-v` | écrire une ligne pour chaque paquet décodé |
 | `-s` | écrire les indicateurs à la fin |
 | `-d` | écrire le temps de la liaison et celui du serveur, pour chaque passerelle |
-| `-a` | écrire une ligne pour chaque alarme : trame répétée, rafale de demandes, temps d'émission trop long |
+| `-a` | écrire une ligne pour chaque alarme : trame répétée, rafale de demandes d'adhésion, temps d'émission trop long |
 | `-o FICHIER` | écrire un fichier CSV, une ligne pour chaque message montant |
 | `-R SECONDES` | délai de la fenêtre RX1, de 1 à 15 (défaut : 1) |
-| `-m MS` | temps dont la passerelle a besoin avant une émission (défaut : 42.5) |
+| `-m MS` | avance dont la passerelle a besoin avant une émission (défaut : 42.5) |
 
 Il faut exactement une source, `-r` ou `-i`. Les autres options se combinent.
 
@@ -81,22 +94,22 @@ Il faut exactement une source, `-r` ou `-i`. Les autres options se combinent.
 
 | État | Signification |
 |---|---|
-| `RX1` | la passerelle a accepté la réponse pour la première fenêtre |
-| `RX2` | elle a accepté la réponse pour la deuxième fenêtre |
-| `LOST` | le serveur a envoyé une réponse, et la passerelle ne l'a pas acceptée |
-| `NO_ORDER` | aucune réponse du serveur n'est arrivée |
+| `RX1` | la passerelle a accepté l'ordre pour la première fenêtre |
+| `RX2` | elle a accepté l'ordre pour la deuxième fenêtre |
+| `LOST` | au moins un ordre est arrivé, et la passerelle n'en a accepté aucun |
+| `NO_ORDER` | aucun ordre du serveur n'est arrivé à la passerelle |
 | `COPY` | une autre passerelle a reçu le même message, et sa ligne donne l'état |
 
-« Acceptée » signifie que la réponse est dans la file d'attente de la passerelle.
-Si la radio émet déjà un autre message à ce moment, la passerelle abandonne la
-réponse sans le dire au serveur. L'outil calcule ce cas : `Accepted orders with
-a busy radio`.
+Un **ordre** est le paquet du serveur qui demande à la passerelle d'émettre une réponse.
+« Accepté » signifie que l'ordre est dans la file d'attente de la passerelle. Si la radio
+émet encore un autre message à l'instant prévu, la passerelle abandonne l'ordre sans le
+dire au serveur. L'outil calcule ce cas : `Accepted orders with a busy radio`.
 
 ### La marge
 
-La marge est l'avance de la réponse, en millisecondes. Au-dessus de 0, la
-réponse arrive à temps. `-s` donne sa distribution, et `-o` sa valeur pour chaque
-message.
+L'avance d'un ordre est le temps entre son arrivée à la passerelle et l'instant d'émission. La
+marge est cette avance moins `m`, l'avance dont la passerelle a besoin (section 6). Au-dessus de 0,
+l'ordre arrive à temps. `-s` donne la distribution de la marge, et `-o` sa valeur pour chaque message.
 
 ### Où passe le temps
 
@@ -111,23 +124,28 @@ Gateway d15c000000000001: 10 uplinks, 10 with a round trip, 10 with an order
   RX1 in time up to a round trip of 618.405 ms, RX2 up to 809.202 ms
 ```
 
-Ici, l'aller-retour dure 762 ms : trop pour RX1, assez court pour RX2. La limite de RX2 est valable
-si le serveur envoie la deuxième réponse seulement après un refus, comme ChirpStack par défaut.
+Ici, l'aller-retour dure 762 ms : trop pour RX1, assez court pour RX2. Ces deux limites sont des
+aller-retours : elles sont deux fois plus grandes que les limites du tableau de la section 6, qui
+sont celles d'un seul sens. La limite de RX2 est valable si le pont envoie le deuxième ordre
+seulement après un refus, comme ChirpStack par défaut.
+
+Le pont doit être du côté du serveur. S'il est sur la passerelle, le `PUSH_ACK` ne traverse pas la
+liaison : l'aller-retour paraît presque nul, et les deux limites ne sont pas valables.
 
 Si plusieurs passerelles reçoivent les messages, `-d` compte aussi les réponses perdues qui
 seraient arrivées à temps par une autre passerelle. Avec une capture pour chaque passerelle,
 `mergecap` les réunit. Leurs horloges doivent être d'accord à une milliseconde près.
 
-### Les réponses vraiment émises
+### Les réponses réellement émises
 
-Une passerelle envoie un rapport toutes les 30 secondes, avec le nombre de paquets qu'elle a émis
+Une passerelle envoie un rapport toutes les 30 secondes, avec le nombre de messages qu'elle a émis
 (`txnb`). S'il y en a deux ou plus, `-s` ajoute un tableau : les réponses acceptées, les réponses
 émises, et la différence. Une différence positive montre des réponses que le serveur croit parties, et
 que l'antenne n'a jamais émises.
 
 ### Alarmes
 
-`-a` écrit une ligne pour chaque signe qui demande l'attention de l'administrateur. Avec `-v`, la ligne
+`-a` écrit une ligne pour chaque signe qui demande l'attention de l'exploitant. Avec `-v`, la ligne
 vient juste après celle du paquet. Les lignes `TX_TIME` viennent à la fin.
 
 ```
@@ -137,19 +155,19 @@ vient juste après celle du paquet. Les lignes `TX_TIME` viennent à la fin.
 ```
 
 Le protocole Semtech UDP ne vérifie pas l'identité de la passerelle. Tout programme qui atteint le port
-UDP du serveur peut donc lui envoyer une trame déjà capturée, ou beaucoup de demandes de connexion. Les
-deux premières alarmes montrent ces cas.
+UDP du serveur peut donc lui envoyer une trame déjà capturée, ou beaucoup de demandes d'adhésion.
+Les deux premières alarmes montrent ces cas.
 
 | Alarme | Signification | Que faire |
 |---|---|---|
 | `REPLAY` | une trame ancienne du capteur `addr` est revenue, après une trame plus récente. `first` est l'heure de sa première arrivée | comparer l'adresse IP de la source (`-v`) avec celle de la passerelle, et limiter l'accès au port UDP 1700 |
-| `JOIN_BURST` | dix demandes de connexion (`JOIN_REQUEST`) en moins de 10 s par la même passerelle | chercher une coupure de courant récente. Sinon, vérifier la source comme pour `REPLAY` |
+| `JOIN_BURST` | dix demandes d'adhésion (`JOIN_REQUEST`) en moins de 10 s par la même passerelle | chercher une coupure de courant récente. Sinon, vérifier la source comme pour `REPLAY` |
 | `TX_TIME` | en une heure, la passerelle a émis plus longtemps que la limite légale de la bande : 1 % ou 10 % du temps | réduire le nombre de messages confirmés, ou le facteur d'étalement (SF) des réponses |
 
 Une alarme n'est pas toujours une attaque :
 
 - Un capteur sans réponse répète sa trame la plus récente. C'est normal, et l'outil n'écrit rien.
-- Après une coupure de courant, beaucoup de capteurs se connectent en même temps.
+- Après une coupure de courant, beaucoup de capteurs demandent l'adhésion en même temps.
 - Si les liaisons de deux passerelles ont des délais très différents, une copie en retard peut donner un
   faux `REPLAY`.
 - La loi permet un temps plus long à une passerelle qui écoute avant d'émettre (LBT). La capture ne le montre pas.
@@ -189,24 +207,24 @@ Ces deux valeurs ne sont pas dans les paquets.
   pour l'ancien programme `packet_forwarder`. La passerelle simulée d'ELoRa, écrite par une autre équipe, demande
   aussi 32,5 ms : `bench/elora.sh` lance l'outil avec elle (`bench/README.md`).
 
-Avec un mauvais `R`, presque tous les messages sont `NO_ORDER`.
+Avec un mauvais `R`, presque tous les messages sont `NO_ORDER`, et l'outil donne la valeur à essayer :
+`10 orders come 1 s after an uplink of their device, and R is 5 s: check -R`.
 
 ### Vérifier `m`
 
 Regardez la ligne `Sign of the margin equal to the answer`. Si les deux nombres sont
-différents, `m` ou `R` est faux, ou la passerelle a refusé des réponses pour une autre raison
-qu'un retard. S'ils sont égaux, `m` est possible, mais ce n'est pas une preuve. Sans délai, toutes
-les réponses ont des centaines de millisecondes d'avance, et beaucoup de valeurs de `m` donnent
-deux nombres égaux.
+différents, `m` ou `R` est faux, ou la passerelle garde les messages avant de les envoyer. S'ils
+sont égaux, `m` est possible, mais ce n'est pas une preuve. Sans délai, tous les ordres ont des
+centaines de millisecondes d'avance, et beaucoup de valeurs de `m` donnent deux nombres égaux.
 
 La preuve demande des captures près d'une limite, là où la passerelle refuse environ la
-moitié des réponses. Le programme `bench/secondary.py` mesure alors le temps dont la
-passerelle a vraiment besoin :
+moitié des ordres. Le programme `bench/secondary.py` mesure alors l'avance dont la
+passerelle a réellement besoin :
 
-1. Réglez le délai de la liaison près de la limite de RX1, et faites deux captures. Faites-en
-   deux autres près de la limite de RX2. Avec les réglages par défaut de ChirpStack, ces limites
-   sont environ 307 ms et 403 ms dans un sens. Le capteur doit envoyer des messages confirmés,
-   50 ou plus pour chaque capture.
+1. Réglez le délai de la liaison près de la limite RX1, et faites deux captures. Faites-en
+   deux autres près de la limite totale. Ces limites dépendent du temps de réponse du serveur, que
+   `-d` mesure. Pour 341 ms, elles sont d'environ 307 ms et 403 ms dans un sens, avec les réglages par
+   défaut de ChirpStack. Le capteur doit envoyer des messages confirmés, 50 ou plus pour chaque capture.
 2. Créez un dossier avec un sous-dossier `runs`. Pour chaque capture, écrivez le fichier CSV :
    `build/downlinkscope -r a.pcap -o dossier/runs/a.tool.csv`.
 3. Écrivez `dossier/runs.csv`, avec le délai dans un sens et un numéro de répétition :
@@ -219,42 +237,49 @@ passerelle a vraiment besoin :
    d,402,2
    ```
 
-4. Lancez `python3 bench/secondary.py dossier`. Si vos délais sont loin de 307 et de 403 ms, donnez
-   les vôtres : `--rx1 290:320 --rx2 392:412`.
+4. Lancez `python3 bench/secondary.py dossier`. Il cherche entre 290 et 320 ms, puis entre 392 et
+   412 ms. Pour d'autres délais, donnez les vôtres, par exemple `--rx1 305:340 --rx2 400:422`.
 
-La ligne `The gateway needs` donne le temps mesuré pour RX1, puis pour RX2. Il est un peu plus long
-que `m` : 0,7 ms de plus sur le banc d'essai, le temps entre l'arrivée de l'ordre et la décision.
+La ligne `The gateway needs` donne l'avance mesurée pour RX1, puis pour RX2. Elle est un peu plus longue
+que `m` : de 0,3 à 0,9 ms de plus sur le banc d'essai, le temps entre l'arrivée de l'ordre et la décision.
 
 ### Quand la marge est trop petite
 
-Une marge négative veut dire que l'ordre arrive trop tard. Souvent, vous ne pouvez pas changer le délai de la liaison. Les
-réglages du tableau donnent plus de temps à l'ordre. Le délai maximal est celui d'un sens, mesuré sur le banc avec ChirpStack
-4.20.1 (`data/*/limits.csv`). Sans changement, il est de 323,0 ms pour RX1, et de 411,0 ms
-avec RX2. Ces valeurs dépendent du temps de réponse de votre serveur : l'option `-d` le mesure.
+Une marge négative signifie que l'ordre arrive trop tard. Souvent, vous ne pouvez pas changer le délai de la liaison. Quatre
+réglages donnent plus de temps à l'ordre. Le tableau donne les limites mesurées sur le banc avec ChirpStack 4.20.1
+(`data/*/limits.csv`), pour un seul sens de la liaison. La limite RX1 est le délai où la moitié des ordres pour RX1 arrive à temps.
+La limite totale est celui où la moitié des réponses est perdue. Ces valeurs dépendent du temps de réponse de votre serveur, ici
+311 ms : l'option `-d` le mesure.
 
-| Changement | Où | Délai maximal | Coût |
-|---|---|---|---|
-| Installer le pont (ChirpStack Gateway Bridge) sur la passerelle | son fichier de configuration : l'adresse du serveur MQTT dans `[integration.mqtt.auth.generic]` | 822,6 ms | un programme de plus sur la passerelle |
-| Délai RX1 de 5 s | dans **deux** endroits : `rx1_delay=5` dans `[regions.network]` de la région, et le délai RX1 du profil des capteurs | 2 322,2 ms | le capteur attend 4 s de plus |
-| Seulement la fenêtre RX2 | `rx_window=2` dans `[regions.network]` de la région | 823,0 ms | une seule bande de fréquences, et des réponses plus longues |
-| Déduplication plus courte | `deduplication_delay="50ms"` dans `[network]` de `chirpstack.toml` | 398,6 ms pour RX1 | les copies tardives des autres passerelles sont ignorées |
+| Réglage | Où | Limite RX1 | Limite totale | Coût |
+|---|---|---|---|---|
+| aucun changement | | 323 ms | 411 ms | |
+| pont (ChirpStack Gateway Bridge) sur la passerelle | son fichier de configuration : l'adresse du serveur MQTT dans `[integration.mqtt.auth.generic]` | la même | 823 ms | un programme de plus sur la passerelle, et `-d` ne mesure plus la liaison |
+| délai RX1 de 5 s | à **deux** endroits : `rx1_delay=5` dans `[regions.network]` de la région, et le délai RX1 du profil des capteurs | 2 322 ms | 2 322 ms | le capteur attend 4 s de plus |
+| fenêtre RX2 seulement | `rx_window=2` dans `[regions.network]` de la région | aucune | 823 ms | une seule bande de fréquences, et des réponses plus longues |
+| déduplication plus courte | `deduplication_delay="50ms"` dans `[network]` de `chirpstack.toml` | 399 ms | 449 ms | les copies tardives des autres passerelles sont ignorées |
 
 Un réglage ne donne pas de temps à la liaison : un délai RX1 plus long dans le profil des capteurs seulement. ChirpStack attend
-alors la différence avant de répondre, et la limite de RX1 reste à 322,6 ms.
+alors la différence avant de répondre, et la limite RX1 reste à 323 ms.
 
-Si beaucoup de capteurs demandent une réponse, réglez aussi RX2 à SF9 (`rx2_dr=3` dans la région, et le même débit dans le profil
-des capteurs). Avec 50 capteurs et un délai de 100 ms, la radio émet alors 93 % des réponses, et non 59 %.
+**Si la liaison perd des paquets**, le pont sur la passerelle aide aussi, parce que TCP renvoie un paquet perdu. Avec un délai de
+380 ms et 5 % de pertes dans chaque sens, 8 % des réponses sont perdues au lieu de 18 %.
+
+**Si beaucoup de capteurs demandent une réponse**, réglez aussi RX2 à SF9 (`rx2_dr=3` dans la région, et le même débit dans le
+profil des capteurs). Avec 50 capteurs et un délai de 100 ms, la radio émet alors 75 % des réponses au lieu de 49 %, et la
+passerelle manque 23 % des messages montants au lieu de 38 %.
 
 ## 7. Messages d'erreur
 
 | Message | Cause | Action |
 |---|---|---|
-| `Use sudo, or give the right one time` | le droit de capture est absent | voir la section 3 |
+| `Give the right one time with: sudo setcap ...` | le droit de capture est absent | voir la section 3 |
 | `No such device exists` | mauvais nom d'interface | `ip link` |
 | `unknown file format` | le fichier n'est pas une capture | utiliser un fichier pcap ou pcapng |
 | `exactly one source is necessary` | `-r` et `-i` ensemble, ou aucun des deux | garder une seule source |
 | `0 datagrams` à la fin | aucun trafic sur le port UDP 1700 | vérifier l'interface et l'adresse du serveur |
 | `… malformed` à la fin | paquets que l'outil ne peut pas lire | la raison est entre parenthèses, et `-v` montre chaque paquet |
+| `… check -R` à la fin | le délai RX1 du réseau n'est pas celui de `-R` | la section 6 |
 
 Code de retour : 0 si tout va bien, 1 si la source ou le fichier de sortie a un
 problème, 2 si les options sont fausses.
@@ -271,11 +296,12 @@ python3 bench/diagnose.py chirpstack.example.org
 
 Il lui faut Python 3.11 et les fichiers du dossier `bench/`, sans droits d'administrateur. Il fait quatre étapes et s'arrête à la première qui échoue :
 
-1. **Le nom** : une question DNS (le service qui donne l'adresse d'un nom).
+1. **Le nom** : une requête DNS (le service qui donne l'adresse d'un nom).
 2. **Le chemin** : `ping`. Certains serveurs n'y répondent pas. Ce n'est une panne que si l'étape 3 échoue aussi.
    Si l'utilisateur n'a pas le droit d'utiliser `ping`, ou si ce programme n'est pas installé, l'étape 3 décide.
-3. **Le service** : un message `PULL_DATA`, comme une vraie passerelle. Le serveur doit répondre `PULL_ACK`.
-4. **Le délai** : l'aller-retour, comparé aux limites de RX1 et de RX2 (section 5, « Où passe le temps »).
+3. **Le service** : un message `PULL_DATA`, comme une passerelle réelle. Le serveur doit répondre `PULL_ACK`.
+4. **Le délai** : l'aller-retour, comparé aux limites de RX1 et de RX2 (section 5, « Où passe le temps »). Le calcul prend
+   341 ms pour le temps de réponse du serveur. Donnez celui de votre serveur avec `--server-time` : `downlinkscope -d` le mesure.
 
 La dernière ligne est la conclusion. Un nom mal écrit :
 
@@ -306,7 +332,7 @@ The name is correct and the computer answers, but nothing listens on UDP port 17
 | Code de retour | Conclusion | Que faire |
 |---|---|---|
 | 0 | `... can arrive in time for RX1` | rien : la liaison est bonne |
-| 0 | `... in time only for RX2` | réduire le délai, ou changer un des trois réglages ci-dessous |
+| 0 | `... in time only for RX2` | réduire le délai, ou changer un réglage du tableau de la section 6 |
 | 3 | `The name does not exist` | corriger le nom dans la configuration de la passerelle |
 | 3 | `The DNS server ... does not answer` | vérifier le réseau de la passerelle, puis essayer `--dns 9.9.9.9` |
 | 3 | `... REFUSED`, `... SERVFAIL` | essayer un autre serveur DNS avec `--dns` |
@@ -315,22 +341,11 @@ The name is correct and the computer answers, but nothing listens on UDP port 17
 | 4 | `No answer ... and ping is not possible here` | les mêmes vérifications, et aussi le service |
 | 5 | `... nothing listens on UDP port` | démarrer le service (Gateway Bridge), ou corriger le port |
 | 5 | `... but not on UDP port` | ouvrir le port UDP 1700 dans le pare-feu, puis vérifier le service |
-| 6 | `... no answer to a device can arrive in time` | changer un des trois réglages ci-dessous |
+| 6 | `... no answer to a device can arrive in time` | changer un réglage du tableau de la section 6 |
 
-Trois réglages de ChirpStack augmentent le délai possible. Les limites sont calculées pour le temps de
-serveur du banc d'essai, 341 ms, avec le même délai dans chaque sens :
-
-| Réglage | Limite dans un sens |
-|---|---|
-| par défaut | 307 ms pour RX1, 403 ms pour RX2 |
-| `rx1_delay` = 5 s, dans la région **et** dans le capteur | 2307 ms pour RX1 |
-| `rx_window` = 2 : seulement RX2, envoyée directement | 807 ms pour RX2 |
-| `deduplication_delay` = 50 ms au lieu de 200 | 382 ms pour RX1, 440 ms pour RX2 |
-
-- `-R` et `-m` ont le même sens que pour `downlinkscope` (section 6). `--server-time` change le temps du
-  serveur. `downlinkscope -d` donne cette valeur pour votre serveur.
+- `-R` et `-m` ont le même sens que pour `downlinkscope` (section 6).
 - N'utilisez jamais `--gateway-eui` avec l'identifiant d'une passerelle en service. Le serveur envoie les
-  réponses à la dernière adresse qui a utilisé cet identifiant : la vraie passerelle ne les recevrait plus, jusqu'à
+  ordres à la dernière adresse qui a utilisé cet identifiant : la passerelle réelle ne les recevrait plus, jusqu'à
   son prochain `PULL_DATA`.
 - Le programme ne lit pas `/etc/hosts`. Si le nom y est écrit, donnez l'adresse au programme.
 
@@ -340,8 +355,11 @@ serveur du banc d'essai, 341 ms, avec le même délai dans chaque sens :
   WebSocket, en général avec TLS (le chiffrement est une option de ce protocole).
 - Un message reçu par deux passerelles donne deux lignes. L'une des deux a l'état `COPY`, et les
   indicateurs comptent le message une seule fois.
-- L'outil ne voit pas la radio. Il sait qu'une réponse est acceptée, et non que le
-  capteur l'a reçue.
+- L'outil ne voit pas la radio. Il sait qu'un ordre est accepté, pas que le capteur a reçu la réponse.
+- Une passerelle réelle garde souvent un message montant quelques millisecondes avant de l'envoyer. La
+  marge calculée est alors trop grande de cette durée.
+- L'outil garde chaque message en mémoire jusqu'à la fin : 72 Mo pour 556 000 paquets. Il s'arrête avec
+  une erreur au-dessus de deux millions de messages.
 
 La définition exacte de chaque sortie est dans `docs/spec/SPEC.md` (sections 8 à
 13). Le banc d'essai a sa propre notice : `bench/README.md`.

@@ -33,7 +33,7 @@ no ARP exchange occurs during an experiment.
 - Docker Engine with the Compose plugin. The user is in the `docker` group.
   On WSL 2 with Docker Desktop, use the private engine (see "WSL 2").
 - Python 3.11 or later, for the programs in Python.
-- `openssl` and `curl`.
+- `openssl` and `curl`, for the scripts of the bench.
 
 Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 
@@ -74,6 +74,8 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 | `diagnose.py` | says which part of the link to a server is broken: name, path, service or delay (`docs/NOTICE.md`, section 8) |
 | `small_dns.py` | DNS server with a few names, for `run.sh diagnose`: `diagnose.py` on the gateway in four real cases, 1 minute. PASS if each exit code and each conclusion are correct |
 | `background.py` | keeps the processor or the disk busy, for `run.sh server-load`: does the time `p` of the server depend on a quiet computer? 9 runs, 13 minutes |
+| `clock.py` | records the clock and the speed of the computer during a campaign: `data/clock.csv` and `data/speed.csv` |
+| `recheck.py` | makes the table of each published run again from its recording, with the file of the recordings from the page "Releases" (`data/README.md`) |
 | `data_sums.py` | checksums of `data/` (`make data-sums`, `make check-data`) |
 | `provision.py` | creates the application, device profile, gateway and devices |
 | `chirpstack/` | Docker Compose file and configuration, see `chirpstack/UPSTREAM.md` |
@@ -219,9 +221,18 @@ Each run is checked: no difference in `validate.py`, no open uplink, a correct
 round trip, no malformed datagram, stable clocks, no order that is overwritten or
 missed in the gateway, no slow program of the gateway, no change of the code that is
 not committed. A run that fails goes to
-`results/NAME/failed/` with the reason, and is measured again, 3 times at the
-most. The script can be stopped and started: a finished run is in
-`results/NAME/runs.csv` and is not measured again.
+`results/NAME/failed/` with the reason, and is measured again: at the most 3 attempts for each start
+of the script. The script can be stopped and started: a finished run is in
+`results/NAME/runs.csv` and is not measured again. A run that failed 3 times gets 3 new attempts at the
+next start, and `data/refused.csv` has each refused attempt.
+
+On a computer that rests between two uplinks, the server is slower (`docs/JOURNAL.md`, 27 December 2026), and a time
+service or the host of a virtual machine can change the clock. So during the campaigns of the laptop, this program recorded the clock
+(since 27 December 2026) and kept the processor awake (since 28 December):
+
+```sh
+python3 bench/clock.py results/clock.csv results/speed.csv --awake
+```
 
 ### Settings of the server
 
@@ -370,7 +381,7 @@ Experiment E6 (specification, section 18) repeats the work on another computer. 
 as a normal user. Debian 13 or Ubuntu 24.04:
 
 ```sh
-sudo apt install build-essential pkg-config libpcap-dev libssl-dev python3-venv jq git
+sudo apt install build-essential pkg-config libpcap-dev python3-venv jq git
 git clone https://github.com/YASSER-MN/downlinkscope && cd downlinkscope
 bash bench/second_machine.sh check      # 5 minutes, no Docker, no root rights
 ```

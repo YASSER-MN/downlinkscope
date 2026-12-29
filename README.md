@@ -6,24 +6,27 @@ Passive measurement of LoRaWAN downlink losses on the link between a gateway and
 windows RX1 and RX2). The order to send this answer crosses an IP link, from the server to the radio gateway. Which part of
 the answers is lost, and why, when this link is slow or loses packets?
 
-**The answer**, with ChirpStack 4.20.1, the original queue of the Semtech gateway and a link with a controlled delay:
+**The answer**, with ChirpStack 4.20.1, the original queue of the Semtech gateway and a link with a controlled delay. Each delay is
+that of one direction, and the limit of a window is the delay where half of the orders come in time:
 
 ![Part of the answers in RX1 and in RX2 for each delay of the link, with two settings of the server](figures/delay.svg)
 
-1. **Three regimes.** Up to 307.6 ms in one direction, the answers go in RX1. Up to 402.8 ms, they go in RX2, where
-   each answer occupies the radio 28 times longer. Above, all the answers are lost. The prediction, published in this
+1. **Three regimes.** Up to 307.6 ms, the answers go in RX1. Up to 402.8 ms, they go in RX2, where
+   each answer occupies the radio 28 times longer. Above, they are lost. The prediction, published in this
    repository before the measurement, was 307.2 and 403.0 ms.
-2. **The limits follow the time of the server.** During the project, the server became 27.5 ms faster. The two limits moved by
-   13.7 and 8.1 ms. The equation of the model says 14.3 and 7.6 ms. On a second computer, whose
-   server needs 310.8 ms, the limit of RX1 is 322.5 ms, and the equation says 322.6 ms.
-3. **The place of one program doubles the limit.** With the ChirpStack Gateway Bridge on the gateway, and no other change, the limit is
-   823 ms, and not 411 ms (on the second computer).
+2. **The limits follow the time of the server.** During the project, the server became 27.5 ms faster. The published prediction
+   moved the two limits by 13.7 and 7.3 ms, and the measurement gives 13.7 and 8.1 ms. On a second computer, whose
+   server needs 310.8 ms, the limit of RX1 is 322.5 ms, and the model with the times of this computer says 323.2 ms.
+3. **The place of one program doubles the limit.** With the ChirpStack Gateway Bridge on the gateway, and no other change, it is
+   823 ms instead of 411 ms (on the second computer). TCP then also repairs a lost packet, if it has the time: with 380 ms and 5 % of
+   losses in each direction, 8 % of the answers are lost instead of 18 %.
 4. **To measure the round trip is not enough.** The Things Stack 3.37.0 measures it, but its scheduler counts one half of it. With
-   an RX1 delay of 1 s, it loses most of the answers between 253 and 514 ms, although RX2 was possible. With one line
-   changed, almost all of them arrive. The captured traffic alone shows this rule: it separates 6,996 orders without an
+   an RX1 delay of 1 s, it loses most of the answers between 253 and 514 ms, although RX2 is still possible. With one line
+   changed, 99 % or more of the answers are accepted from 300 to 700 ms. The captured traffic alone shows this rule: it separates 6,996 orders without an
    exception ([figure](figures/rule.svg)).
 
-Each number comes from `data/`: 1,706 runs, 122,145 messages.
+Each number comes from `data/`: 1,751 runs, 124,395 messages. The recordings of all the runs are a file on the page "Releases", and
+`bench/recheck.py` makes each table again from them.
 
 ## Check it in 5 minutes
 
@@ -46,9 +49,9 @@ Academic project, course "Administration réseau", M2 GLIA, ISIMA (Université C
 
 ## Requirements
 
-Linux (tested on Debian 13), a C11 compiler, GNU Make, `pkg-config`,
-`libpcap-dev` and `libssl-dev`. For `make lint`: `clang-format`,
-`clang-tidy`, `cppcheck` and `shellcheck`.
+Linux (tested on Debian 13), a C11 compiler, GNU Make, `pkg-config` and
+`libpcap-dev`. For `make test` also Python and `jq`, and for `make lint`
+`clang-format`, `clang-tidy`, `cppcheck` and `shellcheck`.
 
 ```sh
 sudo apt install build-essential pkg-config libpcap-dev jq \

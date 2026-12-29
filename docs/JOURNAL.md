@@ -1057,3 +1057,62 @@ subscription was always ready before the first uplink.
 
 **Changes in the bench.** `run.sh` waits 15 s more before the first uplink of such a run, and 10 s more after the last one. The other runs do not change. `analyse.py`
 compares the five runs of a setting together with the range of the prediction, as for E14.
+
+## 2026-12-29: results of E22, losses with the bridge on the gateway
+
+45 runs on the laptop, 2250 uplinks, and one attempt that a check refused wrongly (below), from 19:00 to 21:03 UTC. The prediction was on GitHub at 18:53 UTC. `p` = 314.8 ms (runs: 313.7 to 512.6).
+Measured rate, and in parentheses the published range for the mean of five runs. The last column is E2, with the bridge near the server:
+
+| Delay `d` | Loss `q` | RX1 | RX2 | LOST | Lost in E2 |
+|---|---|---|---|---|---|
+| 100 ms | 1 % | 99.6 % (99.2 to 100) | 0.4 % (0 to 0.8) | 0.0 % (0 to 0) | 3.2 % |
+| 100 ms | 5 % | 96.0 % (92.4 to 98) | 3.6 % (2 to 7.6) | 0.4 % (0 to 0.4) | 9.6 % |
+| 100 ms | 10 % | 87.6 % (82 to 91.2) | 12.0 % (8 to 16.8) | 0.4 % (0 to 3.6) | 16.8 % |
+| 380 ms | 1 % | 0.0 % (0 to 0) | 97.6 % (96 to 99.6) | 2.4 % (0.4 to 4) | 5.6 % |
+| 380 ms | 5 % | 0.0 % (0 to 0) | 91.6 % (85.2 to 93.2) | 8.4 % (6.8 to 14.8) | 18.4 % |
+| 380 ms | 10 % | 0.0 % (0 to 0) | 80.0 % (70 to 82) | 20.0 % (17.6 to 30) | 38.8 % |
+| 600 ms | 1 % | 0.0 % (0 to 0) | 96.4 % (92.8 to 98.8) | 3.6 % (1.2 to 7.2) | 100.0 % (E1) |
+| 600 ms | 5 % | 0.0 % (0 to 0) | 85.6 % (70.4 to 84.8) | 14.4 % (15.2 to 29.6) | 100.0 % (E1) |
+| 600 ms | 10 % | 0.0 % (0 to 0) | 62.4 % (48 to 66.8) | 37.6 % (33.2 to 52) | 100.0 % (E1) |
+
+- **8 of the 9 rates of lost answers are in the published range**, and 25 of the 27 rates in all. Outside: 600 ms and 5 %, RX2: 85.6 %, range 70.4 to 84.8; 600 ms and 5 %, LOST: 14.4 %, range 15.2 to 29.6.
+- **The bridge on the gateway is better at each of the six settings that the two experiments share.** At 100 ms, TCP has the time to repair a loss. At 380 ms, a repaired packet comes too
+  late for RX2 (the limit of a repair is about 360 ms), but the exchange crosses the link two times and not four times. At 600 ms, the other place of the bridge gives no answer at all.
+- **No uplink is without an order.** With TCP, each order arrives, but some of them too late. So the gateway answers `TOO_EARLY` or `TOO_LATE`, and the operator sees a code. In E2, a lost order gives no code.
+- **The repairs are visible in the recording.** 328 of the 2250 orders came more than 200 ms later than usual: 83 at 100 ms, 96 at 380 ms and 149 at 600 ms. At 100 ms, the shortest wait is
+  403 ms. The rule of Linux, one round trip and 200 ms, gives 400 ms. 126 of these orders came directly after another late one: TCP gives the data in their order, so a loss
+  also delays the next messages.
+- **One run was measured two times, and its first attempt counts.** `campaign.py` refuses a run if its median of `p` is not between 300 and 400 ms: this shows a wrong setting of the server. In the run
+  `d600-l10-R1-n8-igateway-05`, more than half of the orders waited for a repair, so this median was 513 ms. But its lowest 5 % of `p` are normal (313.1 ms), and each other check is good. A rule that
+  refuses the runs with the most losses makes the result look better than it is: 35.6 % of lost answers with the second attempt, and 37.6 % with the first one. The plan says one run, so the first one is in
+  `data/e22/`, and the second one in `data/refused.csv` with its result. In this case, `campaign.py` now looks at the lowest 5 %.
+- 5 of the 6 rates of lost answers at 380 and 600 ms are below the middle value of the prediction. The cause is not known, and chance is possible.
+- What E22 does not show: a link that loses several packets together, and more than one message at a time.
+
+## 2026-12-29: a complete reading of the program, the tables and the texts
+
+Before the version 1.0.0, I read all the files again with one question: which sentence says more than the data? No raw result and no published
+prediction changed.
+
+**The program.** Wrong only in rare cases, and each case has a test now (`tests/golden/rare.pcap`, `tests/cli.sh`, unit tests):
+
+- If the clock of the capture goes back near its end, old uplinks were open again and did not count. Now each later datagram counts, not only the last one.
+- A gateway that sends a refusal and a warning together, or the text `NO_TX_ACK`, gave an unclear answer in the CSV file.
+- `SIGHUP`, the end of a terminal, stopped the program without its results. With `sudo`, the program kept the rights of root for the whole capture.
+- `-o` and `-w` could destroy an older file although the capture did not start.
+- With a wrong `-R`, all the uplinks were `NO_ORDER` without an explanation. Now the program names the value that the orders show.
+
+**The tables.** All the recordings of the experiments, read again with the new program: each published table comes again, byte for byte (`bench/recheck.py`), and
+the option `-a` finds no alarm in them. So the corrections change no result. All the tests together execute 98.6 % of the lines and 95.4 % of the branches of the program.
+
+- `limits.csv` has two new columns, the two measured delays around each limit. The interval from random draws of the runs was too narrow: in simulated
+  campaigns with a known limit, it contains this limit in 81 to 90 % of the cases. Together with the two measured delays: 91 to 100 %.
+- `refused.csv` has now the five complete runs of E3 on the laptop that are not used, because this experiment moved to the second computer.
+- `secondary.csv` of E10 says "unknown" for the need of the gateway in RX2: no answer was near enough to this value.
+
+**A direct test of the equation.** The limits test the sum of all the times. The recordings also show how the arrival of an order moves with the delay, without a
+model: on the second computer, one more ms of delay makes the order for RX1 2.000 ms later, and the order for RX2 3.999 ms later (E21, each ± 0.002 ms).
+With the bridge on the gateway, the order for RX2 comes 2.000 ms later (E13). So the delay counts two times, four times, and two times.
+
+**The model with the times of each campaign.** With `p`, `e`, `k` and `p2` of the campaign itself, the model is in the measured interval for each of the 15 limits, and the
+largest difference is 1.2 ms (E4). For the second computer in E6, it gives 323.2 and 411.5 ms, and the measurement 322.5 and 412.5 ms.
