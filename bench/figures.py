@@ -111,7 +111,7 @@ def curve(data: pathlib.Path, name: str, column: str) -> tuple[list[float], list
 
 def delay(data: pathlib.Path):
     """E1 above E7: what becomes of the messages, for each delay."""
-    figure, axes = plt.subplots(2, 1, figsize=(WIDTH, 4.5), sharex=True, layout="constrained")
+    figure, axes = plt.subplots(2, 1, figsize=(WIDTH, 3.9), sharex=True, layout="constrained")
     titles = ("a) Réglage par défaut : RX1, puis RX2 après un refus", "b) Un seul réglage changé : RX2 seulement")
     for ax, name, title in zip(axes, ("e1", "e7"), titles, strict=True):
         x, rx1 = curve(data, name, "rx1_pct")
@@ -176,13 +176,13 @@ def limits(data: pathlib.Path):
         ("e1", "RX1", "a) RX1, R = 1 s", BLUE), ("e1", "in_time", "b) RX1 ou RX2, R = 1 s", ORANGE),
         ("e7", "in_time", "c) RX2 seulement, R = 1 s", ORANGE), ("e4", "RX1", "d) RX1, R = 5 s", BLUE),
     ]  # fmt: skip
-    figure, axes = plt.subplots(2, 2, figsize=(WIDTH, 5.0), sharey=True, layout="constrained")
+    figure, axes = plt.subplots(2, 2, figsize=(WIDTH, 4.4), sharey=True, layout="constrained")
     speeds = collections.defaultdict(set)
     for ax, (name, window, title, color) in zip(axes.flat, zones, strict=True):
         names = [name, "e20"] if name == "e1" and (data / "e20" / "limits.csv").exists() else [name]
         rows = [zone(ax, data, one, window, color) for one in names]
         for row in rows:
-            speeds[float(row["p_ms"]) < FAST_MS].add(french(float(row["p_ms"])))
+            speeds[float(row["p_ms"]) < FAST_MS].add(float(row["p_ms"]))
         ax.set_xlim(min(float(row["predicted_ms"]) for row in rows) - 21, max(float(row["predicted_ms"]) for row in rows) + 21)
         for row, (x, y, side) in zip(rows, ((0.03, 0.05, "left"), (0.99, 0.70, "right")), strict=False):
             p, predicted, value = french(float(row["p_ms"])), french(float(row["predicted_ms"]), 1), french(float(row["limit_ms"]), 1)
@@ -191,7 +191,7 @@ def limits(data: pathlib.Path):
                 lines = f"prédit avec l’ancien p\u00a0:\n{predicted}\u00a0ms\nmesuré, p = {p}\u00a0ms\u00a0:\n{value}\u00a0ms"
                 equation = float(row["equation_ms"])
                 ax.axvline(equation, color=TEXT, lw=1.1, ls=(0, (1, 1.6)), zorder=2)
-                ax.text(equation - 0.8, 73, f"équation avec\np mesuré\u00a0:\n{french(equation, 1)}\u00a0ms", ha="right", va="top",
+                ax.text(equation - 0.8, 80, f"équation avec\np mesuré\u00a0:\n{french(equation, 1)}\u00a0ms", ha="right", va="top",
                         fontsize=7, linespacing=1.3)  # fmt: skip
             ax.text(x, y, lines, transform=ax.transAxes, ha=side, fontsize=7, linespacing=1.3)
         ax.axhline(50, color=SECOND, lw=1.1, ls=(0, (6, 4)), zorder=2)
@@ -203,15 +203,17 @@ def limits(data: pathlib.Path):
         ax.set_ylabel("ordres arrivés à temps")
     key = [plt.Line2D([], [], color=SECOND, label="prédiction publiée")]
     for fast in sorted(speeds):
+        low, high = french(min(speeds[fast])), french(max(speeds[fast]))
+        time = f"p = {low}" if low == high else f"p de {low} à {high}"
         key.append(plt.Line2D([], [], ls="", marker="o", ms=4.6, mfc=WHITE if fast else SECOND, mec=SECOND if fast else WHITE, mew=1.2 if fast else 0.9,
-                              label=f"mesure, serveur {'rapide' if fast else 'lent'} (p = {' et '.join(sorted(speeds[fast]))}\u00a0ms)"))  # fmt: skip
+                              label=f"mesure, serveur {'rapide' if fast else 'lent'} ({time}\u00a0ms)"))  # fmt: skip
     figure.legend(handles=key, ncols=3, loc="outside upper right", frameon=False, handlelength=1.5, columnspacing=1.2, borderaxespad=0, fontsize=7.5)
     return figure
 
 
 def loss(data: pathlib.Path):
     """E2: each crossing of the link can lose the exchange."""
-    figure, ax = plt.subplots(figsize=(WIDTH, 2.9), layout="constrained")
+    figure, ax = plt.subplots(figsize=(WIDTH, 2.6), layout="constrained")
     steps = [value / 10 for value in range(0, 101)]
     for delay_ms, window, power, color in ((100, "RX1", 2, BLUE), (380, "RX2", 4, ORANGE)):
         ax.plot(steps, [100 * (1 - value / 100) ** power for value in steps], color=color, zorder=3)
@@ -237,7 +239,7 @@ def load(data: pathlib.Path):
         key = (int(row["delay_ms"]), int(row["rx_window"]), int(row["rx2_sf"]))
         lines[key].append((int(row["devices"]), float(row["transmitted_pct"])))
     rows = [row | {"name": name} for name in ("e3", "e8") for row in points(data, name, "transmitted")]
-    figure, axes = plt.subplots(1, 2, figsize=(WIDTH, 3.0), sharey=True, layout="constrained")
+    figure, axes = plt.subplots(1, 2, figsize=(WIDTH, 2.8), sharey=True, layout="constrained")
     for ax, delay_ms, title in zip(axes, (100, 380), ("a) d = 100 ms", "b) d = 380 ms"), strict=True):
         for (window, factor), (label, color) in settings.items():
             line = lines.get((delay_ms, window, factor))
@@ -302,7 +304,7 @@ def causes(data: pathlib.Path):
     limit = {row["window"]: row for row in read(data / "prediction-limits.csv") if row["experiment"] == "e1"}
     # The published limits contain m, k, e, p and p2: the line of the prediction goes through each limit with the slope of its window.
     lines = {"rx1": (float(limit["RX1"]["predicted_ms"]), 2, 0), "rx2": (float(limit["in_time"]["predicted_ms"]), 4, 280)}
-    figure, ax = plt.subplots(figsize=(WIDTH, 3.5), layout="constrained")
+    figure, ax = plt.subplots(figsize=(WIDTH, 3.1), layout="constrained")
     ax.axhspan(0, M_MS, color=TEXT, alpha=0.20, lw=0)
     ax.axhspan(-400, 0, color=TEXT, alpha=0.07, lw=0)
     names = {"rx1": ("ordres pour RX1", BLUE), "rx2": ("ordres pour RX2", ORANGE)}
@@ -341,7 +343,7 @@ def gateways(data: pathlib.Path):
     # The limits of E9 are those of E1, and each set of predictions has them.
     first, second = (float(row["predicted_ms"]) for row in read(prediction(data, "e11") / "prediction-limits.csv") if row["experiment"] == "e9")
     one, three = 2 * first, 4 * second  # RX1: d1 + d2 < one. RX2: d1 + 3 d2 < three
-    figure, ax = plt.subplots(figsize=(WIDTH, 4.3), layout="constrained")
+    figure, ax = plt.subplots(figsize=(WIDTH, 4.1), layout="constrained")
     x = [value / 2 for value in range(0, 901)]
     diagonal, late = x, [value + 200 for value in x]
     clip = lambda values, top: [min(max(value, low), high) for value, low, high in zip(values, diagonal, top, strict=True)]  # noqa: E731
@@ -377,7 +379,7 @@ def gateways(data: pathlib.Path):
             ax.text(fast + side * 19, place, text, ha="left" if side > 0 else "right", va="center", fontsize=7.5, bbox=behind, zorder=6)
     ax.text(112, 350, "écart de 200 ms", fontsize=7.5, ha="right", va="center")
     ax.text(140, 560, "copie lente ignorée :\nla passerelle rapide répond", ha="center", va="center")
-    ax.text(172, 262, "la passerelle lente répond", ha="center", va="center", rotation=35, rotation_mode="anchor")
+    ax.text(190, 238, "la passerelle lente répond", ha="center", va="center", rotation=24, rotation_mode="anchor")
     ax.text(380, 200, "(la première passerelle\nest la plus rapide)", ha="center", va="center", color=SECOND, fontsize=7.5)
     ax.set_xlim(0, 450)
     ax.set_ylim(0, 650)
@@ -398,7 +400,7 @@ def servers(data: pathlib.Path):
         "e19": "La même version avec une ligne changée : l'aller-retour entier",
     }
     names = ("e17", "e19") if (data / "e19/points.csv").exists() else ("e1", "e17")
-    figure, axes = plt.subplots(2, 1, figsize=(WIDTH, 4.5), sharex=True, layout="constrained")
+    figure, axes = plt.subplots(2, 1, figsize=(WIDTH, 3.9), sharex=True, layout="constrained")
     for ax, name, letter in zip(axes, names, "ab", strict=True):
         x, rx1 = curve(data, name, "rx1_pct")
         total = [a + b for a, b in zip(rx1, curve(data, name, "rx2_pct")[1], strict=True)]

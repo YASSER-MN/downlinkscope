@@ -11,8 +11,10 @@ measurement. `bench/README.md` explains the bench, and `docs/spec/SPEC.md` the e
 | `e0/` | time `p` of the server: 60 runs of 50 uplinks at 0, 100 and 200 ms. The source of the predictions | 24 December 2026 |
 | `e0-tts/` | time `p` of the second server, The Things Stack: 6 runs of 55 uplinks at 0 and 100 ms. The source of the predictions of E17 and E19 | 27 December 2026 |
 | `e1/` | experiment E1, the delay from 0 to 1000 ms: 230 runs of 50 uplinks | 25 December 2026 |
-| `e4/` | experiment E4, `R` = 5 s: the first 119 of its 170 runs. The source of the second set of predictions | 26 and 27 December 2026 |
+| `e2/` | experiment E2, losses of 0, 1, 5 and 10 % at 100 and 380 ms: 40 runs of 50 uplinks | 27 and 28 December 2026 |
+| `e4/` | experiment E4, `R` = 5 s: 170 runs of 50 uplinks. Its first 119 runs are the source of the second set of predictions | 26 to 28 December 2026 |
 | `e6/` | a short E1 on a second computer, a server of the university: 84 runs of 50 uplinks at 28 delays (specification, section 18) | 27 December 2026 |
+| `e20/` | experiment E20, E1 again near its two limits, with the faster server of the laptop: 80 runs | 28 December 2026 |
 | `p-315/` | the second set of predictions, for a faster server: `p` = 315.4 ms (specification, section 19) | calculated |
 | `p-311/` | the third set of predictions, for the second computer: `p` = 310.8 ms (specification, section 20) | calculated |
 | `validation/` | the tool against the log of the gateway and the events of ChirpStack: 7 runs of 200 uplinks, with the captures | 25 December 2026 |
@@ -39,6 +41,9 @@ The other experiments get their folder after their measurement, with the same fi
 | `NAME/causes.csv` | the answers of the gateway for each setting | `bench/causes.py` |
 | `NAME/secondary.csv` | the limits again with a second method, from the time that was left for each uplink, and the time that the gateway really needs | `bench/secondary.py --experiment NAME` |
 | `e1/rhythm.csv` | the time of the server and of the gateway program for each moment of a period of 12.5 s: the answers are fast for 2 s of each period | `bench/rhythm.py data/e1` |
+| `refused.csv` | each attempt of a campaign that is not in its `runs.csv`, with the reason: a check found a problem, or the run was stopped. The complete runs in it were measured again because the server was slower than in the other runs. The table has their result | the file `reason.txt` of each attempt |
+| `clock.csv` | the clock of the laptop each 15 s during its measurements since 27 December: jump in s, and speed against the clock of the processor in millionths. Time of the laptop, UTC + 1 h | the program of the student that starts the campaigns. It is not in this repository |
+| `speed.csv` | the speed of the laptop each 15 s since 28 December: time of a fixed calculation in µs, just after a pause and the shortest of five, load of the system, and `loop` = 1 if `bench/background.py` keeps the processor awake | the same program |
 | `fuzz.csv` | the decoders (`fuzz_semtech`) and the linker with the report (`fuzz_sequence`) with random inputs and sanitizers: time limit in s, number of inputs, parts of the code that they reach, number of findings, and the commit | `make fuzz FUZZ_TIME=3600`, numbers copied from its output |
 
 The captures of the campaigns are not in the repository, because they are large. The other folders have

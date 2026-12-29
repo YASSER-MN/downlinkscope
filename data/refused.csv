@@ -1,0 +1,31 @@
+experiment,run,attempt,reason,date,p_50_ms,RX1,RX2,LOST,NO_ORDER
+e0,d0-l0-R1-n8-01,1,"the code had changes that are not committed (modified: True), and other programs worked during the run This attempt passed all the other checks. Its line was in runs.csv, and was removed on 2026-12-25",2026-12-24T21:27:31Z,337.786,50,0,0,0
+e0,d0-l0-R1-n8-03,1,"packets: 3 differences, first: datagram 113 that the gateway sent: log PULL_DATA 7132, tool nothing",,,,,,
+e0,d0-l0-R1-n8-09,1,"packets: 3 differences, first: datagram 113 that the gateway sent: log PULL_DATA f7fe, tool nothing",,,,,,
+e0,d0-l0-R1-n8-11,1,"packets: 3 differences, first: datagram 113 that the gateway sent: log PULL_DATA 8935, tool nothing",,,,,,
+e0,d0-l0-R1-n8-12,1,"packets: 3 differences, first: datagram 113 that the gateway sent: log PULL_DATA 3c96, tool nothing",,,,,,
+e0,d0-l0-R1-n8-15,1,"packets: 3 differences, first: datagram 113 that the gateway sent: log PULL_DATA de92, tool nothing",,,,,,
+e0,d0-l0-R1-n8-15,2,"packets: 3 differences, first: datagram 113 that the gateway sent: log PULL_DATA c83c, tool nothing",,,,,,
+e0,d0-l0-R1-n8-18,1,"packets: 3 differences, first: datagram 113 that the gateway sent: log PULL_DATA 32b9, tool nothing",,,,,,
+e0,d0-l0-R1-n8-19,1,"packets: 3 differences, first: datagram 113 that the gateway sent: log PULL_DATA c5e6, tool nothing",,,,,,
+e0,d0-l0-R1-n8-19,2,"packets: 3 differences, first: datagram 113 that the gateway sent: log PULL_DATA 3a1d, tool nothing",,,,,,
+e1,d310-l0-R1-n8-04,1,ValueError: an answer to the unknown downlink 3846296109,,,,,,
+e2,d100-l0-R1-n8-01,1,the program of the gateway was slow: a lead time is -10639 us from that of the capture,,,,,,
+e2,d100-l1-R1-n8-01,1,the clocks moved by 3283294 us; the program of the gateway was slow: a lead time is -840827 us from that of the capture,,,,,,
+e2,d100-l1-R1-n8-01,2,round trip: 3449 us more than two delays; the clocks moved by 2164720 us; the program of the gateway was slow: a lead time is -784863 us from that of the capture,,,,,,
+e2,d100-l1-R1-n8-01,3,the clocks moved by 2360036 us; the program of the gateway was slow: a lead time is -794695 us from that of the capture,,,,,,
+e2,d100-l10-R1-n8-01,1,the clocks moved by 2390373 us; the program of the gateway was slow: a lead time is -817722 us from that of the capture,,,,,,
+e2,d100-l10-R1-n8-01,2,the clocks moved by 2282724 us; the program of the gateway was slow: a lead time is -734998 us from that of the capture,,,,,,
+e2,d100-l10-R1-n8-01,3,the clocks moved by 2798126 us; the program of the gateway was slow: a lead time is -759791 us from that of the capture,,,,,,
+e2,d380-l0-R1-n8-04,1,stopped before its end,,,,,,
+e2,d380-l5-R1-n8-01,1,round trip: 3178 us more than two delays; the clocks moved by 2481469 us; the program of the gateway was slow: a lead time is -919019 us from that of the capture,,,,,,
+e2,d380-l5-R1-n8-01,2,the clocks moved by 3433224 us; the program of the gateway was slow: a lead time is -988424 us from that of the capture,,,,,,
+e2,d380-l5-R1-n8-01,3,the clocks moved by 3431514 us; the program of the gateway was slow: a lead time is -900370 us from that of the capture,,,,,,
+e2,d380-l5-R1-n8-05,1,stopped before its end,,,,,,
+e4,d2200-l0-R5-n8-r5-04,1,stopped before its end,,,,,,
+e4,d2300-l0-R5-n8-r5-05,1,"complete, but the server was slower during this run (docs/JOURNAL.md, 27 December)",2026-12-27T19:27:59Z,330.356,49,0,1,0
+e4,d2310-l0-R5-n8-r5-05,1,"complete, but the server was slower during this run (docs/JOURNAL.md, 27 December)",2026-12-27T19:25:24Z,321.370,43,0,7,0
+e4,d2325-l0-R5-n8-r5-05,1,"complete, but the server was slower during this run (docs/JOURNAL.md, 27 December)",2026-12-27T19:32:53Z,328.406,0,0,50,0
+e4,d2330-l0-R5-n8-r5-05,1,"complete, but the server was slower during this run (docs/JOURNAL.md, 27 December)",2026-12-27T19:22:49Z,334.014,0,0,50,0
+e4,d350-l0-R5-n8-r5-01,1,stopped before its end,,,,,,
+e4,d850-l0-R5-n8-r5-05,1,"complete, but the server was slower during this run (docs/JOURNAL.md, 27 December)",2026-12-27T19:30:29Z,322.706,50,0,0,0
