@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "bench"))
@@ -48,16 +49,61 @@ class Calculations(unittest.TestCase):
             self.assertAlmostEqual(value, 110 / 3)
 
     def test_crossing(self):
-        self.assertEqual(analyse.crossing([300, 302, 304], [80, 60, 40]), 303)
-        self.assertEqual(analyse.crossing([300, 350], [100, 0]), 325)
-        self.assertEqual(analyse.crossing([300, 302, 304], [50, 50, 0]), 302)
+        self.assertEqual(analyse.crossing([300, 302, 304], [80, 60, 40]), (303, 302, 304))
+        self.assertEqual(analyse.crossing([300, 350], [100, 0]), (325, 300, 350))
+        self.assertEqual(analyse.crossing([300, 302, 304], [50, 50, 0]), (302, 302, 304))
 
     def test_crossing_with_neighbours_in_the_wrong_order(self):
-        self.assertEqual(analyse.crossing([300, 302, 304, 306], [100, 40, 60, 0]), 304)
+        self.assertEqual(analyse.crossing([300, 302, 304, 306], [100, 40, 60, 0]), (304, 304, 306))
 
     def test_no_crossing(self):
         self.assertIsNone(analyse.crossing([0, 100, 200], [100, 100, 98]))
         self.assertIsNone(analyse.crossing([0, 100, 200], [10, 5, 0]))
+
+
+class Interval(unittest.TestCase):
+    """How often does the interval of a limit contain the true limit? Simulated campaigns with the delays of e1, e20 and
+    e21. Each of their runs has the times p of one stored run, chosen at random, so the true limit is known."""
+
+    CAMPAIGNS = 200
+
+    def shares(self, folder: str, p2: str | None, window: str, delays: list[float]) -> list[list[float]]:
+        """The rate of each stored run at each delay."""
+        measured = model.measured_runs([DATA / folder / "runs"], "")
+        values = [model.one_value(name, p2 if name == "p2" else None, getattr(measured, name)) for name in ("e", "p2", "k")]
+        times = model.Times(*values, lead_time=42_500, rx1_delay=10**6)
+        parts = 1 if window == "RX1" else 2
+        return [[100 * sum(model.shares(run, round(1000 * delay), times)[:parts]) / len(run) for run in measured.p] for delay in delays]
+
+    def coverage(self, name: str, folder: str, p2: str | None, window: str, low: float, high: float) -> tuple[float, float]:
+        """Percent of the campaigns whose interval contains the true limit: the draws of the runs alone, then with the two
+        measured delays around the limit."""
+        delays = sorted({float(run["delay_ms"]) for run in analyse.read_csv(DATA / name / "runs.csv") if low <= float(run["delay_ms"]) <= high})
+        rates = self.shares(folder, p2, window, delays)
+        truth = analyse.crossing(delays, [sum(values) / len(values) for values in rates])[0]
+        generator, alone, together = random.Random(1), 0, 0
+        for _ in range(self.CAMPAIGNS):
+            groups = {delay: [{"RX1": rate, "uplinks": 100} for rate in generator.choices(values, k=5)] for delay, values in zip(delays, rates, strict=True)}
+            _, first, last, *steps = analyse.limit(groups, ("RX1",))
+            alone += first <= truth <= last
+            together += min(first, *steps) <= truth <= max(last, *steps)
+        return 100 * alone / self.CAMPAIGNS, 100 * together / self.CAMPAIGNS
+
+    def test_coverage(self):
+        """data/README.md: 81 to 90 % with the draws alone, and 91 to 100 % with the two delays."""
+        with unittest.mock.patch.object(analyse, "DRAWS", 200):
+            for name, folder, p2 in (("e1", "e0", "1.60"), ("e20", "e20", None), ("e21", "e21", None)):
+                for window, low, high in (("RX1", 280, 350), ("in_time", 380, 430)):
+                    alone, together = self.coverage(name, folder, p2, window, low, high)
+                    self.assertTrue(80 <= alone < 91, (name, window, alone))
+                    self.assertGreaterEqual(together, 91, (name, window))
+
+    def test_each_limit_contains_the_equation(self):
+        """The statement of data/README.md, with the stored tables."""
+        for table in sorted(DATA.glob("e*/limits.csv")):
+            for line in analyse.read_csv(table) if table.parent.name != "e17" else []:
+                values = [float(line[name]) for name in analyse.LIMIT_COLUMNS[1:]]
+                self.assertTrue(min(values) <= float(line["equation_ms"]) <= max(values), (table.parent.name, line["window"]))
 
 
 class OnlyRx2(unittest.TestCase):

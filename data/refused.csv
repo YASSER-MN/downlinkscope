@@ -22,6 +22,11 @@ e2,d380-l5-R1-n8-01,1,round trip: 3178 us more than two delays; the clocks moved
 e2,d380-l5-R1-n8-01,2,the clocks moved by 3433224 us; the program of the gateway was slow: a lead time is -988424 us from that of the capture,,,,,,
 e2,d380-l5-R1-n8-01,3,the clocks moved by 3431514 us; the program of the gateway was slow: a lead time is -900370 us from that of the capture,,,,,,
 e2,d380-l5-R1-n8-05,1,stopped before its end,,,,,,
+e3,d100-l0-R1-n10-t300-01,1,"complete, but not used: E3 moved to the second computer, and all the runs of one experiment are on one computer (docs/spec/SPEC.md, section 20)",2026-12-27T16:41:43Z,313.588,147,3,0,0
+e3,d100-l0-R1-n50-t300-01,1,"complete, but not used: E3 moved to the second computer, and all the runs of one experiment are on one computer (docs/spec/SPEC.md, section 20)",2026-12-27T16:36:29Z,313.822,488,116,146,0
+e3,d380-l0-R1-n1-t300-01,1,"complete, but not used: E3 moved to the second computer, and all the runs of one experiment are on one computer (docs/spec/SPEC.md, section 20)",2026-12-27T16:25:57Z,314.449,0,15,0,0
+e3,d380-l0-R1-n10-t300-01,1,"complete, but not used: E3 moved to the second computer, and all the runs of one experiment are on one computer (docs/spec/SPEC.md, section 20)",2026-12-27T16:31:14Z,314.201,0,145,5,0
+e3,d380-l0-R1-n50-t300-01,1,"complete, but not used: E3 moved to the second computer, and all the runs of one experiment are on one computer (docs/spec/SPEC.md, section 20)",2026-12-27T16:46:58Z,311.844,0,553,197,0
 e4,d2200-l0-R5-n8-r5-04,1,stopped before its end,,,,,,
 e4,d2300-l0-R5-n8-r5-05,1,"complete, but the server was slower during this run (docs/JOURNAL.md, 27 December)",2026-12-27T19:27:59Z,330.356,49,0,1,0
 e4,d2310-l0-R5-n8-r5-05,1,"complete, but the server was slower during this run (docs/JOURNAL.md, 27 December)",2026-12-27T19:25:24Z,321.370,43,0,7,0

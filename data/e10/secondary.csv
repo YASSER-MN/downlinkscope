@@ -1,3 +1,3 @@
 window,runs,uplinks,without_order,other_answers,need_ms,need_expected_ms,need_confirmed,accepted_from_ms,late_up_to_ms,limit_ms,limit_low_ms,limit_high_ms,repetitions_ms
 RX1,65,3250,0,0,42.72,42.70,1,42.72,42.75,398.09,398.03,398.15,398.16 398.03 398.07 398.09 398.12
-in_time,45,2250,0,0,42.31,42.70,1,43.38,41.24,449.03,449.00,449.07,449.04 449.03 449.03 449.07 449.00
+in_time,45,2250,0,0,42.31,42.70,,43.38,41.24,449.03,449.00,449.07,449.04 449.03 449.03 449.07 449.00

@@ -117,7 +117,8 @@ def analyse(folder: pathlib.Path, window: str, low: float, high: float, k: float
     middle = statistics.mean(limits)
     half = STUDENT[len(limits)] * statistics.stdev(limits) / math.sqrt(len(limits))
     expected = lead_times.pop() + k
-    confirmed = "1" if abs(need - expected) <= TOLERANCE_MS else "" if last_late < expected < first_accepted else "0"
+    unknown = last_late < expected < first_accepted and first_accepted - last_late > 2 * TOLERANCE_MS  # rule 3
+    confirmed = "" if unknown else "1" if abs(need - expected) <= TOLERANCE_MS else "0"
     others = sum(1 for _, _, answer in lines if answer and not accepted(answer) and answer not in LATE)
     return {
         "window": window, "runs": str(len(runs)), "uplinks": str(len(lines)),

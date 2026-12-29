@@ -23,7 +23,8 @@ e21 is e1 again on the second computer: each one is only in its set.
   Limit of a window: the delay where the rate of the runs together crosses 50 %. A rate
   can only decrease with the delay, so neighbours in the wrong order get their mean
   first. Then linear interpolation. The interval at 95 % comes from 2000 random draws of
-  the runs of each delay.
+  the runs of each delay. It does not know the step between two delays, so the table has also the
+  two measured delays around the limit. The two intervals together are the honest one (data/README.md).
 
 Two questions about each limit are separate:
   Is the prediction right?  The limit is in the interval that the runs of e0 give.
@@ -77,6 +78,7 @@ COLUMNS = {
 }  # fmt: skip
 CHOICES = {("-1,8", ""): "slow", ("", ""): "random", ("", "100,1"): "priority"}  # signal and priority of a run of e11
 WINDOWS = {"RX1": ("RX1",), "in_time": ("RX1", "RX2")}  # in_time: RX1 or RX2
+LIMIT_COLUMNS = ("limit_ms", "limit_low_ms", "limit_high_ms", "above_ms", "below_ms")  # above, below: the measured delays around it
 SECOND_WINDOWS = {"RX1_end": ("RX1",), "RX2_start": ("RX2",), "RX2_end": ("RX2",)}  # of e17
 SECOND_EXPERIMENTS = ("e17", "e19")
 POSSIBLE = "lost_rx2_possible"  # of these two: the uplink is lost, and an order for RX2 was possible at this moment
@@ -114,12 +116,12 @@ def decreasing(rates: list[float]) -> list[float]:
     return [value for value, size in blocks for _ in range(size)]
 
 
-def crossing(delays: list[float], rates: list[float], level: float = 50.0) -> float | None:
-    """The delay where the rate crosses the level, or None if it does not cross it."""
+def crossing(delays: list[float], rates: list[float], level: float = 50.0) -> tuple[float, float, float] | None:
+    """The delay where the rate crosses the level, and the two measured delays around it. None if it does not cross it."""
     curve = decreasing(rates)
     for left, right, high, low in zip(delays, delays[1:], curve, curve[1:], strict=False):
         if high >= level > low:
-            return left + (high - level) / (high - low) * (right - left)
+            return left + (high - level) / (high - low) * (right - left), left, right
     return None
 
 
@@ -137,11 +139,12 @@ def side(groups: dict[float, list[dict]], window: str) -> list[float]:
     return [delay for delay in delays if delay >= top] if window == "RX2_end" else [delay for delay in reversed(delays) if delay <= top]
 
 
-def limit(groups: dict[float, list[dict]], classes: tuple[str, ...], window: str = "") -> tuple[float, float, float] | None:
-    """The limit in ms, and its interval at 95 %."""
+def limit(groups: dict[float, list[dict]], classes: tuple[str, ...], window: str = "") -> tuple[float, ...] | None:
+    """The numbers of LIMIT_COLUMNS in ms. The interval has only the variation between the runs (bootstrap). Between two measured
+    delays, the limit comes from a straight line: so the reader also needs these two delays."""
     delays = side(groups, window)
-    value = crossing(delays, [rate(groups[delay], classes) for delay in delays])
-    if value is None:
+    found = crossing(delays, [rate(groups[delay], classes) for delay in delays])
+    if found is None:
         return None
     generator = random.Random(SEED)
     draws = []
@@ -149,9 +152,9 @@ def limit(groups: dict[float, list[dict]], classes: tuple[str, ...], window: str
         rates = [rate(generator.choices(groups[delay], k=len(groups[delay])), classes) for delay in delays]
         draw = crossing(delays, rates)
         if draw is not None:
-            draws.append(draw)
+            draws.append(draw[0])
     draws.sort()
-    return value, draws[round(0.025 * (len(draws) - 1))], draws[round(0.975 * (len(draws) - 1))]
+    return found[0], draws[round(0.025 * (len(draws) - 1))], draws[round(0.975 * (len(draws) - 1))], *found[1:]
 
 
 # --- Files ----------------------------------------------------------------
@@ -359,7 +362,7 @@ def limits(name: str, runs: list[dict], data: pathlib.Path) -> list[dict]:
             continue
         found = limit(groups, (WINDOWS | SECOND_WINDOWS)[row["window"]], row["window"])
         low, high = float(row["low_ms"]), float(row["high_ms"])
-        line = dict.fromkeys(("limit_ms", "limit_low_ms", "limit_high_ms", "difference_ms"), "")
+        line = dict.fromkeys((*LIMIT_COLUMNS, "difference_ms"), "")
         if found is not None:
             texts = [f"{value:.1f}" for value in (*found, found[0] - float(row["predicted_ms"]))]
             line = dict(zip(line, texts, strict=True))

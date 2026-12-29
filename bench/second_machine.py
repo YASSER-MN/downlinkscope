@@ -15,10 +15,10 @@ import collections
 import pathlib
 import sys
 
-from analyse import WINDOWS, equation, limit, write
+from analyse import LIMIT_COLUMNS, WINDOWS, equation, limit, write
 from measures import read_csv
 
-FIELDS = ["machine", "window", "limit_ms", "limit_low_ms", "limit_high_ms", "p_ms", "equation_ms", "equation_difference_ms", "equation_confirmed"]
+FIELDS = ["machine", "window", *LIMIT_COLUMNS, "p_ms", "equation_ms", "equation_difference_ms", "equation_confirmed"]
 # E6 has three runs for each delay and steps of 5 ms, and E1 has five runs and steps of 2 ms, so its limits are less precise. In
 # 6000 simulated campaigns with the runs of e0, 95 % of the differences were below 3.2 ms (RX1) and 1.6 ms (RX1 or RX2).
 TOLERANCE_MS = {"RX1": 4.0, "in_time": 2.0}
@@ -38,8 +38,8 @@ def lines_of(data: pathlib.Path) -> list[dict]:
             raise ValueError(f"the rate of {window} does not cross 50 %: the delays of the runs are too short or too long")
         line = equation(predictions[window], runs, found[0])
         line["equation_confirmed"] = int(abs(float(line["equation_difference_ms"])) <= TOLERANCE_MS[window])
-        names = ("limit_ms", "limit_low_ms", "limit_high_ms")
-        lines.append({"machine": "second", "window": window} | dict(zip(names, (f"{value:.1f}" for value in found), strict=True)) | line)
+        numbers = dict(zip(LIMIT_COLUMNS, (f"{value:.1f}" for value in found), strict=True))
+        lines.append({"machine": "second", "window": window} | numbers | line)
     return lines
 
 

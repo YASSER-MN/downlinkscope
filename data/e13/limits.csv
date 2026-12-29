@@ -1,2 +1,2 @@
-window,limit_ms,limit_low_ms,limit_high_ms,difference_ms,predicted_ms,predicted_low_ms,predicted_high_ms,as_predicted,p_ms,equation_ms,equation_difference_ms,equation_confirmed
-in_time,822.6,822.2,823.2,-0.4,823.0,820.5,825.5,1,311.1,822.9,-0.3,1
+window,limit_ms,limit_low_ms,limit_high_ms,above_ms,below_ms,difference_ms,predicted_ms,predicted_low_ms,predicted_high_ms,as_predicted,p_ms,equation_ms,equation_difference_ms,equation_confirmed
+in_time,822.6,822.2,823.2,820.0,823.0,-0.4,823.0,820.5,825.5,1,311.1,822.9,-0.3,1

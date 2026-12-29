@@ -1,3 +1,3 @@
-window,limit_ms,limit_low_ms,limit_high_ms,difference_ms,predicted_ms,predicted_low_ms,predicted_high_ms,as_predicted,p_ms,equation_ms,equation_difference_ms,equation_confirmed
-RX1,307.6,307.2,308.4,0.4,307.2,300.4,314.2,1,341.5,307.2,0.3,1
-in_time,402.8,402.3,403.1,-0.2,403.0,399.6,406.5,1,341.5,403.0,-0.2,1
+window,limit_ms,limit_low_ms,limit_high_ms,above_ms,below_ms,difference_ms,predicted_ms,predicted_low_ms,predicted_high_ms,as_predicted,p_ms,equation_ms,equation_difference_ms,equation_confirmed
+RX1,307.6,307.2,308.4,306.0,308.0,0.4,307.2,300.4,314.2,1,341.5,307.2,0.3,1
+in_time,402.8,402.3,403.1,402.0,404.0,-0.2,403.0,399.6,406.5,1,341.5,403.0,-0.2,1

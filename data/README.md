@@ -57,7 +57,7 @@ measurement. `bench/README.md` explains the bench, and `docs/spec/SPEC.md` the e
 | `NAME/secondary.csv` | the limits again with a second method, from the time that was left for each uplink, and the time that the gateway really needs | `bench/secondary.py --experiment NAME` |
 | `e1/rhythm.csv` | the time of the server and of the gateway program for each moment of a period of 12.5 s: the answers are fast for 2 s of each period | `bench/rhythm.py data/e1` |
 | `rule.csv` | the rule that The Things Stack uses to choose between RX1 and RX2, from the orders of E17 alone, and how many orders of E18 and E19 follow it | `bench/tts/rule.py` |
-| `refused.csv` | each attempt of a campaign that is not in its `runs.csv`, with the reason: a check found a problem, or the run was stopped. The complete runs in it were measured again because the server was slower than in the other runs. The table has their result | the file `reason.txt` of each attempt |
+| `refused.csv` | each attempt of a campaign that is not in its `runs.csv`, with the reason: a check found a problem, or the run was stopped. Ten complete runs are in it too, with their result: five of E4 were measured again because the server was slower than in the other runs, and five of E3 are not used because this experiment moved to the second computer | the file `reason.txt` of each attempt |
 | `clock.csv` | the clock of the laptop each 15 s during its measurements since 27 December: jump in s, and speed against the clock of the processor in millionths. Time of the laptop, UTC + 1 h | the program of the student that starts the campaigns. It is not in this repository |
 | `speed.csv` | the speed of the laptop each 15 s since 28 December: time of a fixed calculation in µs, just after a pause and the shortest of five, load of the system, and `loop` = 1 if `bench/background.py` keeps the processor awake | the same program |
 | `fuzz.csv` | the decoders (`fuzz_semtech`) and the linker with the report (`fuzz_sequence`) with random inputs and sanitizers: time limit in s, number of inputs, parts of the code that they reach, number of findings, and the commit | `make fuzz FUZZ_TIME=3600`, numbers copied from its output |
@@ -103,10 +103,32 @@ the smallest value, the values for 5, 50 and 95 %, and the largest one.
 | `lead_min_us`, `lead_50_us` | lead time in the log of the gateway minus the one from the capture: smallest value and median |
 | `load_average` | load of the computer at the start: 1, 5 and 15 minutes |
 | `commit`, `modified` | version of the code. `modified` must be `False` |
-| `tries` | number of the attempt that was good, 3 at the most |
+| `tries` | number of the attempt that was good. A campaign stops a run after 3 attempts, and the next start of the campaign continues with the next number |
 | `p_window` | the orders that give `p`: 1 for RX1, 2 for RX2, 0 for the only order of an uplink |
 | `seen_capture`, `seen_mqtt` | the orders with each delay and spreading factor, in the capture and in the messages of the server |
 | `second_round_trip_avg_ms` | round trip of the link of the second gateway |
+
+## The columns of `points.csv` and `limits.csv`
+
+`points.csv` has one line for each setting and each class. `mean_pct` and `sd_pct` are the mean and the standard
+deviation of the rates of the runs. `wilson_low_pct` and `wilson_high_pct` are the interval of Wilson at 95 % for all
+the uplinks of the setting together. This interval supposes that the answers are independent. Near a limit they are not:
+the time of the server changes slowly, so the answers of one run are similar, and the real interval is wider. The
+columns `predicted_*` are the published prediction and its range for one run, and `runs_as_predicted` counts the runs
+whose rate is in this range.
+
+| Column of `limits.csv` | Content |
+|---|---|
+| `limit_ms` | the delay where the rate of all the runs together crosses 50 %, by interpolation between two measured delays |
+| `limit_low_ms`, `limit_high_ms` | 95 % of 2000 random draws of the runs. With five runs for each delay, this interval is too narrow: in simulated campaigns, it contains the true limit in 81 to 90 % of the cases (`tests/bench/test_analyse.py`, class `Interval`) |
+| `above_ms`, `below_ms` | the two measured delays around the limit: the rate is 50 % or more at the first one, and less at the second one. Between them, nothing is measured, so the limit has no better precision than this step |
+| `predicted_*`, `difference_ms`, `as_predicted` | the published prediction, its range, and the measured limit minus the prediction |
+| `p_ms`, `equation_ms`, `equation_difference_ms` | the equation with the `p` of the campaign itself, and the measured limit minus this value |
+| `equation_confirmed` | 1 if this difference is 2.5 ms or less, for a limit that moves by 0.5 ms for each ms of `p`, and 1.5 ms or less for a limit that moves by 0.25 ms. These tolerances were published before E1. In `e6/limits.csv`, with fewer runs and larger steps: 4 ms for RX1, and 2 ms for RX1 or RX2 |
+
+So the honest interval of a limit is from the smallest to the largest of these four values: `limit_low_ms`,
+`limit_high_ms`, `above_ms` and `below_ms`. In the same simulated campaigns, it contains the true limit in 91 to 100 %
+of the cases. In the stored tables, it contains the value of the equation for each limit.
 
 ## Computer and versions
 

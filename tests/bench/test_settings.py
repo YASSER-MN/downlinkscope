@@ -902,10 +902,11 @@ class Secondary(unittest.TestCase):
                 self.assertAlmostEqual(float(line[name]), expected, delta=0.011, msg=(window, name))
 
     def test_no_order_near_the_need(self):
-        """Large steps: the late orders for RX1 have 40.7 ms or less, and the accepted ones 50.7 ms or more. 43.2 ms is possible, 39 ms is not."""
+        """Large steps: the late orders for RX1 have 40.7 ms or less, and the accepted ones 50.7 ms or more. 43.2 ms is possible, 39 ms is not.
+        45.7 ms is the middle of this gap: this is not a measurement either."""
         self.DELAYS = (300, 312, 396, 412)
         self.store()
-        for k, expected, text in (("0.7", "", "possible"), ("-3.5", "0", "NOT confirmed")):
+        for k, expected, text in (("0.7", "", "possible"), ("3.2", "", "possible"), ("-3.5", "0", "NOT confirmed")):
             result = self.analyse(self.folder, "--k", k)
             self.assertEqual(result.returncode, 0, result.stderr)
             line = next(csv.DictReader(result.stdout.splitlines()))
