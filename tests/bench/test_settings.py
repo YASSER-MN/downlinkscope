@@ -676,7 +676,7 @@ def synthetic_runs(name):
 class Figures(unittest.TestCase):
     """From runs that have the predicted rates, with the real program of the analysis."""
 
-    WITHOUT_DATA = ["causes", "gateways", "servers", "rhythm"]  # causes.csv of e1, the experiments e11 and e17, the raw files of e1
+    WITHOUT_DATA = ["causes", "gateways", "servers", "rhythm", "rule"]  # causes.csv of e1, the experiments e11 and e17, the raw files of e1, rule.csv
     NEEDS = {"delay": ("e1", "e7"), "limits": ("e1", "e7", "e4"), "loss": ("e2",), "load": ("e3", "e8"),
              "settings": ("e1", "e9", "e10", "e7", "e4")}  # fmt: skip
 
@@ -747,7 +747,7 @@ class Figures(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in (self.folder / "all").iterdir()), ["loss.pdf", "loss.svg"])
         self.assertEqual(self.draw("all", "loss", "--png").returncode, 0)
         self.assertEqual((self.folder / "all/loss.png").read_bytes()[:4], b"\x89PNG")
-        self.assertEqual(len(result.stderr.splitlines()), 8)
+        self.assertEqual(len(result.stderr.splitlines()), 9)
         self.assertEqual(self.draw("one", "load").returncode, 1)
         self.assertEqual(self.draw("one", "other").returncode, 2)
 

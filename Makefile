@@ -110,6 +110,7 @@ reproduce: predictions
 	  else python3 bench/analyse.py $$n; python3 bench/causes.py data/$$n; \
 	    case $$n in e1|e4|e5|e7|e9|e10|e13|e20|e21) python3 bench/secondary.py --experiment $$n;; esac; fi; done
 	python3 bench/rhythm.py data/e1
+	python3 bench/tts/rule.py
 	bench/.venv/bin/python bench/figures.py
 
 # The checksums of all the files of data/. A changed raw result is an error in both targets. 'make lint' does
@@ -129,6 +130,7 @@ test: $(TEST_BIN) $(TARGET) $(GATEWAY_LIB)
 	python3 tests/bench/test_queue.py
 	python3 tests/bench/test_analyse.py
 	python3 tests/bench/test_elora.py
+	python3 tests/bench/test_rule.py
 	bash tests/cli.sh $(TARGET)
 	tests/golden/check.sh $(TARGET)
 	tests/golden/live.sh $(TARGET)

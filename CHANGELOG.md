@@ -37,6 +37,7 @@ the experiments.
 - The Things Stack 3.37.0 as a second server. Its first runs give the predictions of the experiments E17 and E19.
 - The same server with one line changed (`bench/tts.sh up-full-rtt`), for a comparison. It is not used yet.
 - The emulator ELoRa as a second gateway, behind a slow link (`bench/elora.sh`). It is not used yet.
+- `bench/tts/rule.py`: the captured traffic alone shows how The Things Stack chooses between RX1 and RX2 (`data/rule.csv`, `figures/rule.svg`).
 - A second set of predictions for a faster server (`data/p-315/`). The analysis compares each campaign with the set whose
   server time is nearer to its own.
 - A third set of predictions for the second computer (`data/p-311/`). The experiments E3, E5 and E7 to E16 are measured there. E21 is E1

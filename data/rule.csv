@@ -1,0 +1,4 @@
+experiment,orders,first,factor,constant_low_ms,constant_high_ms,factor_low,factor_high,constant_ms,as_the_rule,radio_busy,other
+e17,7696,700,0.5,32.55,32.74,0.4979,0.5077,32.64,6996,0,0
+e19,2472,225,1,32.52,32.83,0.6339,9.7073,32.64,2247,0,0
+e18,902,61,0.5,22.13,42.23,0.2560,,32.64,834,7,0

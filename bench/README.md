@@ -66,6 +66,7 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 | `relay.py` | TCP relay to the MQTT broker, for the runs with the bridge on the gateway |
 | `settings.py` | gives the server the settings that a run needs, and checks them in the run |
 | `tts.sh`, `tts/` | the second server, The Things Stack: containers, configuration, and its own `provision.py` |
+| `tts/rule.py` | how this server chooses the window of an answer, from the captured traffic alone (`make reproduce`): `data/rule.csv` |
 | `elora.sh`, `elora/` | the emulator ELoRa behind a slow link: build, one run, and the experiment E18 |
 | `wrong_setting.py` | test on the bench: a run with a wrong setting must be refused |
 | `steps.py` | time of each step of ChirpStack, from its log (`run.sh server-log`, then `run.sh steps`) |
@@ -317,6 +318,19 @@ time. The image does not change, and neither the program nor the copy is in the 
 
 During the first start of this server, the password of its administrator is visible in the list of the processes of this
 computer. It is random, and only for this bench.
+
+### The rule of this server, from the captured traffic
+
+`tts/rule.py` asks how this server chooses between RX1 and RX2. It reads only the captured traffic of E17, E18 and E19. The rule has
+the form "RX1 if the time left is at least `factor` x round trip + constant". `data/rule.csv` has one line for each experiment:
+
+| Column | Content |
+|---|---|
+| `orders`, `first` | orders of the experiment, and those before five round trips, where the server has another rule |
+| `constant_low_ms`, `constant_high_ms` | with the factor of the column `factor`, each constant between the two agrees with all the orders |
+| `factor_low`, `factor_high` | for each factor between the two, one constant agrees with all the orders. Empty: no end |
+| `constant_ms` | the constant that E17 gives. The next columns use it for the three experiments |
+| `as_the_rule`, `radio_busy`, `other` | orders that follow this rule, orders that the server moved to RX2 because an older answer can occupy the radio, and the rest |
 
 ### The emulator ELoRa
 

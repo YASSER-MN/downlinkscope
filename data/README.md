@@ -57,6 +57,7 @@ The other experiments get their folder after their measurement, with the same fi
 | `NAME/causes.csv` | the answers of the gateway for each setting | `bench/causes.py` |
 | `NAME/secondary.csv` | the limits again with a second method, from the time that was left for each uplink, and the time that the gateway really needs | `bench/secondary.py --experiment NAME` |
 | `e1/rhythm.csv` | the time of the server and of the gateway program for each moment of a period of 12.5 s: the answers are fast for 2 s of each period | `bench/rhythm.py data/e1` |
+| `rule.csv` | the rule that The Things Stack uses to choose between RX1 and RX2, from the orders of E17 alone, and how many orders of E18 and E19 follow it | `bench/tts/rule.py` |
 | `refused.csv` | each attempt of a campaign that is not in its `runs.csv`, with the reason: a check found a problem, or the run was stopped. The complete runs in it were measured again because the server was slower than in the other runs. The table has their result | the file `reason.txt` of each attempt |
 | `clock.csv` | the clock of the laptop each 15 s during its measurements since 27 December: jump in s, and speed against the clock of the processor in millionths. Time of the laptop, UTC + 1 h | the program of the student that starts the campaigns. It is not in this repository |
 | `speed.csv` | the speed of the laptop each 15 s since 28 December: time of a fixed calculation in µs, just after a pause and the shortest of five, load of the system, and `loop` = 1 if `bench/background.py` keeps the processor awake | the same program |

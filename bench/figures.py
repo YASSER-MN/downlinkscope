@@ -2,7 +2,7 @@
 """figures.py - the figures of the report, from data/*/points.csv, limits.csv, runs.csv, causes.csv and data/prediction-*.csv.
 
 Usage: figures.py [NAME...] [--data data] [--output figures] [--png]
-NAME: delay, limits, causes, loss, load, settings, gateways, servers, rhythm. Without a name: each figure that has its data.
+NAME: delay, limits, causes, loss, load, settings, gateways, servers, rhythm, rule. Without a name: each figure that has its data.
 The text of the figures is French, like the report. Lines and bands are the published
 predictions, points are measurements. A bar goes from the lowest to the highest of the five runs.
 
@@ -19,6 +19,7 @@ import matplotlib
 
 from analyse import published
 from rhythm import FAST_US, uplinks_of
+from tts.rule import orders_of
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
@@ -480,7 +481,31 @@ def rhythm(data: pathlib.Path):
     return figure
 
 
-FIGURES = {"delay": delay, "limits": limits, "causes": causes, "loss": loss, "load": load, "settings": settings, "gateways": gateways, "servers": servers, "rhythm": rhythm}
+def rule(data: pathlib.Path):
+    """Each order of E17 and E19 near the limit between the two windows: the round trip A, and the time that is left before RX1 when the
+    order leaves the server. The line is the rule that this traffic gives (tts/rule.py)."""
+    found = {row["experiment"]: row for row in read(data / "rule.csv")}
+    figure, axes = plt.subplots(1, 2, figsize=(WIDTH, 2.7), sharey=True, layout="constrained", gridspec_kw={"width_ratios": (1.55, 1)})
+    panels = (("e17", "a) E17, le serveur officiel\u00a0: A\u00a0/\u00a02 + {}\u00a0ms", (875, 1225)), ("e19", "b) E19\u00a0: A + {}\u00a0ms", (370, 630)))
+    for ax, (name, title, ends) in zip(axes, panels, strict=True):
+        factor, constant = float(found[name]["factor"]), float(found[name]["constant_ms"])
+        orders = [order for run in read(data / name / "runs.csv") for order in orders_of(run, read(data / name / "runs" / f"{run['run']}.tool.csv"))]
+        for rx1, color, label in ((True, BLUE, "ordre pour RX1"), (False, ORANGE, "ordre pour RX2")):
+            near = [order for order in orders if order.rx1 == rx1 and not order.first and ends[0] < order.round_trip_us / 1000 < ends[1]]
+            ax.plot([order.round_trip_us / 1000 for order in near], [order.left_us / 1000 for order in near], "o", ms=2.6, mfc=color, mec="none",
+                    label=label, zorder=4)  # fmt: skip
+        ax.plot(ends, [factor * end + constant for end in ends], color=TEXT, lw=1.1, label="règle donnée par ces ordres", zorder=5)
+        ax.set_title(title.format(french(constant, 1)))
+        ax.set_xlim(*ends)
+        ax.set_ylim(485, 603)
+        ax.grid(axis="y")
+        ax.set_xlabel("aller-retour A de la liaison, en ms")
+    axes[0].set_xticks(range(900, 1201, 50), [french(value) for value in range(900, 1201, 50)])
+    axes[0].set_ylabel("temps restant avant RX1, en ms")
+    figure.legend(*axes[0].get_legend_handles_labels(), loc="outside lower center", ncols=3, frameon=False, fontsize=7.5, handlelength=1.5, columnspacing=1.6)
+    return figure
+
+FIGURES = {"delay": delay, "limits": limits, "causes": causes, "loss": loss, "load": load, "settings": settings, "gateways": gateways, "servers": servers, "rhythm": rhythm, "rule": rule}
 
 
 def main() -> int:

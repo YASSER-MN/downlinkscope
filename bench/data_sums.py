@@ -6,7 +6,7 @@ Usage: bench/data_sums.py          write the file again (make data-sums, and run
 
 A raw result never changes: if one is changed or gone, the first form writes nothing and stops with the
 exit code 1. The tables can change, because a program makes them again from the raw results: runs.csv
-gets longer with each night, and points.csv, limits.csv, causes.csv, secondary.csv, rhythm.csv and the predictions follow.
+gets longer with each night, and points.csv, limits.csv, causes.csv, secondary.csv, rhythm.csv, rule.csv and the predictions follow.
 fuzz.csv gets longer with each long test, and refused.csv, clock.csv and speed.csv with each campaign.
 
 The files are those that git has, and the new ones that it does not ignore. In an archive without git: all the files.
@@ -22,7 +22,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SUMS = "data/SHA256SUMS"
-TABLE = re.compile(r"data/((fuzz|refused|clock|speed)\.csv|(p-\d+/)?prediction-[^/]*\.csv|[^/]+/(runs|points|limits|causes|secondary|rhythm)\.csv|([^/]+/)?README\.md)")
+TABLE = re.compile(r"data/((fuzz|refused|clock|speed|rule)\.csv|(p-\d+/)?prediction-[^/]*\.csv|[^/]+/(runs|points|limits|causes|secondary|rhythm)\.csv|([^/]+/)?README\.md)")
 LINE = re.compile(r"([0-9a-f]{64})  (data/.+)")
 
 
