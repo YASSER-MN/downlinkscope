@@ -6,6 +6,7 @@
                    the same exchange with other network headers
   orders.pcap      one device for each case of the linking (section 9 of the specification)
   orders-r5.pcap   the same rules with R = 5 s
+  rare.pcap        two texts in one answer, and a clock that goes back (sections 9 and 10)
   gateways.pcap    one device for each case of the copies and the delays (section 13)
   status.pcap      the reports of the gateways: the packets that they transmitted (section 11)
   alarms.pcap      frames that come again, and many join requests (section 12)
@@ -343,6 +344,28 @@ def orders_r5() -> Traffic:
     traffic.uplink(20_000_000, 3)
     traffic.order(16_000_000, 3, 4340)
     traffic.add(30_000_000, semtech(PULL_DATA), True)
+    return traffic
+
+
+def rare_cases() -> Traffic:
+    """The last byte of the device address is the number of the case. A new case starts each 10 seconds."""
+    traffic = Traffic(counter=0, delay_us=1_000_000)
+    at = lambda case: case * 10_000_000
+    for case, answer in (
+        (1, b'{"txpk_ack":{"warn":"TX_POWER","error":"NONE"}}'),  # accepted: "NONE" is not the text of the warning
+        (2, b'{"txpk_ack":{"warn":"LOW=1","error":"NONE"}}'),  # the same, with a warning that is not known
+        (3, b'{"txpk_ack":{"warn":"LOW=1","error":"TOO_LATE"}}'),  # refused: the table has the text of the refusal
+        (4, "NO_TX_ACK"),  # a refusal with the word that the table has for 5
+        (5, None),
+    ):
+        traffic.uplink(at(case), case)
+        traffic.order(at(case), case, 340, answer)
+
+    # 6 to 9: the clock of the capture goes back by 60 s after 7. The window of 7 and of 9 is not over: 0.5 s after them.
+    for case in (6, 7, 8, 9):
+        traffic.uplink(at(case), case)
+        traffic.add(at(case) + 500_000, semtech(PULL_DATA), True)
+    traffic.items = [(time_us, frame, shown_us - (60_000_000 if time_us >= at(8) else 0)) for time_us, frame, shown_us in traffic.items]
     return traffic
 
 
@@ -687,6 +710,7 @@ def main() -> None:
     folder = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path(__file__).parent
     orders().write(folder / "orders.pcap")
     orders_r5().write(folder / "orders-r5.pcap")
+    rare_cases().write(folder / "rare.pcap")
     several_gateways().write(folder / "gateways.pcap")
     reports().write(folder / "status.pcap")
     repeated_frames().write(folder / "alarms.pcap")

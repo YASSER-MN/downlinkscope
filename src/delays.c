@@ -4,6 +4,7 @@
 #include "dls/delays.h"
 
 #include "dls/group.h"
+#include "dls/tmst.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -38,11 +39,6 @@ static int64_t half(int64_t value)
     return value >= 0 ? value / 2 : -((1 - value) / 2);
 }
 
-static int64_t larger(int64_t a, int64_t b)
-{
-    return a > b ? a : b;
-}
-
 /* --- One gateway -------------------------------------------------------- */
 
 /* An order for RX1 needs one round trip. The refusal and the order for RX2 need one more. */
@@ -51,8 +47,8 @@ static void set_limits(const struct dls_linker *linker, struct dls_gateway_delay
     int64_t used_us = linker->lead_time_us + gateway->server.values_us[DLS_SPREAD_VALUES / 2];
     int64_t rx1_us = dls_window_lead(linker, DLS_WINDOW_RX1) - used_us;
     int64_t rx2_us = half(dls_window_lead(linker, DLS_WINDOW_RX2) - used_us);
-    gateway->rx1_limit_us = larger(rx1_us, 0);
-    gateway->rx2_limit_us = larger(larger(rx2_us, rx1_us), 0);
+    gateway->rx1_limit_us = dls_larger(rx1_us, 0);
+    gateway->rx2_limit_us = dls_larger(dls_larger(rx2_us, rx1_us), 0);
 }
 
 /* The array "values" has place for one value of each member. */
@@ -120,11 +116,6 @@ struct frame {
     bool in_time; /* lost, but in time through another gateway */
 };
 
-static bool same_gateway(const struct dls_uplink *a, const struct dls_uplink *b)
-{
-    return memcmp(a->gateway, b->gateway, sizeof a->gateway) == 0;
-}
-
 /*
  * The first order of the copy "lost" leaves the server half of a round trip before its
  * capture. Is it in time if it goes to the gateway of the copy "other"?
@@ -153,12 +144,6 @@ static bool is_lost(const struct dls_uplink *uplink)
     return uplink->class == DLS_CLASS_LOST && !uplink->open;
 }
 
-static int compare_gateways(const void *key, const void *item)
-{
-    const struct dls_gateway_delays *gateway = item;
-    return memcmp(key, gateway->gateway, sizeof gateway->gateway);
-}
-
 static void count_frame(const struct dls_uplink *keeper, const struct frame *frame,
                         struct dls_delays *delays)
 {
@@ -169,7 +154,7 @@ static void count_frame(const struct dls_uplink *keeper, const struct frame *fra
     }
     struct dls_gateway_delays *gateway =
         bsearch(keeper->gateway, delays->gateways, delays->n_gateways, sizeof *delays->gateways,
-                compare_gateways);
+                dls_compare_gateway);
     if (gateway != NULL && keeper->first_order != DLS_NO_INDEX) {
         gateway->answers++;
     }
@@ -183,10 +168,10 @@ static void compare_copies(const struct dls_linker *linker, struct frame *frames
         const struct dls_uplink *copy = &linker->uplinks[i];
         const struct dls_uplink *keeper = &linker->uplinks[copy->keeper];
         struct frame *frame = &frames[copy->frame];
-        if (!same_gateway(copy, &linker->uplinks[copy->frame])) {
+        if (!dls_same_gateway(copy->gateway, linker->uplinks[copy->frame].gateway)) {
             frame->several = true;
         }
-        if (is_lost(keeper) && !same_gateway(copy, keeper) &&
+        if (is_lost(keeper) && !dls_same_gateway(copy->gateway, keeper->gateway) &&
             in_time_through(linker, keeper, copy)) {
             frame->in_time = true;
         }

@@ -7,6 +7,7 @@
 #include "dls/semtech.h"
 
 #include "dls/base64.h"
+#include "dls/text.h"
 
 #include <cJSON.h>
 #include <ctype.h>
@@ -181,31 +182,18 @@ static enum dls_semtech_status read_frequency(const cJSON *object, struct dls_pa
     return DLS_SEMTECH_OK;
 }
 
-/* Read 1 to max_digits digits, and move *at after them. */
-static bool parse_digits(const char **at, size_t max_digits, unsigned int *value)
-{
-    size_t n = 0;
-    *value = 0;
-    while (n < max_digits && **at >= '0' && **at <= '9') {
-        *value = *value * 10 + (unsigned int)(**at - '0');
-        (*at)++;
-        n++;
-    }
-    return n > 0;
-}
-
 /* For example "SF7BW125". */
-static bool parse_lora_rate(const char *text, unsigned int *sf, unsigned int *bw_khz)
+static bool parse_lora_rate(const char *text, uint32_t *sf, uint32_t *bw_khz)
 {
     if (strncmp(text, "SF", 2) != 0) {
         return false;
     }
     text += 2;
-    if (!parse_digits(&text, 2, sf) || strncmp(text, "BW", 2) != 0) {
+    if (!dls_text_read_digits(&text, 2, sf) || strncmp(text, "BW", 2) != 0) {
         return false;
     }
     text += 2;
-    return parse_digits(&text, 3, bw_khz) && *text == '\0';
+    return dls_text_read_digits(&text, 3, bw_khz) && *text == '\0';
 }
 
 static enum dls_semtech_status read_lora_rate(const cJSON *item, struct dls_packet *out)
@@ -215,8 +203,8 @@ static enum dls_semtech_status read_lora_rate(const cJSON *item, struct dls_pack
     if (status != DLS_SEMTECH_OK) {
         return status;
     }
-    unsigned int sf = 0;
-    unsigned int bw_khz = 0;
+    uint32_t sf = 0;
+    uint32_t bw_khz = 0;
     if (!parse_lora_rate(text, &sf, &bw_khz) || sf < 5 || sf > 12 || bw_khz == 0) {
         return DLS_SEMTECH_BAD_VALUE;
     }
@@ -412,7 +400,6 @@ static enum dls_semtech_status read_tx_code(const cJSON *ack, const char *name,
     return DLS_SEMTECH_OK;
 }
 
-/* "error" is read after "warn", so its text replaces the text of "warn". */
 static enum dls_semtech_status read_tx_ack(const cJSON *root, struct dls_semtech_msg *out)
 {
     const cJSON *ack = field(root, "txpk_ack");
@@ -422,7 +409,7 @@ static enum dls_semtech_status read_tx_ack(const cJSON *root, struct dls_semtech
     if (!cJSON_IsObject(ack)) {
         return DLS_SEMTECH_WRONG_FIELD_TYPE;
     }
-    enum dls_semtech_status status = read_tx_code(ack, "warn", &out->tx_warning, out->tx_error);
+    enum dls_semtech_status status = read_tx_code(ack, "warn", &out->tx_warning, out->tx_warn);
     if (status == DLS_SEMTECH_OK) {
         status = read_tx_code(ack, "error", &out->tx_result, out->tx_error);
     }
@@ -442,7 +429,8 @@ static enum dls_semtech_status read_root(const cJSON *root, struct dls_semtech_m
     return out->type == DLS_PULL_RESP ? read_pull_resp(root, out) : read_tx_ack(root, out);
 }
 
-/* Parse the JSON text, read the fields, and free the tree. */
+/* Parse the JSON text, read the fields, and free the tree. The parser returns NULL for a bad text,
+ * and also if there is no memory. A datagram has 64 kB at most, so this case has no own name. */
 static enum dls_semtech_status decode_json(const char *text, size_t len,
                                            struct dls_semtech_msg *out)
 {
@@ -482,7 +470,8 @@ static enum dls_semtech_status check_header(const uint8_t *buf, size_t len)
     return len < header_size(buf[3]) ? DLS_SEMTECH_SHORT : DLS_SEMTECH_OK;
 }
 
-/* A TX_ACK without text means "accepted". */
+/* A TX_ACK without text means "accepted". Only blanks and zero bytes are no text either. After a
+ * JSON text, a zero byte is an error (decode_json). */
 static bool has_json(enum dls_semtech_type type, const char *text, size_t len)
 {
     if (type == DLS_TX_ACK) {

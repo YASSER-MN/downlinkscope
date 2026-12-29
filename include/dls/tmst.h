@@ -1,5 +1,5 @@
 /*
- * tmst.h - arithmetic on the gateway concentrator counter (tmst).
+ * tmst.h - arithmetic on the gateway concentrator counter (tmst), and on times.
  *
  * tmst is a free-running 32-bit counter in microseconds. It wraps to zero
  * every 2^32 us (about 71.6 minutes). All differences must use modular
@@ -20,7 +20,7 @@
  */
 int32_t dls_tmst_diff(uint32_t later, uint32_t earlier);
 
-/* Add a signed offset in microseconds to a tmst value, modulo 2^32. */
-uint32_t dls_tmst_add(uint32_t tmst, int32_t offset_us);
+/* The larger one of two times in microseconds. */
+int64_t dls_larger(int64_t a, int64_t b);
 
 #endif /* DLS_TMST_H */

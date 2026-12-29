@@ -104,10 +104,23 @@ static void test_display_unknown_warning(void)
 {
     msg.type = DLS_TX_ACK;
     msg.tx_warning = DLS_TX_UNKNOWN;
-    memcpy(msg.tx_error, "a \"\\\x7F\xE9~", 8);
+    memcpy(msg.tx_error, "NONE", 5);
+    memcpy(msg.tx_warn, "a \"\\\x7F\xE9~", 8);
     show(0);
     expect("   0.000000 TX_ACK    10.0.0.1:1 > 10.0.0.2:1700 token=ab0d gw=0000000000000000 "
            "result=ACCEPTED warning=UNKNOWN text=\"a \\x22\\x5c\\x7f\\xe9~\"\n");
+    /* The text belongs to the one that is not known. If the two are not known: the refusal. */
+    msg.tx_result = DLS_TX_TOO_LATE;
+    memcpy(msg.tx_error, "TOO_LATE", 9);
+    memcpy(msg.tx_warn, "W", 2);
+    show(0);
+    expect("   0.000000 TX_ACK    10.0.0.1:1 > 10.0.0.2:1700 token=ab0d gw=0000000000000000 "
+           "result=TOO_LATE warning=UNKNOWN text=\"W\"\n");
+    msg.tx_result = DLS_TX_UNKNOWN;
+    memcpy(msg.tx_error, "E", 2);
+    show(0);
+    expect("   0.000000 TX_ACK    10.0.0.1:1 > 10.0.0.2:1700 token=ab0d gw=0000000000000000 "
+           "result=UNKNOWN warning=UNKNOWN text=\"E\"\n");
 }
 
 /* The largest values of an order, and a packet of 0 bytes: too short for LoRaWAN. */

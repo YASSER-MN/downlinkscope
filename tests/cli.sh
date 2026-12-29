@@ -121,6 +121,15 @@ live_tests() {
     [[ $(cat "${work}/keep") == "old" ]] || die "a wrong -o empties the file of -w"
     refuse 1 "same file" -i lo -w "${work}/new" -o "${work}/./new"
     refuse 1 "${work}/absent/file: No such file" -i lo -w "${work}/absent/file" -o "${work}/unused.csv"
+    refuse 1 "${work}/absent/file: No such file" -i lo -w "${work}/absent/file" -o "${work}/keep"
+    [[ $(cat "${work}/keep") == "old" ]] || die "a wrong -w empties the file of -o"
+
+    # The file of -w is also the standard output: the capture file would be destroyed.
+    local state=0
+    # shellcheck disable=SC2094  # the same file two times is the test
+    "${program}" -i lo -v -w "${work}/both" >"${work}/both" 2>"${work}/err" || state=$?
+    [[ ${state} -eq 1 && ! -s ${work}/both ]] || die "-w is the standard output: exit code ${state}"
+    [[ $(cat "${work}/err") == "downlinkscope: ${work}/both is also the standard output" ]] || die "-w is the standard output: $(cat "${work}/err")"
 
     # The CSV file of a live capture is equal to the one of its own file (T8).
     start -w "${work}/live.pcap" -o "${work}/live.csv" -s >"${work}/out"
@@ -148,6 +157,47 @@ live_tests() {
     kill -s TERM "${pid}"
     finish 0 "stop without traffic"
     last_line_is "0 datagrams, 0 malformed; 0 packets, 0 malformed; 0 dropped by the kernel"
+
+    # The end of the terminal is a stop too: the results are written. With nohup, the program continues.
+    start -o "${work}/hangup.csv"
+    replay
+    kill -s HUP "${pid}"
+    finish 0 "end of the terminal"
+    [[ $(wc -l <"${work}/hangup.csv") -eq 11 ]] || die "end of the terminal: $(wc -l <"${work}/hangup.csv") lines"
+    trap '' HUP
+    start -v >"${work}/out"
+    trap - HUP
+    kill -s HUP "${pid}"
+    replay
+    kill -s INT "${pid}"
+    finish 0 "nohup"
+    [[ $(wc -l <"${work}/out") -eq 66 ]] || die "nohup: $(wc -l <"${work}/out") lines, expected 66"
+
+    # An alarm is visible at once, also if the output is no terminal: the program still captures.
+    start -a >"${work}/out"
+    python3 "${golden}/replay.py" "${golden}/alarms.pcap"
+    for _ in {1..100}; do
+        grep -q ALARM "${work}/out" && break
+        sleep 0.05
+    done
+    grep -q ALARM "${work}/out" || die "-a: no alarm before the stop"
+    kill -s INT "${pid}" || die "-a: the program stopped too early"
+    finish 0 "alarm before the stop"
+
+    # With sudo, the program gives up the rights of root before it reads a packet. In a namespace of
+    # a normal user this is not possible: then it stops, and it does not continue as root.
+    if [[ ${SUDO_UID:-0} -ne 0 ]]; then
+        start -v >"${work}/out"
+        [[ $(grep -c "^[UG]id:[[:space:]]\(${SUDO_UID}\|${SUDO_GID}\)[[:space:]]" "/proc/${pid}/status") -eq 2 ]] || die "sudo: $(grep "id:" "/proc/${pid}/status")"
+        grep -q "^CapEff:[[:space:]]0*$" "/proc/${pid}/status" || die "sudo: $(grep Cap "/proc/${pid}/status")"
+        replay
+        kill -s INT "${pid}"
+        finish 0 "without the rights of root"
+        [[ $(wc -l <"${work}/out") -eq 66 ]] || die "without the rights of root: $(wc -l <"${work}/out") lines"
+    else
+        SUDO_UID=1234 SUDO_GID=1234 refuse 1 "cannot give up the rights of root" -i lo
+        SUDO_UID=x SUDO_GID=1234 refuse 1 "absent0" -i absent0 # not a number: nothing changes
+    fi
 
     # More signals during the wait after the stop: no packet is lost.
     start -v >"${work}/out"
@@ -607,6 +657,22 @@ state=0
 [[ $(cat "${work}/err") == "downlinkscope: ${work}/twice is also the standard output" ]] || die "-o is the standard output: $(cat "${work}/err")"
 "${program}" -r "${good}" -s -o /dev/null >/dev/null 2>"${work}/err" || die "-o /dev/null >/dev/null: $(cat "${work}/err")"
 
+# An older file of -o that is longer: nothing of it stays.
+head -c 100000 /dev/zero >"${work}/older"
+run 0 -r "${good}" -o "${work}/older"
+run 0 -r "${good}" -o "${work}/newer"
+cmp "${work}/older" "${work}/newer" || die "the older content of the file of -o is still there"
+
+# A wrong value of -R: one line says it. The option -v alone does not link, so it cannot know it.
+run 0 -r "${good}" -s -R 5
+[[ $(head -n 1 "${work}/err") == "downlinkscope: 10 orders come 1 s after an uplink of their device, and R is 5 s: check -R" ]] || die "-R 5: $(cat "${work}/err")"
+last_line_is "44 datagrams, 0 malformed; 20 packets, 0 malformed"
+for options in "-s -R 1" "-v -R 5"; do
+    read -r -a arguments <<<"${options}"
+    run 0 -r "${good}" "${arguments[@]}"
+    [[ $(wc -l <"${work}/err") -eq 1 ]] || die "${options}: $(cat "${work}/err")"
+done
+
 # Without the right to capture: the text says how to give it.
 if [[ $(id -u) -ne 0 ]]; then
     run 1 -i lo
@@ -616,7 +682,7 @@ fi
 echo "cli: ${count} calls: PASS"
 
 if unshare --map-root-user --net true 2>/dev/null; then
-    unshare --map-root-user --net bash "$0" "${program}" inside
+    env -u SUDO_UID -u SUDO_GID unshare --map-root-user --net bash "$0" "${program}" inside
 elif sudo -n unshare --net true 2>/dev/null; then
     sudo -n unshare --net bash "$0" "${program}" inside
 else

@@ -1,5 +1,5 @@
 /*
- * tmst.c - arithmetic on the gateway concentrator counter (tmst).
+ * tmst.c - arithmetic on the gateway concentrator counter (tmst), and on times.
  */
 #include "dls/tmst.h"
 
@@ -18,11 +18,7 @@ int32_t dls_tmst_diff(uint32_t later, uint32_t earlier)
     return -(int32_t)(UINT32_MAX - d) - 1;
 }
 
-uint32_t dls_tmst_add(uint32_t tmst, int32_t offset_us)
+int64_t dls_larger(int64_t a, int64_t b)
 {
-    if (offset_us >= 0) {
-        return tmst + (uint32_t)offset_us;
-    }
-    /* -(offset + 1) + 1 avoids overflow for INT32_MIN. */
-    return tmst - ((uint32_t)(-(offset_us + 1)) + 1U);
+    return a > b ? a : b;
 }

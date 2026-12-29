@@ -385,7 +385,7 @@ static void test_link_arrays_grow(void)
         uplink(i, DEVICE + i, 100 + i);
     }
     for (uint32_t i = 0; i < 600; i++) {
-        order(1000 + i, DEVICE + i, dls_tmst_add(100 + i, S), 1);
+        order(1000 + i, DEVICE + i, 100 + i + S, 1);
     }
     TEST_ASSERT_EQUAL_size_t(600, linker.n_uplinks);
     TEST_ASSERT_EQUAL_size_t(600, linker.n_orders);
@@ -624,13 +624,85 @@ static void test_link_position_not_time(void)
     TEST_ASSERT_EQUAL_UINT32(0, linker.uplinks[1].order[DLS_WINDOW_RX1]);
 }
 
+/* --- A wrong value of R ------------------------------------------------- */
+
+/* An order that comes 5 s after an uplink, and R is 1 s: the count shows it. */
+static void test_other_lead(void)
+{
+    uplink(0, DEVICE, UINT32_MAX);
+    TEST_ASSERT_EQUAL_UINT(0, dls_linker_other_lead(&linker));
+    order(10, DEVICE, 5 * S - 1, 1);
+    order(20, DEVICE, 5 * S - 1, 1);
+    order(30, DEVICE, 6 * S - 1, 1);
+    order(40, DEVICE, 16 * S - 1, 1);
+    TEST_ASSERT_EQUAL_UINT64(2, linker.other_leads[5]);
+    TEST_ASSERT_EQUAL_UINT64(1, linker.other_leads[6]);
+    TEST_ASSERT_EQUAL_UINT64(1, linker.other_leads[16]);
+    TEST_ASSERT_EQUAL_UINT(5, dls_linker_other_lead(&linker));
+    TEST_ASSERT_EQUAL_UINT64(4, linker.orders_without_uplink);
+}
+
+/* Not a sign of a wrong R: the correct lead, another device, 17 s, 0 s, before the uplink, one
+ * microsecond more. */
+static void test_other_lead_nothing(void)
+{
+    uplink(0, DEVICE, 100);
+    order(10, DEVICE, 100 + S, 1);
+    order(10, DEVICE, 100 + 2 * S, 1);
+    order(20, OTHER_DEVICE, 100 + 5 * S, 1);
+    order(20, DEVICE, 100 + 17 * S, 1);
+    order(20, DEVICE, 100, 1);
+    order(20, DEVICE, (uint32_t)(100 - 5 * S), 1);
+    order(20, DEVICE, 101 + 5 * S, 1);
+    TEST_ASSERT_EQUAL_UINT(0, dls_linker_other_lead(&linker));
+    TEST_ASSERT_EQUAL_UINT64(5, linker.other_leads[0]);
+}
+
+/* The last uplink of the device counts, and an older one with the correct lead comes first. */
+static void test_other_lead_last_uplink(void)
+{
+    uplink(0, DEVICE, 100);
+    uplink(4 * S, DEVICE, 100 + 4 * S);
+    order(5 * S, DEVICE, 100 + 9 * S, 1);
+    TEST_ASSERT_EQUAL_UINT(5, dls_linker_other_lead(&linker));
+    order(5 * S, DEVICE, 100 + S, 1);
+    expect_uplink_of(1, 0);
+    TEST_ASSERT_EQUAL_UINT64(1, linker.other_leads[5]);
+}
+
+/* --- The longest list --------------------------------------------------- */
+
+static bool add_push(void)
+{
+    static const struct dls_datagram datagram = {.ip_version = 4};
+    msg.type = DLS_PUSH_DATA;
+    msg.n_packets = 0;
+    return dls_linker_message(&linker, 5, &datagram, &msg);
+}
+
+/* The linker refuses one more message, and all that it has stays valid. */
+static void test_limit_of_the_lists(void)
+{
+    uplink(0, DEVICE, 100);
+    for (uint32_t i = 1; i < DLS_MAX_ELEMENTS; i++) {
+        if (!add_push()) {
+            TEST_FAIL_MESSAGE("the list ends too early");
+        }
+    }
+    TEST_ASSERT_TRUE(dls_linker_is_full(&linker));
+    TEST_ASSERT_FALSE(add_push());
+    TEST_ASSERT_EQUAL_size_t(DLS_MAX_ELEMENTS, linker.n_pushes);
+    finish_at(10 * S);
+    expect_class(0, DLS_CLASS_NO_ORDER, false);
+}
+
 /* --- Margin ------------------------------------------------------------- */
 
 static int64_t margin_of(uint32_t tmst, uint32_t lead, int64_t arrival)
 {
     restart(S);
     uplink(5, DEVICE, tmst);
-    order(5 + arrival, DEVICE, dls_tmst_add(tmst, (int32_t)lead), 1);
+    order(5 + arrival, DEVICE, tmst + lead, 1);
     expect_uplink_of(0, 0);
     TEST_ASSERT_EQUAL_INT64(arrival, dls_order_arrival(&linker, &linker.orders[0]));
     return dls_order_margin(&linker, &linker.orders[0]);
@@ -737,12 +809,22 @@ static void test_class_warning(void)
     msg.n_packets = 0;
     msg.tx_result = DLS_TX_ACCEPTED;
     msg.tx_warning = DLS_TX_POWER;
-    memcpy(msg.tx_error, "TX_POWER", 9);
+    memcpy(msg.tx_error, "NONE", 5);
+    memcpy(msg.tx_warn, "TX_POWER", 9);
     send_message(20, DLS_TX_ACK, 1);
     finish_at(10 * S);
     expect_class(0, DLS_CLASS_RX1, false);
     TEST_ASSERT_EQUAL_INT(DLS_TX_POWER, linker.orders[0].warning);
     TEST_ASSERT_EQUAL_STRING("TX_POWER", linker.orders[0].text);
+
+    /* A refusal with a warning: the text of the refusal. */
+    order(30, DEVICE, 100 + S, 2);
+    msg.n_packets = 0;
+    msg.tx_result = DLS_TX_TOO_LATE;
+    memcpy(msg.tx_error, "TOO_LATE", 9);
+    send_message(40, DLS_TX_ACK, 2);
+    expect_answer(1, DLS_TX_TOO_LATE);
+    TEST_ASSERT_EQUAL_STRING("TOO_LATE", linker.orders[1].text);
 }
 
 /* An order for RX1 that is refused, or an order for RX2 without an answer: LOST is not final. */
@@ -768,7 +850,7 @@ static void test_class_open_no_order(void)
     expect_class(0, DLS_CLASS_NO_ORDER, true);
 }
 
-/* The limit is R + 1 s. The last datagram is the last one in the capture. */
+/* The limit is R + 1 s. The largest time after the uplink counts, and not the last one. */
 static void test_class_open_limit(void)
 {
     uplink(7, DEVICE, 100);
@@ -787,9 +869,43 @@ static void test_class_open_limit(void)
 
     restart(S);
     uplink(7, DEVICE, 100);
-    dls_linker_datagram(&linker, 100 * S);
+    dls_linker_datagram(&linker, 7 + 2 * S);
+    finish_at(8);
+    expect_class(0, DLS_CLASS_NO_ORDER, false);
+
+    restart(S);
+    uplink(7, DEVICE, 100);
+    dls_linker_datagram(&linker, 7 + 2 * S - 1);
     finish_at(8);
     expect_class(0, DLS_CLASS_NO_ORDER, true);
+}
+
+/* The clock goes back by 1000 s: the uplinks before are complete, and only the last one is open. */
+static void test_class_clock_goes_back(void)
+{
+    for (int64_t i = 0; i < 4; i++) {
+        uplink(i * 10 * S, DEVICE, (uint32_t)i);
+    }
+    dls_linker_datagram(&linker, 31 * S);
+    uplink(-969 * S, OTHER_DEVICE, 5);
+    uplink(-900 * S, OTHER_DEVICE, 6);
+    finish_at(-899 * S);
+    for (size_t i = 0; i < 3; i++) {
+        expect_class(i, DLS_CLASS_NO_ORDER, false);
+    }
+    expect_class(3, DLS_CLASS_NO_ORDER, true); /* only 1 s after it is in the capture */
+    expect_class(4, DLS_CLASS_NO_ORDER, false);
+    expect_class(5, DLS_CLASS_NO_ORDER, true);
+}
+
+/* A later uplink with a larger time also ends the window of the uplinks before it. */
+static void test_class_later_uplink(void)
+{
+    uplink(0, DEVICE, 100);
+    uplink(2 * S, OTHER_DEVICE, 100);
+    finish_at(5);
+    expect_class(0, DLS_CLASS_NO_ORDER, false);
+    expect_class(1, DLS_CLASS_NO_ORDER, true);
 }
 
 /* The class RX1 or RX2 does not change any more, and a refused order for RX2 is the end. */
@@ -832,7 +948,7 @@ static void transmit(int64_t time_us, uint32_t dev_addr)
 {
     uint32_t tmst = (uint32_t)time_us;
     uplink(time_us, dev_addr, tmst);
-    order(time_us + 10, dev_addr, dls_tmst_add(tmst, S), 1);
+    order(time_us + 10, dev_addr, tmst + (uint32_t)S, 1);
     answer(time_us + 20, 1, DLS_TX_ACCEPTED);
 }
 
@@ -1361,6 +1477,12 @@ int main(void)
     RUN_TEST(test_link_answer_without_order);
     RUN_TEST(test_link_position_not_time);
     RUN_TEST(test_margin_other_parameters);
+    RUN_TEST(test_other_lead);
+    RUN_TEST(test_other_lead_nothing);
+    RUN_TEST(test_other_lead_last_uplink);
+    RUN_TEST(test_limit_of_the_lists);
+    RUN_TEST(test_class_clock_goes_back);
+    RUN_TEST(test_class_later_uplink);
     RUN_TEST(test_class_open_second_rx2);
     RUN_TEST(test_link_first_accepted_counts);
     RUN_TEST(test_link_second_accepted_counts);

@@ -6,9 +6,8 @@ CC      ?= cc
 BUILD   := build
 TARGET  := $(BUILD)/downlinkscope
 
-PKGS    := libpcap libcrypto
-PKG_CFLAGS := $(shell pkg-config --cflags $(PKGS))
-PKG_LIBS   := $(shell pkg-config --libs $(PKGS))
+PCAP_CFLAGS := $(shell pkg-config --cflags libpcap)
+PCAP_LIBS   := $(shell pkg-config --libs libpcap)
 
 WARN    := -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion \
            -Wformat=2 -Wstrict-prototypes -Wmissing-prototypes -Werror
@@ -19,7 +18,7 @@ CPPFLAGS += -Iinclude
 # overrides only OPT, so the standard and warning flags always stay active.
 OPT     ?= -O2
 CFLAGS  ?=
-ALL_CFLAGS := $(OPT) $(CSTD) $(WARN) $(PKG_CFLAGS) $(CFLAGS)
+ALL_CFLAGS := $(OPT) $(CSTD) $(WARN) $(PCAP_CFLAGS) $(CFLAGS)
 
 SAN     := -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
 
@@ -35,8 +34,8 @@ UNITY_OBJ := $(BUILD)/obj/unity.o
 # Third-party code: warnings shown, but never treated as errors.
 UNITY_CFLAGS := $(CSTD) -O1 -g -Wall
 
-# The JSON parser reads data from the network, so it gets the instrumentation of
-# OPT (sanitizers) too. A Semtech message has a nesting depth of 3.
+# The JSON parser reads data from the network, so it gets the protection of HARDEN and the
+# instrumentation of OPT (sanitizers) too. A Semtech message has a nesting depth of 3.
 CJSON_DIR := third_party/cjson
 CJSON_OBJ := $(BUILD)/obj/cJSON.o
 CJSON_DEF := -DCJSON_NESTING_LIMIT=16
@@ -66,7 +65,7 @@ GATEWAY_LINT := $(wildcard bench/gateway/*.[ch])
 all: $(TARGET)
 
 $(TARGET): $(BUILD)/obj/main.o $(LIB_OBJ) $(CJSON_OBJ)
-	$(CC) $(ALL_CFLAGS) $(LDFLAGS) -o $@ $^ $(PKG_LIBS)
+	$(CC) $(ALL_CFLAGS) $(LDFLAGS) -o $@ $^ $(PCAP_LIBS)
 
 $(BUILD)/obj/%.o: src/%.c | $(BUILD)/obj
 	$(CC) $(CPPFLAGS) -isystem $(CJSON_DIR) $(HARDEN) $(ALL_CFLAGS) -MMD -MP -c -o $@ $<
@@ -75,10 +74,10 @@ $(UNITY_OBJ): $(UNITY_DIR)/unity.c | $(BUILD)/obj
 	$(CC) $(UNITY_CFLAGS) -c -o $@ $<
 
 $(CJSON_OBJ): $(CJSON_DIR)/cJSON.c $(CJSON_DIR)/cJSON.h | $(BUILD)/obj
-	$(CC) $(OPT) $(CSTD) -Wall $(CJSON_DEF) -c -o $@ $<
+	$(CC) $(HARDEN) $(OPT) $(CSTD) -Wall $(CJSON_DEF) -c -o $@ $<
 
 $(BUILD)/tests/test_%: tests/unit/test_%.c $(LIB_OBJ) $(UNITY_OBJ) $(CJSON_OBJ) | $(BUILD)/tests
-	$(CC) $(CPPFLAGS) -I$(UNITY_DIR) $(ALL_CFLAGS) $(LDFLAGS) -o $@ $^ $(PKG_LIBS)
+	$(CC) $(CPPFLAGS) -I$(UNITY_DIR) $(ALL_CFLAGS) $(LDFLAGS) -o $@ $^ $(PCAP_LIBS)
 
 build/obj/gateway-queue.o: bench/gateway/queue.c $(wildcard bench/gateway/*.h $(SEMTECH_DIR)/*.h)
 	mkdir -p $(@D)
@@ -156,8 +155,8 @@ $(FUZZ_DIR)/cJSON.o: $(CJSON_DIR)/cJSON.c $(CJSON_DIR)/cJSON.h | $(FUZZ_DIR)
 	$(FUZZ_CC) $(FUZZ_SAN) $(CSTD) -Wall $(CJSON_DEF) -c -o $@ $<
 
 $(FUZZ_DIR)/fuzz_%: tests/fuzz/fuzz_%.c $(LIB_SRC) $(FUZZ_DIR)/cJSON.o $(wildcard include/dls/*.h)
-	$(FUZZ_CC) $(CPPFLAGS) -isystem $(CJSON_DIR) $(FUZZ_SAN) $(CSTD) $(WARN) $(PKG_CFLAGS) \
-	  -o $@ $(filter %.c %.o,$^) $(PKG_LIBS)
+	$(FUZZ_CC) $(CPPFLAGS) -isystem $(CJSON_DIR) $(FUZZ_SAN) $(CSTD) $(WARN) $(PCAP_CFLAGS) \
+	  -o $@ $(filter %.c %.o,$^) $(PCAP_LIBS)
 
 fuzz: $(FUZZ_DIR)/fuzz_semtech $(FUZZ_DIR)/fuzz_sequence
 	mkdir -p $(FUZZ_DIR)/corpus $(FUZZ_DIR)/corpus_sequence
@@ -175,14 +174,14 @@ fuzz: $(FUZZ_DIR)/fuzz_semtech $(FUZZ_DIR)/fuzz_sequence
 SEND_FUNCTIONS := pcap_inject|pcap_sendpacket|send|sendto|sendmsg|sendmmsg
 
 # In French, awk writes and reads a decimal comma: each script chooses the language C.
-LANGUAGE_SRC := $(wildcard bench/*.sh tests/*.sh)
+LANGUAGE_SRC := $(wildcard bench/*.sh tests/*.sh tests/golden/*.sh)
 
 lint: $(TARGET) check-data
 	@! grep -L '^export LC_ALL=C$$' $(LANGUAGE_SRC) | grep . || { echo "lint: 'export LC_ALL=C' is missing in these scripts"; exit 1; }
 	clang-format --dry-run --Werror $(LINT_SRC) $(GATEWAY_LINT)
 	cppcheck --quiet --error-exitcode=1 --enable=warning,style,performance,portability \
 	  --std=c11 --inline-suppr -Iinclude src include tests/unit tests/fuzz
-	clang-tidy --quiet $(filter %.c,$(LINT_SRC)) -- $(CPPFLAGS) -I$(UNITY_DIR) -isystem $(CJSON_DIR) $(CSTD) $(PKG_CFLAGS)
+	clang-tidy --quiet $(filter %.c,$(LINT_SRC)) -- $(CPPFLAGS) -I$(UNITY_DIR) -isystem $(CJSON_DIR) $(CSTD) $(PCAP_CFLAGS)
 	shellcheck bench/*.sh tests/*.sh tests/golden/*.sh
 	PYTHONPYCACHEPREFIX=$(BUILD)/pycache python3 -m py_compile bench/*.py bench/elora/*.py bench/tts/*.py tests/*.py tests/bench/*.py tests/fuzz/*.py tests/golden/*.py
 	! grep -nE '\<($(SEND_FUNCTIONS))[[:space:]]*\(' src/*.c include/dls/*.h

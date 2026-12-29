@@ -4,11 +4,14 @@
  * The searches go backward from the newest element. An element can be
  * skipped, but the search can stop only if all the older elements are too old:
  * the time can go back in a capture, so newest_us and not time_us decides.
+ * A datagram with a time far in the future makes the later searches long (they
+ * look at each element). The result is the same.
  */
 #include "dls/link.h"
 
 #include "dls/airtime.h"
-#include "dls/lorawan.h"
+#include "dls/group.h"
+#include "dls/packet.h"
 #include "dls/tmst.h"
 
 #include <stdlib.h>
@@ -20,14 +23,14 @@
 
 /* --- Arrays ------------------------------------------------------------- */
 
-/* Make place for one more element. NULL: no memory, and the old array is still valid. */
+/* Place for one more element. NULL: no memory, or a full list. The old array stays valid. */
 static void *reserve(void *items, size_t count, size_t *max, size_t item_size)
 {
     if (count < *max) {
         return items;
     }
     size_t new_max = *max == 0 ? 256 : *max * 2;
-    if (new_max >= DLS_NO_INDEX) {
+    if (new_max > DLS_MAX_ELEMENTS) {
         return NULL;
     }
     void *moved = reallocarray(items, new_max, item_size);
@@ -35,11 +38,6 @@ static void *reserve(void *items, size_t count, size_t *max, size_t item_size)
         *max = new_max;
     }
     return moved;
-}
-
-static int64_t larger(int64_t a, int64_t b)
-{
-    return a > b ? a : b;
 }
 
 /* --- Addresses ---------------------------------------------------------- */
@@ -76,7 +74,7 @@ static bool add_push(struct dls_linker *linker, int64_t time_us,
     size_t n = linker->n_pushes++;
     pushes[n] = (struct dls_push){
         .time_us = time_us,
-        .newest_us = n > 0 ? larger(pushes[n - 1].newest_us, time_us) : time_us,
+        .newest_us = n > 0 ? dls_larger(pushes[n - 1].newest_us, time_us) : time_us,
         .path = path_of(datagram, true),
     };
     memcpy(pushes[n].token, msg->token, sizeof pushes[n].token);
@@ -119,12 +117,6 @@ static bool add_report(struct dls_linker *linker, int64_t time_us,
 
 /* --- Uplinks ------------------------------------------------------------ */
 
-static bool decode_frame(const struct dls_packet *packet, struct dls_lorawan_frame *frame)
-{
-    return packet->payload_status == DLS_PAYLOAD_OK &&
-           dls_lorawan_decode(packet->payload, packet->payload_len, frame) == DLS_LORAWAN_OK;
-}
-
 /* A packet of the last PUSH_DATA. */
 static bool add_uplink(struct dls_linker *linker, int64_t time_us, const uint8_t *gateway,
                        const struct dls_packet *packet)
@@ -134,7 +126,7 @@ static bool add_uplink(struct dls_linker *linker, int64_t time_us, const uint8_t
         linker->bad_crc++;
         return true;
     }
-    if (!decode_frame(packet, &frame) ||
+    if (dls_packet_frame(packet, &frame) != DLS_PACKET_NO_ERROR ||
         (frame.type != DLS_LORAWAN_UNCONF_UP && frame.type != DLS_LORAWAN_CONF_UP)) {
         linker->not_uplink++;
         return true;
@@ -148,7 +140,7 @@ static bool add_uplink(struct dls_linker *linker, int64_t time_us, const uint8_t
     size_t n = linker->n_uplinks++;
     uplinks[n] = (struct dls_uplink){
         .time_us = time_us,
-        .newest_us = n > 0 ? larger(uplinks[n - 1].newest_us, time_us) : time_us,
+        .newest_us = n > 0 ? dls_larger(uplinks[n - 1].newest_us, time_us) : time_us,
         .dev_addr = frame.dev_addr,
         .tmst = packet->tmst,
         .freq_hz = packet->freq_hz,
@@ -161,6 +153,7 @@ static bool add_uplink(struct dls_linker *linker, int64_t time_us, const uint8_t
         .confirmed = frame.type == DLS_LORAWAN_CONF_UP,
         .push = (uint32_t)linker->n_pushes - 1,
         .first_order = DLS_NO_INDEX,
+        .later_us = time_us,
         .class = DLS_CLASS_NO_ORDER,
         .order = {DLS_NO_INDEX, DLS_NO_INDEX},
     };
@@ -185,33 +178,51 @@ static enum dls_window find_window(const struct dls_linker *linker, uint32_t ord
 /* An order that can have an uplink: a data frame that goes down at a known counter value. */
 static bool decode_order(const struct dls_packet *packet, struct dls_lorawan_frame *frame)
 {
-    if (packet->imme || !packet->has_tmst || !decode_frame(packet, frame)) {
+    if (packet->imme || !packet->has_tmst ||
+        dls_packet_frame(packet, frame) != DLS_PACKET_NO_ERROR) {
         return false;
     }
     return frame->type == DLS_LORAWAN_UNCONF_DOWN || frame->type == DLS_LORAWAN_CONF_DOWN;
 }
 
+/* The seconds from the uplink to the order, if they are a whole number from 1 to 16. Else 0. */
+static uint32_t whole_seconds(uint32_t order_tmst, uint32_t uplink_tmst)
+{
+    int64_t lead = dls_tmst_diff(order_tmst, uplink_tmst);
+    bool possible =
+        lead > 0 && lead <= DLS_MAX_LEAD_S * (int64_t)DLS_US_PER_S && lead % DLS_US_PER_S == 0;
+    return possible ? (uint32_t)(lead / DLS_US_PER_S) : 0;
+}
+
 /* Find the last uplink that is possible for this order, and write it in the order. */
-static void find_uplink(const struct dls_linker *linker, const struct dls_packet *packet,
+static void find_uplink(struct dls_linker *linker, const struct dls_packet *packet,
                         struct dls_order *order)
 {
     struct dls_lorawan_frame frame;
     if (!decode_order(packet, &frame)) {
         return;
     }
+    uint32_t other_lead = 0; /* of the last uplink that another value of R would give */
     for (size_t i = linker->n_uplinks; i-- > 0;) {
         const struct dls_uplink *uplink = &linker->uplinks[i];
         if (order->time_us - uplink->newest_us > MAX_ORDER_AGE_US) {
-            return;
+            break;
+        }
+        if (uplink->dev_addr != frame.dev_addr ||
+            order->time_us - uplink->time_us > MAX_ORDER_AGE_US) {
+            continue;
         }
         enum dls_window window = find_window(linker, packet->tmst, uplink->tmst);
-        if (window != DLS_WINDOW_COUNT && uplink->dev_addr == frame.dev_addr &&
-            order->time_us - uplink->time_us <= MAX_ORDER_AGE_US) {
+        if (window != DLS_WINDOW_COUNT) {
             order->uplink = (uint32_t)i;
             order->window = window;
             return;
         }
+        if (other_lead == 0) {
+            other_lead = whole_seconds(packet->tmst, uplink->tmst);
+        }
     }
+    linker->other_leads[other_lead]++; /* the element 0 has the orders without such an uplink */
 }
 
 static bool add_order(struct dls_linker *linker, int64_t time_us,
@@ -227,7 +238,7 @@ static bool add_order(struct dls_linker *linker, int64_t time_us,
     struct dls_order *order = &orders[n];
     *order = (struct dls_order){
         .time_us = time_us,
-        .newest_us = n > 0 ? larger(orders[n - 1].newest_us, time_us) : time_us,
+        .newest_us = n > 0 ? dls_larger(orders[n - 1].newest_us, time_us) : time_us,
         .uplink = DLS_NO_INDEX,
         .path = path_of(datagram, false),
         .freq_hz = msg->packets[0].freq_hz,
@@ -286,7 +297,8 @@ static void add_answer(struct dls_linker *linker, int64_t time_us,
     order->answered = true;
     order->result = msg->tx_result;
     order->warning = msg->tx_warning;
-    memcpy(order->text, msg->tx_error, sizeof order->text);
+    memcpy(order->text, msg->tx_result == DLS_TX_ACCEPTED ? msg->tx_warn : msg->tx_error,
+           sizeof order->text);
     order->answer_us = time_us;
     memcpy(order->answer_gateway, msg->eui, sizeof order->answer_gateway);
 }
@@ -299,7 +311,10 @@ void dls_linker_datagram(struct dls_linker *linker, int64_t time_us)
         linker->started = true;
         linker->first_us = time_us;
     }
-    linker->last_us = time_us;
+    if (linker->n_uplinks > 0) {
+        struct dls_uplink *last = &linker->uplinks[linker->n_uplinks - 1];
+        last->later_us = dls_larger(last->later_us, time_us);
+    }
 }
 
 bool dls_linker_message(struct dls_linker *linker, int64_t time_us,
@@ -326,6 +341,25 @@ bool dls_linker_message(struct dls_linker *linker, int64_t time_us,
         success = add_uplink(linker, time_us, msg->eui, &msg->packets[i]);
     }
     return success;
+}
+
+bool dls_linker_is_full(const struct dls_linker *linker)
+{
+    return linker->n_uplinks == DLS_MAX_ELEMENTS || linker->n_orders == DLS_MAX_ELEMENTS ||
+           linker->n_reports == DLS_MAX_ELEMENTS || linker->n_pushes == DLS_MAX_ELEMENTS;
+}
+
+unsigned dls_linker_other_lead(const struct dls_linker *linker)
+{
+    unsigned best = 0;
+    uint64_t highest = 0;
+    for (unsigned seconds = 1; seconds <= DLS_MAX_LEAD_S; seconds++) {
+        if (linker->other_leads[seconds] > highest) {
+            highest = linker->other_leads[seconds];
+            best = seconds;
+        }
+    }
+    return best;
 }
 
 int64_t dls_window_lead(const struct dls_linker *linker, enum dls_window window)
@@ -357,6 +391,18 @@ int64_t dls_order_margin(const struct dls_linker *linker, const struct dls_order
 {
     return dls_window_lead(linker, order->window) - linker->lead_time_us -
            dls_order_arrival(linker, order);
+}
+
+/*
+ * The largest time of the capture after each uplink, from the end to the start. If the clock
+ * goes back, the last time is not the largest one.
+ */
+static void find_later_times(struct dls_linker *linker)
+{
+    struct dls_uplink *uplinks = linker->uplinks;
+    for (size_t i = linker->n_uplinks; i-- > 1;) {
+        uplinks[i - 1].later_us = dls_larger(uplinks[i - 1].later_us, uplinks[i].later_us);
+    }
 }
 
 /* For each window: the first accepted order, else the last order. */
@@ -392,8 +438,8 @@ static void classify(const struct dls_linker *linker, struct dls_uplink *uplink)
         uplink->class = rx1 != NULL || rx2 != NULL ? DLS_CLASS_LOST : DLS_CLASS_NO_ORDER;
         /* This order is not accepted, so an answer is a refusal. */
         bool rx2_refused = rx2 != NULL && rx2->answered;
-        uplink->open = !rx2_refused &&
-                       linker->last_us - uplink->time_us < dls_window_lead(linker, DLS_WINDOW_RX2);
+        int64_t window_us = dls_window_lead(linker, DLS_WINDOW_RX2);
+        uplink->open = !rx2_refused && uplink->later_us - uplink->time_us < window_us;
     }
 }
 
@@ -403,11 +449,6 @@ static bool same_frame(const struct dls_uplink *a, const struct dls_uplink *b)
 {
     return a->dev_addr == b->dev_addr && a->f_cnt == b->f_cnt &&
            memcmp(a->mic, b->mic, sizeof a->mic) == 0;
-}
-
-static bool same_gateway(const struct dls_uplink *a, const struct dls_uplink *b)
-{
-    return memcmp(a->gateway, b->gateway, sizeof a->gateway) == 0;
 }
 
 /*
@@ -425,7 +466,7 @@ static size_t first_copy(const struct dls_linker *linker, size_t index, size_t l
     }
     for (size_t i = first; i <= last; i++) {
         const struct dls_uplink *copy = &linker->uplinks[i];
-        if (copy->frame == first && same_gateway(copy, uplink)) {
+        if (copy->frame == first && dls_same_gateway(copy->gateway, uplink->gateway)) {
             int64_t distance_us = dls_tmst_diff(uplink->tmst, copy->tmst);
             bool same = distance_us > -SAME_RECEPTION_US && distance_us < SAME_RECEPTION_US;
             return same ? first : index;
@@ -509,7 +550,7 @@ static void replay_radio(struct dls_linker *linker, const struct dls_transmissio
     int64_t end_us = 0; /* end of the last transmitted order of this gateway */
     for (size_t i = 0; i < count; i++) {
         struct dls_order *order = &linker->orders[list[i].order];
-        bool first = i == 0 || memcmp(list[i].gateway, list[i - 1].gateway, 8) != 0;
+        bool first = i == 0 || !dls_same_gateway(list[i].gateway, list[i - 1].gateway);
         order->radio_busy = !first && list[i].start_us - DLS_QUEUE_DELAY_US < end_us;
         if (!order->radio_busy) {
             end_us = list[i].start_us + order->airtime_us;
@@ -548,6 +589,7 @@ static bool mark_busy_radio(struct dls_linker *linker)
 
 bool dls_linker_finish(struct dls_linker *linker)
 {
+    find_later_times(linker);
     choose_orders(linker);
     for (size_t i = 0; i < linker->n_uplinks; i++) {
         classify(linker, &linker->uplinks[i]);

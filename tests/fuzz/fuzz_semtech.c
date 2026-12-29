@@ -74,6 +74,7 @@ static void check_message(const struct dls_semtech_msg *msg)
     require(msg->tx_result <= DLS_TX_UNKNOWN, "message: result in range");
     require(msg->tx_warning <= DLS_TX_UNKNOWN, "message: warning in range");
     require(memchr(msg->tx_error, '\0', sizeof msg->tx_error) != NULL, "message: final NUL");
+    require(memchr(msg->tx_warn, '\0', sizeof msg->tx_warn) != NULL, "warning: final NUL");
     require(msg->n_packets <= DLS_SEMTECH_MAX_PACKETS, "message: number of packets");
     require(msg->type != DLS_PULL_RESP || msg->n_packets == 1, "message: one order");
     for (size_t i = 0; i < msg->n_packets; i++) {
@@ -97,7 +98,7 @@ static bool same_message(const struct dls_semtech_msg *a, const struct dls_semte
     bool same = a->type == b->type && memcmp(a->token, b->token, sizeof a->token) == 0 &&
                 memcmp(a->eui, b->eui, sizeof a->eui) == 0 && a->tx_result == b->tx_result &&
                 a->tx_warning == b->tx_warning && strcmp(a->tx_error, b->tx_error) == 0 &&
-                a->n_packets == b->n_packets;
+                strcmp(a->tx_warn, b->tx_warn) == 0 && a->n_packets == b->n_packets;
     for (size_t i = 0; same && i < a->n_packets; i++) {
         same = same_packet(&a->packets[i], &b->packets[i]);
     }

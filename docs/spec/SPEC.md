@@ -128,8 +128,8 @@ number in this column cannot be removed.
 | T4 | Link a `TX_ACK` to its order with the token and the order of arrival (F3, section 9) | 4.2, module 4 | unit: two orders with one token |
 | T5 | Compute the margin: `cap(PUSH_DATA) + (txpk.tmst - rxpk.tmst) - m - cap(PULL_RESP)` | 4.3 | unit, with a wrap of the 32-bit counter |
 | T6 | Give one class to each uplink: `RX1`, `RX2`, `LOST`, `NO_ORDER` | 4.4 | golden capture |
-| T7 | Export CSV (`-o FILE`, section 10): one line for each uplink, with the raw `TX_ACK` text in its own column | 4.2, module 6 | golden CSV, equal byte for byte |
-| T8 | Live capture on an interface (`-i IF`) with the filter `udp port 1700`. It gives the same CSV as the capture file of the same traffic. A stop signal loses no packet (D6) | 4.1, module 1 | live test; bench: comparison of the two CSV files |
+| T7 | Export CSV (`-o FILE`, section 10): one line for each uplink, with the text of the `TX_ACK` (31 bytes at most) in its own column | 4.2, module 6 | golden CSV, equal byte for byte |
+| T8 | Live capture on an interface (`-i IF`) with the filter `udp port 1700`. It gives the same CSV as the capture file of the same traffic. A stop signal loses no packet (D6). With `sudo`, the program gives up the rights of root before it reads the first packet (section 8) | 4.1, module 1 | live test; bench: comparison of the two CSV files |
 | T9 | Mark an accepted order as `radio_busy` if the radio still transmits another order when the gateway needs it (F9, section 9) | | unit, golden capture |
 | T10 | Decode the fields of the LoRaWAN frame that are not encrypted: message type, `DevAddr`, ACK bit, `FCnt`. Nothing is decrypted | 4.2, module 3; 4.5 | unit: known frame; comparison with another decoder |
 | T11 | Display each decoded packet, one line for each packet (`-v`, section 8) | 6.1, part 3 | golden text |
@@ -353,7 +353,7 @@ line for each message without a radio packet. One space separates the parts.
 | LoRaWAN part | data frame: `lorawan=CONFIRMED_UP addr=00d15000 fcnt=0 ack=0 port=1`, with `port=none` if the frame has no port, and ` opts=2` at the end if it has 2 bytes of options. Other frames: only the type |
 | | bad packet: `payload=BAD_BASE64`, `payload=BAD_SIZE`, `lorawan=SHORT` or `lorawan=BAD_OPTIONS` |
 | `result`, `warning` | `ACCEPTED`, a code of the protocol, or `UNKNOWN`. `warning` appears only if there is one |
-| `text` | only if one of the two is `UNKNOWN`: the text of the gateway, 31 bytes at most, between quotation marks. The bytes `"`, `\`, and each byte outside 0x20 to 0x7e become `\x0a`: a message must not control the terminal |
+| `text` | only if one of the two is `UNKNOWN`: its text (if the two are unknown, the text of the refusal), 31 bytes at most, between quotation marks. The bytes `"`, `\`, and each byte outside 0x20 to 0x7e become `\x0a`: a message must not control the terminal |
 
 The LoRaWAN types are `JOIN_REQUEST`, `JOIN_ACCEPT`, `UNCONFIRMED_UP`,
 `UNCONFIRMED_DOWN`, `CONFIRMED_UP`, `CONFIRMED_DOWN`, `REJOIN_REQUEST` and
@@ -371,10 +371,16 @@ frame. The second form is for the message, with the bytes of the datagram.
 |---|---|
 | `TRUNCATED` | the capture kept fewer bytes than the headers announce |
 | `NOT_UDP` | not IPv4 or IPv6 with UDP directly after it |
-| `FRAGMENT` | a part of an IP datagram. The program does not join the parts |
+| `FRAGMENT` | the first part of an IPv4 datagram. The program does not join the parts |
 | `BAD_HEADER` | lengths that do not agree |
 
-The errors of a message are the names in `include/dls/semtech.h`.
+The errors of a message are the names in `include/dls/semtech.h`. The bytes after the
+header of a `PUSH_ACK`, a `PULL_DATA` or a `PULL_ACK` have no meaning, and the program
+ignores them.
+
+The filter of the capture is `udp port 1700`. So the later parts of an IPv4 datagram,
+all the parts of an IPv6 datagram, and in a file the frames with a VLAN tag (802.1Q) do not
+come to the program, and it does not count them.
 
 ### Last line and exit code
 
@@ -390,9 +396,22 @@ follows.
 
 | Exit code | Meaning |
 |---|---|
-| 0 | end of the file, or a stop signal |
+| 0 | end of the file, or a stop signal after the start of the capture |
 | 1 | the source or the output failed. The packets before the failure are in the output |
 | 2 | wrong options |
+
+The stop signals are `SIGINT`, `SIGTERM` and `SIGHUP`, which comes at the end of a terminal. If the
+caller ignores `SIGHUP` (`nohup`), the program continues.
+
+### Files, and the rights of root
+
+The program opens the source, then the file of `-o`, then the file of `-w`. If one of them
+fails, an older file of `-o` keeps its content. The file of `-o` or `-w` cannot be the
+standard output too.
+
+Only the opening of a live capture needs the right `CAP_NET_RAW`. If the program was started with
+`sudo`, it takes the user and the group of `SUDO_UID` and `SUDO_GID` when all is open, before it
+reads the first packet. If this is not possible, it stops. In a shell of root it stays root.
 
 ## 9. Linking and classes
 
@@ -455,10 +474,26 @@ An order is accepted if its `TX_ACK` has no error, with or without a warning. An
 order without a `TX_ACK` was not accepted: the gateway does not answer an order
 with a format error (F11).
 
-An uplink of the class `LOST` or `NO_ORDER` is open at the end of the capture if
-the last datagram, correct or not, was captured less than `R + 1 s` after it,
-and if its order for RX2 (the one that counts) was not refused. Its class can
-still change, so the indicators do not count it.
+An uplink of the class `LOST` or `NO_ORDER` is open at the end of the capture if no
+later datagram, correct or not, has a time of `R + 1 s` or more after it, and if its
+order for RX2 (the one that counts) was not refused. Its class can still change, so
+the indicators do not count it. If the clock of the capture goes back, the last datagram
+does not have the largest time: so each later datagram counts, and not only the last one.
+
+### A wrong value of `R`
+
+If `-R` is not the value of the network, the orders belong to no uplink or to the wrong window. So the
+program counts the orders without an uplink that come 1 to 16 whole seconds after the last uplink of
+their device. If there is one, it writes the most frequent number on the standard error output:
+
+    downlinkscope: 50 orders come 5 s after an uplink of their device, and R is 1 s: check -R
+
+### Longest capture
+
+The linking keeps each uplink, each order, each `PUSH_DATA` and each report of a gateway until the end: about
+0.3 kilobytes for each uplink with its order. Each of these four lists has 2,097,152 elements at the most. If one
+of them is full, the program stops, writes the results that it has, and gives the exit code 1. All the lists together
+need 0.7 gigabytes at the most, also if a hostile sender invents uplinks.
 
 ### Busy radio (T9)
 
@@ -475,6 +510,9 @@ The gateway looks at its queue each 10 ms, so it takes an order at an unknown mo
 between 40 and 30 ms before the start, and the program uses 35 ms. If a frame ends in
 this interval, the two can decide differently, and each one is correct with its own last
 frame. The validation counts such an order as `boundary` and not as a difference.
+
+Limit. An order without an uplink (a join accept, an immediate order, an order with a GPS time) is not
+in this calculation, because its start is not known. So the radio can be busy more often.
 
 The time on air is the calculation of the gateway (`loragw_aux.c`), in whole
 microseconds:
@@ -508,9 +546,10 @@ separator is a comma, a line ends with LF, and no column has quotation marks.
 
 The values in milliseconds have 3 decimals.
 
-`answer` is `NONE` for an accepted order, `warn:` and the text for an accepted
-order with a warning, `NO_TX_ACK` if there is no answer, and else the text of the
-gateway. In a text, each byte that is not a letter, a digit, a space, `_` or
+`answer` is `NONE` for an accepted order, `warn:` and the text of the warning for an
+accepted order with a warning, `NO_TX_ACK` if there is no answer, and else the text of the
+refusal. The text has 31 bytes at the most, as in section 8. If a gateway really sends the
+text `NO_TX_ACK`, the column is `\x4eO_TX_ACK`. In a text, each byte that is not a letter, a digit, a space, `_` or
 `.` becomes `\x2c`: the text cannot end a column, and it cannot start a formula
 in a spreadsheet program.
 
@@ -648,7 +687,8 @@ frame. A replay does not change the list.
 Limits. A device that starts again from an old counter with the same keys and the
 same data sends the same bytes: nobody can see the difference. LoRaWAN 1.0.4 forbids
 this. If the links of two gateways have very different delays, a late copy can come
-after the next frame of the device, and it gives a false alarm.
+after the next frame of the device, and it gives a false alarm. A frame that is older than the
+last 64 frames of its device looks new, and gives no alarm.
 
 ### Bursts of join requests
 
@@ -699,14 +739,15 @@ The value is the highest `used` of all gateways, or 0:
 
 Formats of `printf`: `"  %-16s%10s s of %3d s\n"`, the value as text.
 
-Limit. The law also permits a longer time to a gateway that listens before it
-transmits (LBT with a change of the frequency). The capture does not show this.
+Limits. The law also permits a longer time to a gateway that listens before it
+transmits (LBT with a change of the frequency). The capture does not show this. An order without an
+uplink, for example a join accept, is not in the sum: the line "Not used" of `-s` has their number.
 
 ### Memory
 
-A hostile sender can invent addresses, so the lists have a limit: 4096 device
+A hostile sender can invent addresses, so the lists of the alarms have a limit: 4096 device
 addresses and 256 gateways. A new one replaces the one whose last frame is the
-oldest.
+oldest. The option `-a` also needs the lists of the linking (section 9).
 
 ## 13. Several gateways, and where the time goes
 

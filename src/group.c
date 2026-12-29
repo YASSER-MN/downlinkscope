@@ -1,16 +1,26 @@
 /*
- * group.c - sort things by the identifier of their gateway.
+ * group.c - compare the identifiers of gateways, and sort things by them.
  */
 #include "dls/group.h"
 
 #include <stdlib.h>
 #include <string.h>
 
+bool dls_same_gateway(const uint8_t *a, const uint8_t *b)
+{
+    return memcmp(a, b, DLS_GATEWAY_SIZE) == 0;
+}
+
+int dls_compare_gateway(const void *key, const void *item)
+{
+    return memcmp(key, item, DLS_GATEWAY_SIZE);
+}
+
 static int compare_members(const void *left, const void *right)
 {
     const struct dls_member *a = left;
     const struct dls_member *b = right;
-    int result = memcmp(a->gateway, b->gateway, sizeof a->gateway);
+    int result = dls_compare_gateway(a->gateway, b->gateway);
     return result != 0 ? result : (a->index > b->index) - (a->index < b->index);
 }
 
@@ -24,8 +34,7 @@ void dls_group_sort(struct dls_member *members, size_t count)
 size_t dls_group_end(const struct dls_member *members, size_t count, size_t start)
 {
     size_t end = start;
-    while (end < count &&
-           memcmp(members[end].gateway, members[start].gateway, sizeof members[end].gateway) == 0) {
+    while (end < count && dls_same_gateway(members[end].gateway, members[start].gateway)) {
         end++;
     }
     return end;

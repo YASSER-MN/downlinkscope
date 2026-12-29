@@ -30,7 +30,7 @@ Each number comes from `data/`: 1,706 runs, 122,145 messages.
 On Debian 13 or Ubuntu 24.04, without Docker. Only the installation of the packages needs root rights.
 
 ```sh
-sudo apt install build-essential pkg-config libpcap-dev libssl-dev python3-venv jq git
+sudo apt install build-essential pkg-config libpcap-dev python3-venv jq git
 git clone https://github.com/YASSER-MN/downlinkscope && cd downlinkscope
 bash bench/second_machine.sh check
 build/downlinkscope -r tests/golden/smoke-d380.pcap -s
@@ -51,7 +51,7 @@ Linux (tested on Debian 13), a C11 compiler, GNU Make, `pkg-config`,
 `clang-tidy`, `cppcheck` and `shellcheck`.
 
 ```sh
-sudo apt install build-essential pkg-config libpcap-dev libssl-dev jq \
+sudo apt install build-essential pkg-config libpcap-dev jq \
   clang clang-tidy clang-format cppcheck shellcheck
 ```
 

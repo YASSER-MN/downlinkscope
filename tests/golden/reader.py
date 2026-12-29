@@ -236,7 +236,7 @@ def result_text(data: bytes) -> str:
     if names["warn"] != "ACCEPTED":
         line += f" warning={names['warn']}"
     if "UNKNOWN" in names.values():
-        line += f' text="{printable(texts["error"] if "error" in answer else texts["warn"])}"'
+        line += f' text="{printable(texts["error" if names["error"] == "UNKNOWN" else "warn"])}"'
     return line
 
 

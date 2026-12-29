@@ -191,13 +191,20 @@ static void test_tx_ack_warning(void)
     check(DLS_SEMTECH_OK, DLS_TX_ACK, "{\"txpk_ack\":{\"warn\":\"TX_POWER\",\"value\":27}}");
     TEST_ASSERT_EQUAL_INT(DLS_TX_ACCEPTED, msg.tx_result);
     TEST_ASSERT_EQUAL_INT(DLS_TX_POWER, msg.tx_warning);
-    TEST_ASSERT_EQUAL_STRING("TX_POWER", msg.tx_error);
+    TEST_ASSERT_EQUAL_STRING("TX_POWER", msg.tx_warn);
+    TEST_ASSERT_EQUAL_STRING("", msg.tx_error);
 
     check(DLS_SEMTECH_OK, DLS_TX_ACK,
           "{\"txpk_ack\":{\"warn\":\"TX_POWER\",\"error\":\"TOO_LATE\"}}");
     TEST_ASSERT_EQUAL_INT(DLS_TX_TOO_LATE, msg.tx_result);
     TEST_ASSERT_EQUAL_INT(DLS_TX_POWER, msg.tx_warning);
     TEST_ASSERT_EQUAL_STRING("TOO_LATE", msg.tx_error);
+    TEST_ASSERT_EQUAL_STRING("TX_POWER", msg.tx_warn);
+    /* "NONE" is no refusal: the text of the warning stays. */
+    check(DLS_SEMTECH_OK, DLS_TX_ACK, "{\"txpk_ack\":{\"warn\":\"FOO\",\"error\":\"NONE\"}}");
+    TEST_ASSERT_EQUAL_INT(DLS_TX_ACCEPTED, msg.tx_result);
+    TEST_ASSERT_EQUAL_INT(DLS_TX_UNKNOWN, msg.tx_warning);
+    TEST_ASSERT_EQUAL_STRING("FOO", msg.tx_warn);
 }
 
 static void test_tx_ack_malformed(void)

@@ -9,6 +9,7 @@
 
 #include "dls/alarm.h"
 #include "dls/datagram.h"
+#include "dls/packet.h"
 #include "dls/semtech.h"
 #include "dls/txtime.h"
 
@@ -16,16 +17,6 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
-
-/* What can be wrong in one packet of a valid message. */
-enum dls_packet_error {
-    DLS_PACKET_BAD_BASE64 = 0,
-    DLS_PACKET_BAD_SIZE,
-    DLS_PACKET_LORAWAN_SHORT,
-    DLS_PACKET_LORAWAN_BAD_OPTIONS,
-    DLS_PACKET_NO_ERROR /* the last one: its value is the number of errors */
-};
-#define DLS_PACKET_ERROR_COUNT DLS_PACKET_NO_ERROR
 
 /*
  * Start value: {.out = FILE, or NULL to count without a text}. For the alarms too:

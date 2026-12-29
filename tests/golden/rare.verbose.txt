@@ -1,0 +1,23 @@
+   0.000000 PUSH_DATA 10.10.1.2:40000 > 10.10.2.2:1700 token=abcd gw=d15c000000000001 tmst=10000000 freq=868.100000 datr=SF7BW125 codr=4/5 crc=ok size=17 lorawan=CONFIRMED_UP addr=00d15001 fcnt=1 ack=0 port=1
+   0.340000 PULL_RESP 10.10.2.2:1700 > 10.10.1.2:40000 token=1001 tmst=11000000 freq=868.100000 datr=SF7BW125 codr=4/5 size=12 lorawan=UNCONFIRMED_DOWN addr=00d15001 fcnt=1 ack=1 port=none
+   0.340150 TX_ACK    10.10.1.2:40000 > 10.10.2.2:1700 token=1001 gw=d15c000000000001 result=ACCEPTED warning=TX_POWER
+  10.000000 PUSH_DATA 10.10.1.2:40000 > 10.10.2.2:1700 token=abcd gw=d15c000000000001 tmst=20000000 freq=868.100000 datr=SF7BW125 codr=4/5 crc=ok size=17 lorawan=CONFIRMED_UP addr=00d15002 fcnt=1 ack=0 port=1
+  10.340000 PULL_RESP 10.10.2.2:1700 > 10.10.1.2:40000 token=1002 tmst=21000000 freq=868.100000 datr=SF7BW125 codr=4/5 size=12 lorawan=UNCONFIRMED_DOWN addr=00d15002 fcnt=1 ack=1 port=none
+  10.340150 TX_ACK    10.10.1.2:40000 > 10.10.2.2:1700 token=1002 gw=d15c000000000001 result=ACCEPTED warning=UNKNOWN text="LOW=1"
+  20.000000 PUSH_DATA 10.10.1.2:40000 > 10.10.2.2:1700 token=abcd gw=d15c000000000001 tmst=30000000 freq=868.100000 datr=SF7BW125 codr=4/5 crc=ok size=17 lorawan=CONFIRMED_UP addr=00d15003 fcnt=1 ack=0 port=1
+  20.340000 PULL_RESP 10.10.2.2:1700 > 10.10.1.2:40000 token=1003 tmst=31000000 freq=868.100000 datr=SF7BW125 codr=4/5 size=12 lorawan=UNCONFIRMED_DOWN addr=00d15003 fcnt=1 ack=1 port=none
+  20.340150 TX_ACK    10.10.1.2:40000 > 10.10.2.2:1700 token=1003 gw=d15c000000000001 result=TOO_LATE warning=UNKNOWN text="LOW=1"
+  30.000000 PUSH_DATA 10.10.1.2:40000 > 10.10.2.2:1700 token=abcd gw=d15c000000000001 tmst=40000000 freq=868.100000 datr=SF7BW125 codr=4/5 crc=ok size=17 lorawan=CONFIRMED_UP addr=00d15004 fcnt=1 ack=0 port=1
+  30.340000 PULL_RESP 10.10.2.2:1700 > 10.10.1.2:40000 token=1004 tmst=41000000 freq=868.100000 datr=SF7BW125 codr=4/5 size=12 lorawan=UNCONFIRMED_DOWN addr=00d15004 fcnt=1 ack=1 port=none
+  30.340150 TX_ACK    10.10.1.2:40000 > 10.10.2.2:1700 token=1004 gw=d15c000000000001 result=UNKNOWN text="NO_TX_ACK"
+  40.000000 PUSH_DATA 10.10.1.2:40000 > 10.10.2.2:1700 token=abcd gw=d15c000000000001 tmst=50000000 freq=868.100000 datr=SF7BW125 codr=4/5 crc=ok size=17 lorawan=CONFIRMED_UP addr=00d15005 fcnt=1 ack=0 port=1
+  40.340000 PULL_RESP 10.10.2.2:1700 > 10.10.1.2:40000 token=1005 tmst=51000000 freq=868.100000 datr=SF7BW125 codr=4/5 size=12 lorawan=UNCONFIRMED_DOWN addr=00d15005 fcnt=1 ack=1 port=none
+  50.000000 PUSH_DATA 10.10.1.2:40000 > 10.10.2.2:1700 token=abcd gw=d15c000000000001 tmst=60000000 freq=868.100000 datr=SF7BW125 codr=4/5 crc=ok size=17 lorawan=CONFIRMED_UP addr=00d15006 fcnt=1 ack=0 port=1
+  50.500000 PULL_DATA 10.10.1.2:40000 > 10.10.2.2:1700 token=abcd gw=d15c000000000001
+  60.000000 PUSH_DATA 10.10.1.2:40000 > 10.10.2.2:1700 token=abcd gw=d15c000000000001 tmst=70000000 freq=868.100000 datr=SF7BW125 codr=4/5 crc=ok size=17 lorawan=CONFIRMED_UP addr=00d15007 fcnt=1 ack=0 port=1
+  60.500000 PULL_DATA 10.10.1.2:40000 > 10.10.2.2:1700 token=abcd gw=d15c000000000001
+  10.000000 PUSH_DATA 10.10.1.2:40000 > 10.10.2.2:1700 token=abcd gw=d15c000000000001 tmst=80000000 freq=868.100000 datr=SF7BW125 codr=4/5 crc=ok size=17 lorawan=CONFIRMED_UP addr=00d15008 fcnt=1 ack=0 port=1
+  10.500000 PULL_DATA 10.10.1.2:40000 > 10.10.2.2:1700 token=abcd gw=d15c000000000001
+  20.000000 PUSH_DATA 10.10.1.2:40000 > 10.10.2.2:1700 token=abcd gw=d15c000000000001 tmst=90000000 freq=868.100000 datr=SF7BW125 codr=4/5 crc=ok size=17 lorawan=CONFIRMED_UP addr=00d15009 fcnt=1 ack=0 port=1
+  20.500000 PULL_DATA 10.10.1.2:40000 > 10.10.2.2:1700 token=abcd gw=d15c000000000001
+downlinkscope: 22 datagrams, 0 malformed; 14 packets, 0 malformed

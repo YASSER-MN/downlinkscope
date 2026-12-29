@@ -9,6 +9,7 @@
 #include "dls/link.h"
 #include "dls/report.h"
 #include "dls/semtech.h"
+#include "dls/text.h"
 #include "dls/tmst.h"
 #include "dls/txtime.h"
 #include "dls/version.h"
@@ -16,8 +17,11 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <getopt.h>
+#include <grp.h>
+#include <inttypes.h>
 #include <pcap/pcap.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -56,7 +60,7 @@ static void print_usage(void)
            "Semtech UDP link between a gateway and a network server.\n"
            "\n"
            "  -r, --read FILE       read the packets of a capture file\n"
-           "  -i, --interface NAME  capture on this interface, until SIGINT or SIGTERM\n"
+           "  -i, --interface NAME  capture on this interface, until SIGINT, SIGTERM or SIGHUP\n"
            "  -w, --write FILE      with -i: write the captured packets to this file\n"
            "  -o, --output FILE     write one CSV line for each uplink to this file, at the end\n"
            "  -s, --summary         write the indicators at the end\n"
@@ -95,24 +99,11 @@ static bool check_options(const struct options *options, const char *extra)
     return true;
 }
 
-/* Read 1 to max_digits digits (9 at most), and move *at after them. */
-static bool parse_digits(const char **at, size_t max_digits, uint32_t *value)
-{
-    size_t n = 0;
-    *value = 0;
-    while (n < max_digits && **at >= '0' && **at <= '9') {
-        *value = *value * 10 + (uint32_t)(**at - '0');
-        (*at)++;
-        n++;
-    }
-    return n > 0;
-}
-
 static bool parse_rx1_delay(const char *text, struct options *options)
 {
     const char *at = text;
     uint32_t seconds = 0;
-    if (!parse_digits(&at, 2, &seconds) || *at != '\0' || seconds < 1 || seconds > 15) {
+    if (!dls_text_read_digits(&at, 2, &seconds) || *at != '\0' || seconds < 1 || seconds > 15) {
         fprintf(stderr, PROGRAM ": -R needs a whole number from 1 to 15, not '%s'\n", text);
         return false;
     }
@@ -129,7 +120,7 @@ static bool parse_decimals(const char *at, uint32_t *value_us)
     }
     const char *start = at + 1;
     const char *end = start;
-    if (*at != '.' || !parse_digits(&end, 3, value_us) || *end != '\0') {
+    if (*at != '.' || !dls_text_read_digits(&end, 3, value_us) || *end != '\0') {
         return false;
     }
     for (ptrdiff_t digits = end - start; digits < 3; digits++) {
@@ -144,7 +135,7 @@ static bool parse_lead_time(const char *text, struct options *options)
     const char *at = text;
     uint32_t whole_ms = 0;
     uint32_t part_us = 0;
-    if (!parse_digits(&at, 4, &whole_ms) || !parse_decimals(at, &part_us) ||
+    if (!dls_text_read_digits(&at, 4, &whole_ms) || !parse_decimals(at, &part_us) ||
         whole_ms * 1000 + part_us > 1000000) {
         fprintf(stderr,
                 PROGRAM ": -m needs a number from 0 to 1000 with up to 3 decimals, not '%s'\n",
@@ -224,14 +215,20 @@ static bool parse_options(int argc, char **argv, struct options *options)
 
 /* --- Signals ------------------------------------------------------------ */
 
-static struct dls_capture *stop_target; /* written before the handler is installed */
+static struct dls_capture *_Atomic stop_target; /* written before the handler is installed */
 
 static void on_stop_signal(int number)
 {
     (void)number;
     int saved = errno;
-    dls_capture_stop(stop_target);
+    dls_capture_stop(atomic_load(&stop_target));
     errno = saved;
+}
+
+static bool is_ignored(int number)
+{
+    struct sigaction action;
+    return sigaction(number, NULL, &action) == 0 && action.sa_handler == SIG_IGN;
 }
 
 /*
@@ -240,7 +237,9 @@ static void on_stop_signal(int number)
  * poll(), which returns after a signal with SA_RESTART too. Limit: with -r on a
  * pipe that gives no data, the stop comes only with the next data.
  * A signal that was ignored gets the handler too: a shell ignores SIGINT for a
- * program that it starts with "&".
+ * program that it starts with "&". SIGHUP is different: nohup ignores it, so that the
+ * program works after the end of the terminal. Without nohup, the end of the terminal
+ * is a stop as the others: the results are written.
  */
 static void set_stop_handler(void (*handler)(int))
 {
@@ -248,6 +247,36 @@ static void set_stop_handler(void (*handler)(int))
     sigemptyset(&action.sa_mask);
     sigaction(SIGINT, &action, NULL);
     sigaction(SIGTERM, &action, NULL);
+    if (!is_ignored(SIGHUP)) {
+        sigaction(SIGHUP, &action, NULL);
+    }
+}
+
+/* --- Rights of root ----------------------------------------------------- */
+
+static bool read_id(const char *name, uint32_t *id)
+{
+    const char *text = getenv(name);
+    return text != NULL && dls_text_read_digits(&text, 9, id) && *text == '\0' && *id != 0;
+}
+
+/*
+ * The capture and the files are open: from here the program needs no right of root. So
+ * with sudo, the user who typed the command reads the packets of the network. In a shell of
+ * root there is no such user, and nothing changes.
+ */
+static bool leave_root(void)
+{
+    uint32_t user = 0;
+    uint32_t group = 0;
+    if (geteuid() != 0 || !read_id("SUDO_UID", &user) || !read_id("SUDO_GID", &group)) {
+        return true;
+    }
+    if (setgroups(0, NULL) == 0 && setgid(group) == 0 && setuid(user) == 0) {
+        return true;
+    }
+    fprintf(stderr, PROGRAM ": cannot give up the rights of root: %s\n", strerror(errno));
+    return false;
 }
 
 /* --- Packets ------------------------------------------------------------ */
@@ -269,7 +298,7 @@ struct outputs {
     struct dls_linker *linker;
 };
 
-/* false: no memory for the linker. */
+/* false: no memory for the linker, or its list is full. */
 static bool use_packet(struct outputs *outputs, enum dls_link link,
                        const struct dls_captured *packet)
 {
@@ -294,6 +323,17 @@ static bool use_packet(struct outputs *outputs, enum dls_link link,
     return dls_linker_message(outputs->linker, packet->time_us, &datagram, &msg);
 }
 
+/* Why does the linker take no more packets? The reports then have only the packets before. */
+static void write_linker_error(const struct dls_linker *linker)
+{
+    if (dls_linker_is_full(linker)) {
+        fprintf(stderr, PROGRAM ": more than %u messages: the results end here\n",
+                DLS_MAX_ELEMENTS);
+    } else {
+        fputs(NO_MEMORY, stderr);
+    }
+}
+
 /* Read until the end, a stop signal or an error. false: the source or the memory failed. */
 static bool read_packets(struct dls_capture *capture, struct outputs *outputs)
 {
@@ -307,7 +347,7 @@ static bool read_packets(struct dls_capture *capture, struct outputs *outputs)
         }
     }
     if (!has_memory) {
-        fputs(NO_MEMORY, stderr);
+        write_linker_error(outputs->linker);
     }
     if (status == DLS_CAPTURE_ERROR) {
         fprintf(stderr, PROGRAM ": %s\n", dls_capture_error(capture));
@@ -323,16 +363,28 @@ static bool same_file(const struct stat *a, const struct stat *b)
     return S_ISREG(a->st_mode) && a->st_dev == b->st_dev && a->st_ino == b->st_ino;
 }
 
+/* The standard output must not be the file of -o or -w too: they would overwrite each other. */
+static bool is_not_output(const char *path)
+{
+    struct stat file;
+    struct stat output;
+    if (stat(path, &file) != 0 || fstat(STDOUT_FILENO, &output) != 0 ||
+        !same_file(&file, &output)) {
+        return true;
+    }
+    fprintf(stderr, PROGRAM ": %s is also the standard output\n", path);
+    return false;
+}
+
 /* The file of -o must not be the source, the file of -w or the standard output. */
 static bool csv_file_is_free(const struct options *options)
 {
     struct stat csv;
     struct stat other;
     if (stat(options->csv_file, &csv) != 0) {
-        return true; /* it does not exist, or fopen() gives the reason */
+        return true; /* it does not exist, or open() gives the reason */
     }
-    if (fstat(STDOUT_FILENO, &other) == 0 && same_file(&csv, &other)) {
-        fprintf(stderr, PROGRAM ": %s is also the standard output\n", options->csv_file);
+    if (!is_not_output(options->csv_file)) {
         return false;
     }
     const char *others[] = {options->file, options->write_file};
@@ -346,15 +398,19 @@ static bool csv_file_is_free(const struct options *options)
     return true;
 }
 
-/* NULL: the reason is on the standard error output. */
+/* An older file keeps its content: see empty_csv(). NULL: the reason is on the error output. */
 static FILE *open_csv(const struct options *options)
 {
     if (!csv_file_is_free(options)) {
         return NULL;
     }
-    FILE *file = fopen(options->csv_file, "we");
+    int descriptor = open(options->csv_file, O_WRONLY | O_CREAT | O_CLOEXEC, 0666);
+    FILE *file = descriptor >= 0 ? fdopen(descriptor, "w") : NULL;
     if (file == NULL) {
         fprintf(stderr, PROGRAM ": %s: %s\n", options->csv_file, strerror(errno));
+        if (descriptor >= 0) {
+            close(descriptor);
+        }
         return NULL;
     }
     /* Again: if none of the two files existed, two paths to one file are visible only now. */
@@ -363,6 +419,22 @@ static FILE *open_csv(const struct options *options)
         return NULL;
     }
     return file;
+}
+
+/*
+ * Only when all the files are open: a wrong option must not destroy an older result. A pipe
+ * and a device have nothing to remove.
+ */
+static bool empty_csv(FILE *file, const char *path)
+{
+    struct stat status;
+    int descriptor = fileno(file);
+    if (fstat(descriptor, &status) == 0 &&
+        (!S_ISREG(status.st_mode) || ftruncate(descriptor, 0) == 0)) {
+        return true;
+    }
+    fprintf(stderr, PROGRAM ": %s: %s\n", path, strerror(errno));
+    return false;
 }
 
 /* fclose() too can fail: it writes the last bytes. */
@@ -410,9 +482,25 @@ static bool write_reports(struct dls_linker *linker, const struct options *optio
     return success;
 }
 
+/* The file of -w, then the older content of the file of -o. false: see the error output. */
+static bool open_results(const struct options *options, struct dls_capture *capture, FILE *csv)
+{
+    if (options->write_file != NULL) {
+        if (!is_not_output(options->write_file)) {
+            return false;
+        }
+        if (!dls_capture_write_to(capture, options->write_file)) {
+            fprintf(stderr, PROGRAM ": %s: %s\n", options->write_file, dls_capture_error(capture));
+            return false;
+        }
+    }
+    return csv == NULL || empty_csv(csv, options->csv_file);
+}
+
 /*
  * Open the source, then the file of -o, then the file of -w: a wrong option must
- * not empty the file of a later one. NULL: the reason is on the standard error output.
+ * not empty the file of another one. Then give up the rights of root. NULL: the reason is on
+ * the standard error output.
  */
 static struct dls_capture *open_all(const struct options *options, FILE **csv)
 {
@@ -433,8 +521,7 @@ static struct dls_capture *open_all(const struct options *options, FILE **csv)
             return NULL;
         }
     }
-    if (options->write_file != NULL && !dls_capture_write_to(capture, options->write_file)) {
-        fprintf(stderr, PROGRAM ": %s: %s\n", options->write_file, dls_capture_error(capture));
+    if (!open_results(options, capture, *csv) || !leave_root()) {
         if (*csv != NULL) {
             fclose(*csv);
         }
@@ -442,6 +529,20 @@ static struct dls_capture *open_all(const struct options *options, FILE **csv)
         return NULL;
     }
     return capture;
+}
+
+/* Orders come 5 s after an uplink, and R is 1 s: the classes are wrong, and nothing else shows it.
+ */
+static void check_rx1_delay(const struct dls_linker *linker)
+{
+    unsigned lead = dls_linker_other_lead(linker);
+    if (lead > 0) {
+        fprintf(stderr,
+                PROGRAM ": %" PRIu64
+                        " orders come %u s after an uplink of their device, and R is %" PRIu32
+                        " s: check -R\n",
+                linker->other_leads[lead], lead, linker->rx1_delay_us / DLS_US_PER_S);
+    }
 }
 
 /* alarms: ready if there is the option -a. */
@@ -452,8 +553,12 @@ static int run(const struct options *options, struct dls_alarms *alarms)
     if (capture == NULL) {
         return EXIT_FAILURE;
     }
-    stop_target = capture;
+    atomic_store(&stop_target, capture);
     set_stop_handler(on_stop_signal);
+    if (options->interface != NULL) {
+        setvbuf(stdout, NULL, _IOLBF,
+                BUFSIZ); /* also in a pipe, an alarm must be visible at once */
+    }
 
     struct dls_linker linker = {.lead_time_us = options->lead_time_us,
                                 .rx1_delay_us = options->rx1_delay_us};
@@ -473,6 +578,7 @@ static int run(const struct options *options, struct dls_alarms *alarms)
     }
     if (outputs.linker != NULL) {
         success = write_reports(&linker, options, &outputs.display, csv) && success;
+        check_rx1_delay(&linker);
         dls_linker_free(&linker);
     }
     if (csv != NULL) {

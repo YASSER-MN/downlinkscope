@@ -20,7 +20,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config libpcap-dev libssl-dev python3-venv \
+            build-essential pkg-config libpcap-dev python3-venv \
             clang clang-tidy clang-format cppcheck shellcheck libclang-rt-18-dev
 
       # Before the tests: with these libraries, the tests of bench/provision.py run too.

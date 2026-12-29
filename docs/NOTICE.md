@@ -10,7 +10,7 @@ aucune donnée.
 Sur Debian 13 ou Ubuntu 24.04 :
 
 ```sh
-sudo apt install build-essential pkg-config libpcap-dev libssl-dev
+sudo apt install build-essential pkg-config libpcap-dev
 make
 ```
 

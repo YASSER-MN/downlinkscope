@@ -202,6 +202,11 @@ static void test_report_answer_text(void)
     order = (struct dls_order){
         .answered = true, .result = DLS_TX_UNKNOWN, .text = "=a,\"\x01\n\\-\xC3\xA9 _.9Zz:"};
     expect_answer(&order, "\\x3da\\x2c\\x22\\x01\\x0a\\x5c\\x2d\\xc3\\xa9 _.9Zz\\x3a");
+    /* A gateway that really sends this text does not look like a gateway without an answer. */
+    order = (struct dls_order){.answered = true, .result = DLS_TX_UNKNOWN, .text = "NO_TX_ACK"};
+    expect_answer(&order, "\\x4eO_TX_ACK");
+    order = (struct dls_order){.answered = true, .result = DLS_TX_UNKNOWN, .text = "NO_TX_ACK."};
+    expect_answer(&order, "NO_TX_ACK.");
 }
 
 static void test_report_unknown_warning(void)

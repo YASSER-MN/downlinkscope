@@ -1,15 +1,23 @@
 /*
- * group.h - sort things by the identifier of their gateway.
+ * group.h - compare the identifiers of gateways, and sort things by them.
  */
 #ifndef DLS_GROUP_H
 #define DLS_GROUP_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
+#define DLS_GATEWAY_SIZE 8 /* bytes of the identifier (EUI) of a gateway */
+
+bool dls_same_gateway(const uint8_t *a, const uint8_t *b);
+
+/* For bsearch() in an array of structures: the identifier of the gateway is their first field. */
+int dls_compare_gateway(const void *key, const void *item);
+
 /* The gateway of one element of an array, and the index of this element. */
 struct dls_member {
-    uint8_t gateway[8];
+    uint8_t gateway[DLS_GATEWAY_SIZE];
     uint32_t index;
 };
 

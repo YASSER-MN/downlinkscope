@@ -18,6 +18,12 @@
 
 #define DLS_NO_INDEX UINT32_MAX
 
+/* The longest list: 2 million uplinks, orders, reports or PUSH_DATA. They stay until the end. */
+#define DLS_MAX_ELEMENTS (UINT32_C(1) << 21)
+
+/* The largest R + 1 s. */
+#define DLS_MAX_LEAD_S 16
+
 /* The gateway takes an order from its queue 30 to 40 ms before the start (F9). */
 #define DLS_QUEUE_DELAY_US 35000
 
@@ -77,7 +83,11 @@ struct dls_uplink {
     bool confirmed;
     uint32_t push;        /* index of its datagram */
     uint32_t first_order; /* index of its first order in the capture, or DLS_NO_INDEX */
-    /* The next fields are the result of dls_linker_finish(). */
+    int64_t later_us;     /* the largest time from here to the next uplink */
+    /*
+     * The next fields are the result of dls_linker_finish(). After it, later_us is the largest
+     * time to the end of the capture.
+     */
     bool open;                        /* the class can still change */
     enum dls_class class;             /* class of the uplink */
     uint32_t order[DLS_WINDOW_COUNT]; /* index of the order that counts, or DLS_NO_INDEX */
@@ -99,9 +109,9 @@ struct dls_order {
     /* The next fields are valid if the order is answered, see struct dls_semtech_msg. */
     enum dls_tx_result result;
     enum dls_tx_result warning;
-    char text[DLS_SEMTECH_ERROR_TEXT];
-    int64_t answer_us;         /* time of the TX_ACK */
-    uint8_t answer_gateway[8]; /* identifier in the TX_ACK */
+    char text[DLS_SEMTECH_ERROR_TEXT]; /* of the refusal, or of the warning */
+    int64_t answer_us;                 /* time of the TX_ACK */
+    uint8_t answer_gateway[8];         /* identifier in the TX_ACK */
 };
 
 /* An accepted order that counts, at the radio of the gateway of its uplink. */
@@ -118,7 +128,6 @@ struct dls_linker {
 
     bool started;
     int64_t first_us; /* time of the first datagram */
-    int64_t last_us;  /* time of the last datagram: its position counts, not its time */
 
     struct dls_uplink *uplinks;
     size_t n_uplinks;
@@ -138,14 +147,22 @@ struct dls_linker {
     uint64_t not_uplink;            /* rxpk with a CRC that is not bad, but not uplink data */
     uint64_t orders_without_uplink; /* they are in the array too */
     uint64_t answers_without_order;
+    /* Of these orders: those that come 1 to 16 s after an uplink of their device: a wrong R. */
+    uint64_t other_leads[DLS_MAX_LEAD_S + 1];
 };
 
 /* A datagram that the decoders refused: only its time counts. */
 void dls_linker_datagram(struct dls_linker *linker, int64_t time_us);
 
-/* A decoded message, in the order of the capture. false: no memory. */
+/* A decoded message, in the order of the capture. false: no memory, or a list is full. */
 bool dls_linker_message(struct dls_linker *linker, int64_t time_us,
                         const struct dls_datagram *datagram, const struct dls_semtech_msg *msg);
+
+/* One list has DLS_MAX_ELEMENTS elements. */
+bool dls_linker_is_full(const struct dls_linker *linker);
+
+/* The most frequent value of other_leads in seconds, or 0. */
+unsigned dls_linker_other_lead(const struct dls_linker *linker);
 
 /*
  * The end of the capture: choose the orders that count, give the classes, and

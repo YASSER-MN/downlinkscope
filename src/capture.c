@@ -124,7 +124,7 @@ static void describe_activation(pcap_t *pcap, int result, const char *interface,
     }
     const char *help = "";
     if (result == PCAP_ERROR_PERM_DENIED) {
-        help = "\nUse sudo, or give the right one time: sudo setcap cap_net_raw+ep PROGRAM";
+        help = "\nGive the right one time with: sudo setcap cap_net_raw+ep PROGRAM, or use sudo";
     }
     snprintf(error, DLS_CAPTURE_ERROR_TEXT, "%s: %s%s", interface, reason, help);
 }

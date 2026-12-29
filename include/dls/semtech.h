@@ -93,7 +93,8 @@ struct dls_semtech_msg {
      */
     enum dls_tx_result tx_result;
     enum dls_tx_result tx_warning;
-    char tx_error[DLS_SEMTECH_ERROR_TEXT]; /* text of "error", else of "warn", cut */
+    char tx_error[DLS_SEMTECH_ERROR_TEXT]; /* the text of "error", cut */
+    char tx_warn[DLS_SEMTECH_ERROR_TEXT];  /* the text of "warn", cut */
 
     /*
      * PUSH_DATA only: the report of the gateway ("stat"). txnb is the number of

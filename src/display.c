@@ -6,34 +6,12 @@
  */
 #include "dls/display.h"
 
-#include "dls/lorawan.h"
+#include "dls/text.h"
 
 #include <arpa/inet.h>
 #include <inttypes.h>
 
-#define TIME_TEXT 32
-
 /* --- One packet --------------------------------------------------------- */
-
-/* Check the payload, then the LoRaWAN frame. FSK packets carry LoRaWAN too. */
-static enum dls_packet_error check_packet(const struct dls_packet *packet,
-                                          struct dls_lorawan_frame *frame)
-{
-    if (packet->payload_status == DLS_PAYLOAD_BAD_BASE64) {
-        return DLS_PACKET_BAD_BASE64;
-    }
-    if (packet->payload_status != DLS_PAYLOAD_OK) {
-        return DLS_PACKET_BAD_SIZE;
-    }
-    switch (dls_lorawan_decode(packet->payload, packet->payload_len, frame)) {
-    case DLS_LORAWAN_OK:
-        return DLS_PACKET_NO_ERROR;
-    case DLS_LORAWAN_SHORT:
-        return DLS_PACKET_LORAWAN_SHORT;
-    default:
-        return DLS_PACKET_LORAWAN_BAD_OPTIONS;
-    }
-}
 
 static void write_lorawan(FILE *out, const struct dls_lorawan_frame *frame)
 {
@@ -72,8 +50,8 @@ static void write_order_time(FILE *out, const struct dls_packet *packet)
 
 static void write_radio(FILE *out, const struct dls_packet *packet)
 {
-    fprintf(out, " freq=%" PRIu32 ".%06" PRIu32, packet->freq_hz / 1000000,
-            packet->freq_hz % 1000000);
+    char freq_mhz[DLS_NUMBER_TEXT];
+    fprintf(out, " freq=%s", dls_text_decimal(freq_mhz, packet->freq_hz, 6));
     if (packet->modu == DLS_MODU_LORA) {
         fprintf(out, " datr=SF%uBW%u", packet->sf, packet->bw_khz);
     } else {
@@ -116,27 +94,21 @@ static void write_packet(FILE *out, bool is_order, const struct dls_packet *pack
 /* The time after the first datagram. It can be negative. */
 static const char *time_after_first(char *text, const struct dls_display *display, int64_t time_us)
 {
-    int64_t since = time_us - display->first_us;
-    uint64_t size = since < 0 ? 0 - (uint64_t)since : (uint64_t)since;
-    snprintf(text, TIME_TEXT, "%s%" PRIu64 ".%06" PRIu64, since < 0 ? "-" : "", size / 1000000,
-             size % 1000000);
-    return text;
+    return dls_text_decimal(text, time_us - display->first_us, 6);
 }
 
 /* The same, on 11 characters. */
 static void write_time(FILE *out, const struct dls_display *display, int64_t time_us)
 {
-    char text[TIME_TEXT];
+    char text[DLS_NUMBER_TEXT];
     fprintf(out, "%11s", time_after_first(text, display, time_us));
 }
 
 /* " gw=0123456789abcdef" */
-static void write_gateway(FILE *out, const uint8_t *eui)
+static void write_gateway(FILE *out, const uint8_t *gateway)
 {
     fputs(" gw=", out);
-    for (size_t i = 0; i < 8; i++) {
-        fprintf(out, "%02x", eui[i]);
-    }
+    dls_text_gateway(out, gateway);
 }
 
 static void write_endpoint(FILE *out, uint8_t ip_version, const uint8_t *address, uint16_t port)
@@ -201,7 +173,7 @@ static void write_tx_ack(FILE *out, const struct dls_semtech_msg *msg)
     }
     if (msg->tx_result == DLS_TX_UNKNOWN || msg->tx_warning == DLS_TX_UNKNOWN) {
         fputs(" text=", out);
-        write_quoted(out, msg->tx_error);
+        write_quoted(out, msg->tx_result == DLS_TX_UNKNOWN ? msg->tx_error : msg->tx_warn);
     }
 }
 
@@ -221,7 +193,7 @@ static void check_alarm(const struct dls_display *display, int64_t time_us, cons
 {
     struct dls_alarm alarm = dls_alarms_frame(display->alarms, time_us, gateway, frame);
     if (alarm.kind == DLS_ALARM_REPLAY) {
-        char first[TIME_TEXT];
+        char first[DLS_NUMBER_TEXT];
         write_alarm_start(display, time_us, "REPLAY", gateway);
         fprintf(display->alarm_out, " addr=%08" PRIx32 " fcnt=%u first=%s newest=%u\n",
                 alarm.dev_addr, alarm.f_cnt, time_after_first(first, display, alarm.first_us),
@@ -237,10 +209,11 @@ void dls_display_tx_time(const struct dls_display *display, const struct dls_txt
 {
     for (size_t i = 0; i < txtime->n_alarms; i++) {
         const struct dls_tx_alarm *alarm = &txtime->alarms[i];
-        int64_t used_ms = (alarm->used_us + 500) / 1000;
+        char used_s[DLS_NUMBER_TEXT];
         write_alarm_start(display, alarm->time_us, "TX_TIME", alarm->gateway);
-        fprintf(display->alarm_out, " band=%s used=%" PRId64 ".%03" PRId64 "s limit=%" PRId64 "s\n",
-                dls_band_name(alarm->band), used_ms / 1000, used_ms % 1000,
+        fprintf(display->alarm_out, " band=%s used=%ss limit=%" PRId64 "s\n",
+                dls_band_name(alarm->band),
+                dls_text_decimal(used_s, (alarm->used_us + 500) / 1000, 3),
                 dls_band_limit_us(alarm->band) / 1000000);
     }
 }
@@ -287,7 +260,7 @@ static void show_packets(struct dls_display *display, int64_t time_us,
 {
     for (size_t i = 0; i < msg->n_packets; i++) {
         struct dls_lorawan_frame frame;
-        enum dls_packet_error error = check_packet(&msg->packets[i], &frame);
+        enum dls_packet_error error = dls_packet_frame(&msg->packets[i], &frame);
         display->packets++;
         if (error != DLS_PACKET_NO_ERROR) {
             display->bad_packets[error]++;

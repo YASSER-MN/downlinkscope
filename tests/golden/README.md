@@ -13,6 +13,7 @@ must write for each of them (`docs/spec/SPEC.md`, sections 8 and 10 to 13).
 | `link-*.pcap` | artificial: one exchange with other network headers (raw IP, the two Linux "cooked" headers, IPv6) |
 | `orders.pcap` | artificial: 49 cases of the linking (section 9). The device address ends with the number of the case, and `make_samples.py` describes each one |
 | `orders-r5.pcap`, `orders-r5.options` | artificial: the same with RX1 after 5 s and a lead time of 32.5 ms. The second file has the options for the program |
+| `rare.pcap` | artificial: 9 cases that a first version of the program treated wrongly: an answer with an error and a warning, a refusal with the word `NO_TX_ACK`, and a clock that goes back by 60 s (sections 9 and 10) |
 | `gateways.pcap` | artificial: 41 cases with three gateways that receive the same frames (section 13): the copies of a frame, the round trips, the answer through another gateway. Both sides of each limit |
 | `status.pcap` | artificial: nine gateways that report the number of packets that they transmitted (section 11) |
 | `alarms.pcap` | artificial: 13 cases of repeated frames and of join requests (section 12), each one with its own device or gateway |

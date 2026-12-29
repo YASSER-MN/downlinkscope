@@ -58,13 +58,11 @@ class Order:
     def answer_text(self) -> str:
         if self.answer is None:
             return "NO_TX_ACK"
-        result, warning = self.answer["result"], self.answer.get("warning", "")
-        code = warning or result
-        if code == "UNKNOWN":
-            code = csv_text(self.answer["text"])
-        if warning:
-            return "warn:" + code if self.is_accepted else csv_text(self.answer["text"]) if result == "UNKNOWN" else result
-        return "NONE" if self.is_accepted else code
+        code = self.answer.get("warning", "NONE") if self.is_accepted else self.answer["result"]
+        text = csv_text(self.answer["text"]) if code == "UNKNOWN" else code
+        if self.is_accepted:
+            return "NONE" if code == "NONE" else "warn:" + text
+        return r"\x4eO_TX_ACK" if text == "NO_TX_ACK" else text  # not the word of an order without an answer
 
 
 class Uplink:
@@ -102,10 +100,10 @@ class Uplink:
                 return window
         return "LOST" if self.order("RX1") or self.order("RX2") else "NO_ORDER"
 
-    def is_open(self, end_us: int, delay_us: int) -> bool:
+    def is_open(self, delay_us: int) -> bool:
         second = self.order("RX2")
         is_final = self.result in ("RX1", "RX2") or (second is not None and second.answer is not None)
-        return not is_final and end_us - self.line.time_us < delay_us + 1_000_000
+        return not is_final and self.line.later_us - self.line.time_us < delay_us + 1_000_000
 
 
 class Line(dict):
@@ -114,7 +112,7 @@ class Line(dict):
     def __init__(self, text: str) -> None:
         found = re.fullmatch(r" *(-?)(\d+)\.(\d{6}) (\S+) +(?:(\S+) > (\S+) )?(.*)", text)
         sign, whole, micro, self.name, self.source, self.destination, fields = found.groups()
-        self.time_us = (int(whole) * 1_000_000 + int(micro)) * (-1 if sign else 1)
+        self.time_us = self.later_us = (int(whole) * 1_000_000 + int(micro)) * (-1 if sign else 1)
         quoted = re.search(r' text="(.*)"$', fields)
         if quoted:
             fields = fields[:quoted.start()]
@@ -156,7 +154,8 @@ class Capture:
         self.pushes: list[Push] = []
         self.reports: dict[str, list[tuple[int, str]]] = collections.defaultdict(list)
         self.unused = collections.Counter()
-        self.end_us = lines[-1].time_us if lines else 0
+        for i in range(len(lines) - 1, 0, -1):  # the largest time from each line to the end: the clock can go back
+            lines[i - 1].later_us = max(lines[i - 1].time_us, lines[i].later_us)
         for line in lines:
             if line.name == "PUSH_DATA":
                 self.pushed(line)
@@ -283,7 +282,7 @@ def write_csv(capture: Capture, lead_time_us: int) -> None:
     for uplink in capture.uplinks:
         line, result = uplink.line, uplink.result
         cells = [seconds(line.time_us), line["gw"], line["addr"], line["fcnt"], int(uplink.is_confirmed), line["tmst"], line["freq"], line["datr"],
-                 line["size"], "COPY" if uplink.is_copy else result, int(not uplink.is_open(capture.end_us, capture.delay_us))]
+                 line["size"], "COPY" if uplink.is_copy else result, int(not uplink.is_open(capture.delay_us))]
         for window in ("RX1", "RX2"):
             order = uplink.order(window)
             cells += ["", "", ""] if order is None else [
@@ -295,7 +294,7 @@ def write_csv(capture: Capture, lead_time_us: int) -> None:
 
 def write_summary(capture: Capture, lead_time_us: int) -> None:
     confirmed = [uplink for uplink in capture.uplinks if uplink.is_confirmed and not uplink.is_copy]
-    final = [uplink for uplink in confirmed if not uplink.is_open(capture.end_us, capture.delay_us)]
+    final = [uplink for uplink in confirmed if not uplink.is_open(capture.delay_us)]
     print(f"Uplinks: {len(capture.uplinks)}, confirmed: {len(confirmed)}, open at the end: {len(confirmed) - len(final)}\n")
     print(f"Confirmed uplinks (R = {capture.delay_us // 1_000_000} s, m = {milliseconds(lead_time_us)} ms)")
     for name in CLASSES:
@@ -387,7 +386,7 @@ def write_delays(capture: Capture, lead_time_us: int) -> None:
     through = ", ".join(f"{gateway}: {answered[gateway]}" for gateway in gateways)
     print(f"Frames of several gateways: {len(several)}, answer through {through}")
     lost = [frame for frame in several
-            if kept_copy(frame).result == "LOST" and not kept_copy(frame).is_open(capture.end_us, capture.delay_us)]
+            if kept_copy(frame).result == "LOST" and not kept_copy(frame).is_open(capture.delay_us)]
     in_time = sum(is_in_time_elsewhere(capture, frame, lead_time_us) for frame in lost)
     print(f"LOST: {len(lost)}, in time through another gateway: {in_time}")
 

@@ -1,5 +1,5 @@
 /*
- * test_tmst.c - unit tests for the tmst counter arithmetic.
+ * test_tmst.c - unit tests for the tmst counter arithmetic, and for times.
  */
 #include "dls/tmst.h"
 #include "unity.h"
@@ -30,21 +30,21 @@ static void test_diff_limits(void)
     TEST_ASSERT_EQUAL_INT32(-1, dls_tmst_diff(0U, 1U));
 }
 
-static void test_add_wraps(void)
+static void test_larger(void)
 {
-    /* RX1 target 1 s after an uplink that ends 0.5 s before the wrap. */
-    TEST_ASSERT_EQUAL_UINT32(500000U, dls_tmst_add(UINT32_MAX - 499999U, 1000000));
-    TEST_ASSERT_EQUAL_UINT32(UINT32_MAX - 499999U, dls_tmst_add(500000U, -1000000));
-    TEST_ASSERT_EQUAL_UINT32(0x80000000U, dls_tmst_add(0U, INT32_MIN));
+    TEST_ASSERT_EQUAL_INT64(2, dls_larger(1, 2));
+    TEST_ASSERT_EQUAL_INT64(2, dls_larger(2, 1));
+    TEST_ASSERT_EQUAL_INT64(-1, dls_larger(INT64_MIN, -1));
 }
 
-static void test_add_then_diff_round_trip(void)
+/* The conversion of a negative number to 32 bits is defined in C: modulo 2^32. */
+static void test_diff_of_each_offset(void)
 {
     const uint32_t bases[] = {0U, 1U, 123456789U, 0x7FFFFFFFU, 0x80000000U, UINT32_MAX};
     const int32_t offsets[] = {0, 1, -1, 1000000, -2000000, INT32_MAX, INT32_MIN};
     for (size_t i = 0; i < sizeof bases / sizeof bases[0]; i++) {
         for (size_t j = 0; j < sizeof offsets / sizeof offsets[0]; j++) {
-            uint32_t later = dls_tmst_add(bases[i], offsets[j]);
+            uint32_t later = bases[i] + (uint32_t)offsets[j];
             TEST_ASSERT_EQUAL_INT32(offsets[j], dls_tmst_diff(later, bases[i]));
         }
     }
@@ -56,7 +56,7 @@ int main(void)
     RUN_TEST(test_diff_without_wrap);
     RUN_TEST(test_diff_across_wrap);
     RUN_TEST(test_diff_limits);
-    RUN_TEST(test_add_wraps);
-    RUN_TEST(test_add_then_diff_round_trip);
+    RUN_TEST(test_larger);
+    RUN_TEST(test_diff_of_each_offset);
     return UNITY_END();
 }

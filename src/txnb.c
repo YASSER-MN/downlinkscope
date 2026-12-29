@@ -57,12 +57,6 @@ static size_t add_gateways(const struct dls_linker *linker, const struct dls_mem
     return n_lines;
 }
 
-static int compare_gateways(const void *key, const void *item)
-{
-    const struct dls_transmitted *line = item;
-    return memcmp(key, line->gateway, sizeof line->gateway);
-}
-
 /*
  * The time when the gateway takes the order from its queue. The start of an order
  * without an uplink is not known: the time of its TX_ACK.
@@ -85,7 +79,7 @@ static void count_orders(const struct dls_linker *linker, struct dls_transmitted
             continue;
         }
         const struct dls_transmitted *line =
-            bsearch(order->answer_gateway, lines, n_lines, sizeof *lines, compare_gateways);
+            bsearch(order->answer_gateway, lines, n_lines, sizeof *lines, dls_compare_gateway);
         int64_t time_us = taken_us(linker, order);
         if (line != NULL && time_us > line->first_us && time_us <= line->last_us) {
             lines[line - lines].accepted++;

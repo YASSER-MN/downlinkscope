@@ -28,7 +28,7 @@ readonly program
 
 if [[ ${2:-} != inside ]]; then
     if unshare --map-root-user --net true 2>/dev/null; then
-        exec unshare --map-root-user --net "$0" "${program}" inside
+        exec env -u SUDO_UID -u SUDO_GID unshare --map-root-user --net "$0" "${program}" inside
     elif sudo -n unshare --net true 2>/dev/null; then
         exec sudo -n unshare --net "$0" "${program}" inside
     fi

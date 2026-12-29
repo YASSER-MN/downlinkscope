@@ -7,27 +7,18 @@
 #include "dls/report.h"
 
 #include "dls/delays.h"
+#include "dls/text.h"
 #include "dls/tmst.h"
 #include "dls/txnb.h"
 
 #include <ctype.h>
 #include <inttypes.h>
 #include <stdlib.h>
-
-#define NUMBER_TEXT 32
-
-/* Microseconds as seconds with 6 decimals, or as milliseconds with 3. */
-static const char *decimal(char *text, int64_t value_us, uint64_t unit, int decimals)
-{
-    uint64_t size = value_us < 0 ? 0 - (uint64_t)value_us : (uint64_t)value_us;
-    snprintf(text, NUMBER_TEXT, "%s%" PRIu64 ".%0*" PRIu64, value_us < 0 ? "-" : "", size / unit,
-             decimals, size % unit);
-    return text;
-}
+#include <string.h>
 
 static const char *milliseconds(char *text, int64_t value_us)
 {
-    return decimal(text, value_us, 1000, 3);
+    return dls_text_decimal(text, value_us, 3);
 }
 
 /* The order that counts for this window, or NULL. */
@@ -58,10 +49,14 @@ static void write_escaped(FILE *out, const char *text)
     }
 }
 
+#define NO_ANSWER "NO_TX_ACK"
+
 static void write_answer(FILE *out, const struct dls_order *order)
 {
     if (!order->answered) {
-        fputs("NO_TX_ACK", out);
+        fputs(NO_ANSWER, out);
+    } else if (strcmp(order->text, NO_ANSWER) == 0 && order->result != DLS_TX_ACCEPTED) {
+        fputs("\\x4eO_TX_ACK", out); /* a gateway really sent this text: it must look different */
     } else if (order->result != DLS_TX_ACCEPTED) {
         write_escaped(out, order->text);
     } else if (order->warning != DLS_TX_ACCEPTED) {
@@ -72,18 +67,11 @@ static void write_answer(FILE *out, const struct dls_order *order)
     }
 }
 
-static void write_gateway(FILE *out, const uint8_t *gateway)
-{
-    for (size_t i = 0; i < 8; i++) {
-        fprintf(out, "%02x", gateway[i]);
-    }
-}
-
 /* "arrival,margin,answer," */
 static void write_order(FILE *out, const struct dls_linker *linker, const struct dls_order *order)
 {
-    char arrival[NUMBER_TEXT];
-    char margin[NUMBER_TEXT];
+    char arrival[DLS_NUMBER_TEXT];
+    char margin[DLS_NUMBER_TEXT];
     if (order == NULL) {
         fputs(",,,", out);
         return;
@@ -98,11 +86,11 @@ static void write_order(FILE *out, const struct dls_linker *linker, const struct
 static void write_uplink(FILE *out, const struct dls_linker *linker,
                          const struct dls_uplink *uplink)
 {
-    char text[NUMBER_TEXT];
-    fprintf(out, "%s,", decimal(text, uplink->time_us - linker->first_us, DLS_US_PER_S, 6));
-    write_gateway(out, uplink->gateway);
+    char text[DLS_NUMBER_TEXT];
+    fprintf(out, "%s,", dls_text_decimal(text, uplink->time_us - linker->first_us, 6));
+    dls_text_gateway(out, uplink->gateway);
     fprintf(out, ",%08" PRIx32 ",%u,%d,%" PRIu32 ",%s,", uplink->dev_addr, uplink->f_cnt,
-            uplink->confirmed, uplink->tmst, decimal(text, uplink->freq_hz, 1000000, 6));
+            uplink->confirmed, uplink->tmst, dls_text_decimal(text, uplink->freq_hz, 6));
     if (uplink->modu == DLS_MODU_LORA) {
         fprintf(out, "SF%uBW%u", uplink->sf, uplink->bw_khz);
     } else {
@@ -131,7 +119,7 @@ static const char *const class_names[DLS_CLASS_COUNT] = {
 
 void dls_report_csv(const struct dls_linker *linker, FILE *out)
 {
-    char lead_time[NUMBER_TEXT];
+    char lead_time[DLS_NUMBER_TEXT];
     milliseconds(lead_time, linker->lead_time_us);
     fputs("time_s,gateway,dev_addr,f_cnt,confirmed,tmst,freq_mhz,datr,size,class,complete,"
           "rx1_arrival_ms,rx1_margin_ms,rx1_answer,rx2_arrival_ms,rx2_margin_ms,rx2_answer,"
@@ -157,14 +145,14 @@ static const char *rate(char *text, uint64_t count, uint64_t total)
         return "-";
     }
     uint64_t tenths = (2000 * count + total) / (2 * total);
-    snprintf(text, NUMBER_TEXT, "%" PRIu64 ".%" PRIu64, tenths / 10, tenths % 10);
+    snprintf(text, DLS_NUMBER_TEXT, "%" PRIu64 ".%" PRIu64, tenths / 10, tenths % 10);
     return text;
 }
 
 /* The lines count frames: a copy counts only in "Uplinks" and in its own line. */
 static void write_classes(FILE *out, const struct dls_linker *linker)
 {
-    char text[NUMBER_TEXT];
+    char text[DLS_NUMBER_TEXT];
     uint64_t counts[DLS_CLASS_COUNT] = {0};
     uint64_t confirmed = 0;
     uint64_t open = 0;
@@ -262,7 +250,7 @@ static void write_answers(FILE *out, const struct dls_linker *linker)
 static void write_spread(FILE *out, const struct dls_spread *spread)
 {
     for (size_t i = 0; i < DLS_SPREAD_VALUES; i++) {
-        char text[NUMBER_TEXT] = "-";
+        char text[DLS_NUMBER_TEXT] = "-";
         if (spread->count > 0) {
             milliseconds(text, spread->values_us[i]);
         }
@@ -313,13 +301,17 @@ static void write_sign(FILE *out, const struct dls_linker *linker)
             total);
 }
 
-static void write_not_used(FILE *out, const struct dls_linker *linker)
+static void write_busy(FILE *out, const struct dls_linker *linker)
 {
     uint64_t busy = 0;
     for (size_t i = 0; i < linker->n_orders; i++) {
         busy += linker->orders[i].radio_busy ? 1 : 0;
     }
     fprintf(out, "Accepted orders with a busy radio: %" PRIu64 "\n", busy);
+}
+
+static void write_not_used(FILE *out, const struct dls_linker *linker)
+{
     fprintf(out,
             "Not used: %" PRIu64 " packets with a bad CRC, %" PRIu64
             " packets that are not uplink data, %" PRIu64 " orders without an uplink, %" PRIu64
@@ -340,11 +332,11 @@ static void write_transmitted(FILE *out, const struct dls_transmitted *lines, si
             "txnb", "difference");
     for (size_t i = 0; i < count; i++) {
         const struct dls_transmitted *line = &lines[i];
-        char period[NUMBER_TEXT];
+        char period[DLS_NUMBER_TEXT];
         fputs("  ", out);
-        write_gateway(out, line->gateway);
+        dls_text_gateway(out, line->gateway);
         fprintf(out, "%11zu%13s%10" PRIu64 "%10" PRIu64 "%12" PRId64 "\n", line->reports,
-                decimal(period, line->last_us - line->first_us, DLS_US_PER_S, 6), line->accepted,
+                dls_text_decimal(period, line->last_us - line->first_us, 6), line->accepted,
                 line->txnb, (int64_t)line->accepted - (int64_t)line->txnb);
     }
 }
@@ -367,6 +359,7 @@ bool dls_report_summary(const struct dls_linker *linker, FILE *out)
     write_margins(out, linker, DLS_WINDOW_RX1, margins);
     write_margins(out, linker, DLS_WINDOW_RX2, margins);
     write_sign(out, linker);
+    write_busy(out, linker);
     write_not_used(out, linker);
     write_transmitted(out, transmitted, n_transmitted);
     free(margins);
@@ -383,11 +376,11 @@ void dls_report_alarms(const struct dls_alarms *alarms, const struct dls_txtime 
     fputs("Highest transmit time in one hour\n", out);
     for (size_t i = 0; i < DLS_BAND_COUNT; i++) {
         enum dls_band band = (enum dls_band)i;
-        char name[NUMBER_TEXT];
-        char used[NUMBER_TEXT];
+        char name[DLS_NUMBER_TEXT];
+        char used[DLS_NUMBER_TEXT];
         snprintf(name, sizeof name, "%s MHz", dls_band_name(band));
         int64_t used_ms = (txtime->highest_us[i] + 500) / 1000;
-        fprintf(out, "  %-16s%10s s of %3" PRId64 " s\n", name, decimal(used, used_ms, 1000, 3),
+        fprintf(out, "  %-16s%10s s of %3" PRId64 " s\n", name, dls_text_decimal(used, used_ms, 3),
                 dls_band_limit_us(band) / DLS_US_PER_S);
     }
 }
@@ -396,10 +389,10 @@ void dls_report_alarms(const struct dls_alarms *alarms, const struct dls_txtime 
 
 static void write_gateway_delays(FILE *out, const struct dls_gateway_delays *gateway)
 {
-    char rx1[NUMBER_TEXT];
-    char rx2[NUMBER_TEXT];
+    char rx1[DLS_NUMBER_TEXT];
+    char rx2[DLS_NUMBER_TEXT];
     fputs("Gateway ", out);
-    write_gateway(out, gateway->gateway);
+    dls_text_gateway(out, gateway->gateway);
     fprintf(out, ": %zu uplinks, %zu with a round trip, %zu with an order\n", gateway->uplinks,
             gateway->round_trip.count, gateway->with_order);
     fprintf(out, "  %-17s%11s%11s%11s%11s%11s\n", "", "min", "5 %", "50 %", "95 %", "max");
@@ -420,7 +413,7 @@ static void write_frames(FILE *out, const struct dls_delays *delays)
     fprintf(out, "Frames of several gateways: %zu, answer through ", delays->frames);
     for (size_t i = 0; i < delays->n_gateways; i++) {
         fputs(i > 0 ? ", " : "", out);
-        write_gateway(out, delays->gateways[i].gateway);
+        dls_text_gateway(out, delays->gateways[i].gateway);
         fprintf(out, ": %zu", delays->gateways[i].answers);
     }
     fprintf(out, "\nLOST: %zu, in time through another gateway: %zu\n", delays->lost,
