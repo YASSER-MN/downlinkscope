@@ -1,0 +1,4 @@
+delay_up_ms,delay_down_ms,runs,uplinks,rx1_NONE,rx1_TOO_LATE,rx1_TOO_EARLY,rx1_COLLISION_PACKET,rx1_OTHER,rx1_NO_TX_ACK,rx2_NONE,rx2_TOO_LATE,rx2_TOO_EARLY,rx2_COLLISION_PACKET,rx2_OTHER,rx2_NO_TX_ACK,radio_busy,no_order,rx1_margin_5_ms,rx1_margin_50_ms,rx1_margin_95_ms,rx2_margin_5_ms,rx2_margin_50_ms,rx2_margin_95_ms
+100,546,5,250,159,91,0,0,0,0,91,0,0,0,0,0,0,0,-1.218,0.500,2.017,351.494,353.114,353.594
+323,323,5,250,154,96,0,0,0,0,96,0,0,0,0,0,0,0,-1.044,0.476,1.920,352.229,353.117,353.595
+546,100,5,250,153,97,0,0,0,0,97,0,0,0,0,0,0,0,-0.780,0.515,2.208,352.220,353.204,353.618

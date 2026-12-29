@@ -1,0 +1,7 @@
+delay_ms,quantity,runs,uplinks,mean_pct,sd_pct,wilson_low_pct,wilson_high_pct,predicted_pct,predicted_low_pct,predicted_high_pct,runs_as_predicted
+100,first_RX1,2,40,100.0,0.0,91.2,100.0,100.0,100.0,100.0,2
+100,first_LOST,2,40,0.0,0.0,0.0,8.8,0.0,0.0,0.0,2
+100,repeated_NO_ORDER,2,40,100.0,0.0,91.2,100.0,100.0,100.0,100.0,2
+500,first_RX1,2,40,0.0,0.0,0.0,8.8,0.0,0.0,0.0,2
+500,first_LOST,2,40,100.0,0.0,91.2,100.0,100.0,100.0,100.0,2
+500,repeated_NO_ORDER,2,40,100.0,0.0,91.2,100.0,100.0,100.0,100.0,2

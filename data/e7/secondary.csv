@@ -1,0 +1,2 @@
+window,runs,uplinks,without_order,other_answers,need_ms,need_expected_ms,need_confirmed,accepted_from_ms,late_up_to_ms,limit_ms,limit_low_ms,limit_high_ms,repetitions_ms
+in_time,70,3500,0,0,42.73,42.70,1,42.75,42.70,823.09,823.04,823.13,823.15 823.08 823.07 823.08 823.05

@@ -1,0 +1,2 @@
+window,runs,uplinks,without_order,other_answers,need_ms,need_expected_ms,need_confirmed,accepted_from_ms,late_up_to_ms,limit_ms,limit_low_ms,limit_high_ms,repetitions_ms
+in_time,50,2500,0,0,42.62,42.70,1,42.61,42.71,822.94,822.87,823.00,822.89 822.87 822.96 822.97 822.99

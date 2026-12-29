@@ -29,3 +29,8 @@ e4,d2325-l0-R5-n8-r5-05,1,"complete, but the server was slower during this run (
 e4,d2330-l0-R5-n8-r5-05,1,"complete, but the server was slower during this run (docs/JOURNAL.md, 27 December)",2026-12-27T19:22:49Z,334.014,0,0,50,0
 e4,d350-l0-R5-n8-r5-01,1,stopped before its end,,,,,,
 e4,d850-l0-R5-n8-r5-05,1,"complete, but the server was slower during this run (docs/JOURNAL.md, 27 December)",2026-12-27T19:30:29Z,322.706,50,0,0,0
+e5,d322-l0-R1-n8-m32-05,1,"CalledProcessError: Command '['bench/bench.sh', 'up']' returned non-zero exit status 1.",,,,,,
+e8,d380-l0-R1-n50-s9-t300-02,1,"token case (F16): the token 5fbf for 00d1501e/11 and 00d15003/11; events: 3 differences, first: uplink with tmst 2495969733: class: event 'LOST', tool 'RX2'; rx2_answer: event 'TOO_EARLY', tool 'NONE'",,,,,,
+e8,d380-l0-R1-n50-s9-t300-02,2,"token case (F16): the token 7a5a for 00d15008/3 and 00d1501f/3; events: 3 differences, first: uplink with tmst 2646069066: class: event 'LOST', tool 'RX2'; rx2_answer: event 'TOO_EARLY', tool 'NONE'",,,,,,
+e11,d50-l0-R1-n8-g240-em1x8-02,1,"CalledProcessError: Command '['bench/bench.sh', 'up']' returned non-zero exit status 1.",,,,,,
+e21,d314-l0-R1-n8-02,1,"CalledProcessError: Command '['bench/bench.sh', 'up']' returned non-zero exit status 1.",,,,,,

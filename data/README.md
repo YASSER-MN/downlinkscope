@@ -12,9 +12,22 @@ measurement. `bench/README.md` explains the bench, and `docs/spec/SPEC.md` the e
 | `e0-tts/` | time `p` of the second server, The Things Stack: 6 runs of 55 uplinks at 0 and 100 ms. The source of the predictions of E17 and E19 | 27 December 2026 |
 | `e1/` | experiment E1, the delay from 0 to 1000 ms: 230 runs of 50 uplinks | 25 December 2026 |
 | `e2/` | experiment E2, losses of 0, 1, 5 and 10 % at 100 and 380 ms: 40 runs of 50 uplinks | 27 and 28 December 2026 |
+| `e3/` | experiment E3, 1, 10 and 50 devices at 100 and 380 ms: 30 runs of 300 s | 27 and 28 December 2026 |
 | `e4/` | experiment E4, `R` = 5 s: 170 runs of 50 uplinks. Its first 119 runs are the source of the second set of predictions | 26 to 28 December 2026 |
+| `e5/` | experiment E5, a gateway with `m` = 32.5 ms, near the limits: 115 runs | 29 December 2026 |
 | `e6/` | a short E1 on a second computer, a server of the university: 84 runs of 50 uplinks at 28 delays (specification, section 18) | 27 December 2026 |
+| `e7/` | experiment E7, only RX2, 0 to 1000 ms: 125 runs | 28 December 2026 |
+| `e8/` | experiment E8, 10 and 50 devices with RX2 at SF9 or without RX2: 30 runs of 300 s | 28 December 2026 |
+| `e9/` | experiment E9, `R` = 5 s in the devices only: 100 runs | 29 December 2026 |
+| `e10/` | experiment E10, `deduplication_delay` of 50 ms: 115 runs | 28 and 29 December 2026 |
+| `e11/` | experiment E11, two gateways: 85 runs | 28 December 2026 |
+| `e12/` | experiment E12, two different delays in the two directions: 15 runs | 29 December 2026 |
+| `e13/` | experiment E13, the Gateway Bridge on the gateway: 80 runs | 28 December 2026 |
+| `e14/` | experiment E14, a random delay: 20 runs | 29 December 2026 |
+| `e15/` | experiment E15, a gateway that hears nothing while it transmits: 40 runs of 300 s | 28 December 2026 |
+| `e16/` | experiment E16, each frame comes two times: 4 runs of 20 frames | 27 December 2026 |
 | `e20/` | experiment E20, E1 again near its two limits, with the faster server of the laptop: 80 runs | 28 December 2026 |
+| `e21/` | experiment E21, the same list on the second computer: the reference for E5, E7, E9, E10 and E13. 80 runs | 28 December 2026 |
 | `p-315/` | the second set of predictions, for a faster server: `p` = 315.4 ms (specification, section 19) | calculated |
 | `p-311/` | the third set of predictions, for the second computer: `p` = 310.8 ms (specification, section 20) | calculated |
 | `validation/` | the tool against the log of the gateway and the events of ChirpStack: 7 runs of 200 uplinks, with the captures | 25 December 2026 |

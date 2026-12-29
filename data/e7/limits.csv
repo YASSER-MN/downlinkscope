@@ -1,0 +1,2 @@
+window,limit_ms,limit_low_ms,limit_high_ms,difference_ms,predicted_ms,predicted_low_ms,predicted_high_ms,as_predicted,p_ms,equation_ms,equation_difference_ms,equation_confirmed
+in_time,823.0,823.0,823.0,-0.2,823.2,820.7,825.7,1,311.0,823.1,-0.1,1

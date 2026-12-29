@@ -1,0 +1,3 @@
+window,runs,uplinks,without_order,other_answers,need_ms,need_expected_ms,need_confirmed,accepted_from_ms,late_up_to_ms,limit_ms,limit_low_ms,limit_high_ms,repetitions_ms
+RX1,50,2500,0,0,42.65,42.70,1,42.68,42.62,323.14,323.08,323.20,323.19 323.20 323.11 323.10 323.12
+in_time,35,1750,0,0,42.65,42.70,1,42.70,42.60,411.45,411.43,411.48,411.48 411.46 411.43 411.44 411.46
