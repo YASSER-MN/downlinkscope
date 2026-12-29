@@ -682,6 +682,7 @@ def synthetic_runs(name):
     published_rows = {row["delay_ms"]: row for row in validate.read_csv(prediction_file(name))} \
         if name in ("e1", "e4", "e7", "e9", "e10", "e20", "e21") else {}  # fmt: skip
     load = validate.read_csv(ROOT / "data/prediction-load.csv")
+    losses = {(int(row["delay_ms"]), int(row["loss_pct"])): row for row in validate.read_csv(ROOT / "data/prediction-e22.csv")}
     for run in plan.plan(plan.CAMPAIGNS[name]):
         uplinks = run["uplinks"]
         if published_rows:
@@ -691,6 +692,10 @@ def synthetic_runs(name):
         elif name == "e2":
             arrive = 1 - run["loss_pct"] / 100
             rx1, rx2 = (arrive**2, 0) if run["delay_ms"] == 100 else (0, arrive**4)
+            sent = rx1 + rx2
+        elif name == "e22":
+            row = losses[run["delay_ms"], run["loss_pct"]]
+            rx1, rx2 = float(row["rx1_pct"]) / 100, float(row["rx2_pct"]) / 100
             sent = rx1 + rx2
         else:
             columns = ("rx_window", "rx2_sf", "devices", "delay_ms")
@@ -708,7 +713,7 @@ class Figures(unittest.TestCase):
     """From runs that have the predicted rates, with the real program of the analysis."""
 
     WITHOUT_DATA = ["causes", "gateways", "servers", "rhythm", "rule"]  # causes.csv of e1, the experiments e11 and e17, the raw files of e1, rule.csv
-    NEEDS = {"delay": ("e1", "e7"), "limits": ("e1", "e7", "e4"), "loss": ("e2",), "load": ("e3", "e8"),
+    NEEDS = {"delay": ("e1", "e7"), "limits": ("e1", "e7", "e4"), "loss": ("e2", "e22"), "load": ("e3", "e8"),
              "settings": ("e1", "e9", "e10", "e7", "e4")}  # fmt: skip
 
     def setUp(self):
@@ -772,7 +777,7 @@ class Figures(unittest.TestCase):
 
     def test_missing_campaigns(self):
         """Without a name, a figure without its data is only a message. With its name, it is an error."""
-        self.add("e2")
+        self.add("e2", "e22")
         result = self.draw("all")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(sorted(path.name for path in (self.folder / "all").iterdir()), ["loss.pdf", "loss.svg"])
