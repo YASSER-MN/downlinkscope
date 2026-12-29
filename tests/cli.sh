@@ -20,6 +20,12 @@ work="$(mktemp -d)"
 trap 'rm -rf "${work:?}"' EXIT
 count=0
 
+# The CI starts the capture part with sudo, and with the two variables of sudo the program gives up the rights
+# of root. Ubuntu does not permit to trace such a process, and the leak check of the sanitizer needs this. So
+# the program runs without the two variables, and one test has them: that of these rights.
+readonly sudo_user="${SUDO_UID:-0}" sudo_group="${SUDO_GID:-0}"
+unset SUDO_UID SUDO_GID
+
 die() {
     echo "cli: FAIL: $*" >&2
     exit 1
@@ -186,14 +192,20 @@ live_tests() {
 
     # With sudo, the program gives up the rights of root before it reads a packet. In a namespace of
     # a normal user this is not possible: then it stops, and it does not continue as root.
-    if [[ ${SUDO_UID:-0} -ne 0 ]]; then
-        start -v >"${work}/out"
-        [[ $(grep -c "^[UG]id:[[:space:]]\(${SUDO_UID}\|${SUDO_GID}\)[[:space:]]" "/proc/${pid}/status") -eq 2 ]] || die "sudo: $(grep "id:" "/proc/${pid}/status")"
+    if [[ ${sudo_user} -ne 0 ]]; then
+        SUDO_UID="${sudo_user}" SUDO_GID="${sudo_group}" ASAN_OPTIONS=detect_leaks=0 \
+            start -v -w "${work}/rights.pcap" -o "${work}/rights.csv" >"${work}/out"
+        [[ $(grep -c "^[UG]id:[[:space:]]\(${sudo_user}\|${sudo_group}\)[[:space:]]" "/proc/${pid}/status") -eq 2 ]] || die "sudo: $(grep "id:" "/proc/${pid}/status")"
         grep -q "^CapEff:[[:space:]]0*$" "/proc/${pid}/status" || die "sudo: $(grep Cap "/proc/${pid}/status")"
         replay
         kill -s INT "${pid}"
         finish 0 "without the rights of root"
         [[ $(wc -l <"${work}/out") -eq 66 ]] || die "without the rights of root: $(wc -l <"${work}/out") lines"
+        # The two files were opened before this step, so they are complete too.
+        mv "${work}/out" "${work}/rights.txt"
+        run 0 -r "${work}/rights.pcap" -v -o "${work}/file.csv"
+        cmp "${work}/rights.txt" "${work}/out" || die "without the rights of root: the file of -w gives another output"
+        cmp "${work}/rights.csv" "${work}/file.csv" || die "without the rights of root: the file of -o is different"
     else
         SUDO_UID=1234 SUDO_GID=1234 refuse 1 "cannot give up the rights of root" -i lo
         SUDO_UID=x SUDO_GID=1234 refuse 1 "absent0" -i absent0 # not a number: nothing changes
@@ -682,7 +694,7 @@ fi
 echo "cli: ${count} calls: PASS"
 
 if unshare --map-root-user --net true 2>/dev/null; then
-    env -u SUDO_UID -u SUDO_GID unshare --map-root-user --net bash "$0" "${program}" inside
+    unshare --map-root-user --net bash "$0" "${program}" inside
 elif sudo -n unshare --net true 2>/dev/null; then
     sudo -n unshare --net bash "$0" "${program}" inside
 else

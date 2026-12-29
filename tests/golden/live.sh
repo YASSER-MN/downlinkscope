@@ -26,9 +26,13 @@ readonly here
 program="$(realpath "${1:?usage: live.sh PROGRAM}")"
 readonly program
 
+# With the variables of sudo, the program gives up the rights of root. Ubuntu does not permit to trace such a process,
+# and the leak check of the sanitizer needs this. tests/cli.sh tests these rights.
+unset SUDO_UID SUDO_GID
+
 if [[ ${2:-} != inside ]]; then
     if unshare --map-root-user --net true 2>/dev/null; then
-        exec env -u SUDO_UID -u SUDO_GID unshare --map-root-user --net "$0" "${program}" inside
+        exec unshare --map-root-user --net "$0" "${program}" inside
     elif sudo -n unshare --net true 2>/dev/null; then
         exec sudo -n unshare --net "$0" "${program}" inside
     fi

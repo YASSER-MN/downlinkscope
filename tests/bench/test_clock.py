@@ -52,7 +52,7 @@ class Program(unittest.TestCase):
                 time.sleep(1)
                 program.send_signal(signal.SIGTERM)
                 self.assertEqual(program.wait(timeout=10), 0)
-            times, speeds = ([*csv.DictReader(path.open(encoding="ascii"))] for path in files)
+            times, speeds = ([*csv.DictReader(path.read_text(encoding="ascii").splitlines())] for path in files)
             self.assertGreaterEqual(len(times), 3)
             self.assertEqual(len(times), len(speeds))
             self.assertEqual(list(times[0]), ["time", "step_s", "speed_ppm"])

@@ -1116,3 +1116,12 @@ With the bridge on the gateway, the order for RX2 comes 2.000 ms later (E13). So
 
 **The model with the times of each campaign.** With `p`, `e`, `k` and `p2` of the campaign itself, the model is in the measured interval for each of the 15 limits, and the
 largest difference is 1.2 ms (E4). For the second computer in E6, it gives 323.2 and 411.5 ms, and the measurement 322.5 and 412.5 ms.
+
+## 2026-12-30: a red CI, and its cause
+
+The CI of the commit `b782fea` stopped in the step "Unit tests with sanitizers". The error is in the test, not in the program. In the CI, the live captures
+of the tests run with `sudo`, and since this version the program then gives up the rights of root. On Ubuntu (`fs.suid_dumpable` = 2), no program can trace a process
+after this step. The leak check of the sanitizer needs to trace it, so it stopped with an error. On Debian, and for a normal user, the same tests pass.
+
+Now the tests start the program without the two variables of `sudo`. One test has them, without the leak check: it looks at the rights of the process,
+and it compares the two files that the program opened before this step.
