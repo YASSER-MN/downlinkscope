@@ -1038,3 +1038,22 @@ This analysis is new. It was written after the measurements, so it has no publis
   Over the 750 messages of the three settings, the delays are 1.2 ms longer (standard error: 2.1 ms). The two other settings are in their ranges. No run was repeated, and the
   prediction did not change.
 - A random delay makes the limits soft: at 300 ms, 18.0 % of the answers use RX2, and at 400 ms, 28.8 % are lost. With a constant delay on the same computer, the two rates are 0 (E6: 150 of 150 in RX1 at 300 ms, 150 of 150 in RX2 at 400 ms).
+
+## 2026-12-29: the bridge on the gateway, and a link that loses packets (E22)
+
+E13 shows that the bridge on the gateway doubles the limit for the delay, so it is the first recommendation of this project. But E13 has no losses, and
+the question of the project has two parts: the delay and the losses. With this place of the bridge, the link carries TCP. Section 14 of the specification
+already says that TCP can wait. Nobody measured how long.
+
+**Prediction.** `bench/tcp_link.py` gives two network namespaces a link with a constant delay and independent losses, and lets the TCP of Linux work on it. The
+messages are those of a run: an uplink, the order after the time `p`, the report of the bridge. 200 runs of 50 uplinks for each setting:
+
+- At 100 ms, TCP repairs nearly all: 1.1 % of the answers are lost with 10 % of losses in each direction, and 19.0 % with the bridge near the server.
+- At 380 ms, one repair is already too late: 23.5 % with 10 % of losses, and 34.4 % with the bridge near the server.
+- At 600 ms, 4.1, 22.2 and 42.4 % for 1, 5 and 10 % of losses. With the bridge near the server, all are lost.
+
+With 600 ms and 10 %, the connection of the bridge needs more than 11 s in 1 of 100 cases. The campaign then repeats the run. In 2400 trials of `tcp_link.py`, the
+subscription was always ready before the first uplink.
+
+**Changes in the bench.** `run.sh` waits 15 s more before the first uplink of such a run, and 10 s more after the last one. The other runs do not change. `analyse.py`
+compares the five runs of a setting together with the range of the prediction, as for E14.

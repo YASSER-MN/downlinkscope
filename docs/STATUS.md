@@ -29,8 +29,9 @@ Last update: 29 December 2026.
 | Cause of the change of `p` | found: the laptop has two speeds. It is slow at rest, and fast when another program keeps it awake | `data/e1/rhythm.csv`, `docs/JOURNAL.md`, entry 2026-12-27. It is not known which program did it. The second computer has one speed only |
 | Lists of the campaigns, and the settings of the server as parameters of a run | done, run on the laptop | `bench/campaigns/`, `bench/settings.py`: one short run for each setting, and a run with a wrong setting is refused |
 | Experiments E1 to E21 | done | `data/NAME/` for each one, `data/README.md`, and `docs/JOURNAL.md` for the results: 1,640 runs, 118,815 uplinks. Their predictions were published before their first run |
+| Experiment E22: the bridge on the gateway, and a link that loses packets | the prediction is published, the measurement is the next step | section 21 of the specification, `data/prediction-e22.csv` |
 | Limits of the delay against the equation (`data/*/limits.csv`) | done: 15 limits, each one confirmed | the largest difference is 1.8 ms, 2.5 ms are permitted. One published prediction of a limit was wrong, E4: the server became faster |
-| Predictions, three sets, and the program of the analysis | done, each one published before the runs that it is for | `docs/spec/SPEC.md`, sections 7 and 14 to 20, `data/prediction-*.csv`, `data/p-315/`, `data/p-311/`. `make predictions` makes the files again |
+| Predictions, three sets, and the program of the analysis | done, each one published before the runs that it is for | `docs/spec/SPEC.md`, sections 7 and 14 to 21, `data/prediction-*.csv`, `data/p-315/`, `data/p-311/`. `make predictions` makes the files again, but not the one of E22 |
 | Second computer, a server of the university (E6) | done: all the tables again from the stored data, equal byte for byte, then 84 runs | `data/e6/`, `docs/JOURNAL.md`: limits 322.5 ms (equation 322.6) and 412.5 ms (equation 410.7) |
 | Second server (The Things Stack, E17 and E19) and the emulator of another team (ELoRa, E18) | done | `data/e0-tts/`, `data/e17/`, `data/e18/`, `data/e19/`, and the rule of this server from the traffic alone, `data/rule.csv` |
 | Refused attempts of the campaigns | 35 attempts, each one with its reason | `data/refused.csv` |
@@ -48,7 +49,7 @@ J2: `downlinkscope` measures the margin and the class of each uplink.
 | 3. A stop signal loses no packet | `make test`, line `live:`. On the bench: `data/live/d306-l0.live.last.txt` |
 | 4. The classes are equal to the log of the simulated gateway for 4 delays, with 200 uplinks or more for each one (V1) | `data/validation/validation.csv`: 5 delays without loss, 200 uplinks each, 0 differences. The original queue of Semtech decides. `bench/run.sh compare data/validation` repeats it without a bench |
 
-All the experiments are finished. Next: a measurement with a real gateway (phase 2 of the proposal, an option).
+Next: the 45 runs of E22. After that, only a measurement with a real gateway is left (phase 2 of the proposal, an option).
 
 The requirements are in `docs/spec/SPEC.md`.
 

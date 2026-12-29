@@ -1303,3 +1303,59 @@ From 0 to 300 ms: 100.0 % in RX1. From 400 to 814 ms: 100.0 % in RX2. At 823 ms:
 - The lists of E5, E7, E9, E10 and E13 do not change: they contain the limits of this section. Only the list of E12 changes.
 - E3, E8 and E16 keep the predictions of the sections 7 and 14: their delays are not near a limit, for all the three values of `p`. So
   they can start on the second computer before this section is published.
+
+## 21. Prediction of E22, published before its first run
+
+Written on 29 December 2026, and published on GitHub before the first run of E22. This section does not change after that.
+
+With the bridge on the gateway, the limit for the delay is 823 ms and not 411 ms (E13). But the link of E13 loses no packet, and in E2, which
+has losses, the bridge is near the server. E22 measures the two together:
+
+| Quantity | Value |
+|---|---|
+| Place of the bridge | on the gateway, as in E13 |
+| Delay `d` | 100 and 380 ms, as in E2, and 600 ms, which is possible only with the bridge at this place |
+| Loss `q` | 1, 5 and 10 % in each direction |
+| The other settings | those of E2: 5 runs of 50 uplinks for each setting, one uplink each 2.2 s, on the laptop |
+
+### What is different
+
+With the bridge near the server, the link carries UDP. Nobody sends a lost datagram again. With the bridge on the gateway, the link
+carries its connection to the broker: MQTT over TCP. The sender of a lost segment gets no acknowledgement, and it sends the segment again after
+its retransmission time. Linux calculates this time from the round trips, and it is at least the round trip and 200 ms. So a repair
+costs `2 d + 200 ms` or more:
+
+- One repair is in time for RX1 if `4 d + p + 200 ms + m < R`. With the `p` of E20 (314 ms), this is a delay below about 110 ms.
+- It is in time for RX2 if `4 d + p + 200 ms + m < R + 1 s`: a delay below about 360 ms.
+- Above this delay, each lost segment is a lost answer. An answer needs two segments, the uplink and the order, so the loss is `1 - (1 - q)^2` or more.
+  It is more, because TCP gives the data in their order: the segments that follow wait for the repair of the one that is lost.
+
+### The numbers
+
+These rules explain the result, but they do not give its numbers: the retransmission time changes with each round trip, and the reports of the
+bridge use the same connection. So the table does not come from an equation. `bench/tcp_link.py` measures it with the TCP of Linux on another
+computer, without the bench: it imitates the link between two network namespaces, and each connection has the messages of one run. Each
+line has 200 runs of 50 uplinks, with the times `p`, `k` and `p2` of E20. In parentheses, the range that contains the result of five runs in 95 %
+of the cases (`data/prediction-e22.csv`). The last column is the prediction with the bridge near the server (section 7).
+
+| Delay `d` | Loss `q` | RX1 | RX2 | LOST | Lost with the bridge near the server |
+|---|---|---|---|---|---|
+| 100 ms | 1 % | 99.7 % (99.2 to 100) | 0.2 % (0 to 0.8) | 0.0 % | 2.0 % |
+| 100 ms | 5 % | 95.3 % (92 to 98) | 4.6 % (2 to 8) | 0.1 % (0 to 0.4) | 9.8 % |
+| 100 ms | 10 % | 86.8 % (82 to 91) | 12.1 % (8 to 17) | 1.1 % (0 to 4) | 19.0 % |
+| 380 ms | 1 % | 0.0 % | 98.0 % (96 to 99.6) | 2.0 % (0.4 to 4) | 3.9 % |
+| 380 ms | 5 % | 0.0 % | 89.5 % (85 to 93) | 10.5 % (7 to 15) | 18.5 % |
+| 380 ms | 10 % | 0.0 % | 76.5 % (70 to 82) | 23.5 % (18 to 30) | 34.4 % |
+| 600 ms | 1 % | 0.0 % | 95.9 % (93 to 99) | 4.1 % (1 to 7) | 100.0 % |
+| 600 ms | 5 % | 0.0 % | 77.8 % (70 to 85) | 22.2 % (15 to 30) | 100.0 % |
+| 600 ms | 10 % | 0.0 % | 57.6 % (48 to 67) | 42.4 % (33 to 52) | 100.0 % |
+
+So with losses the bridge on the gateway is better at each of these settings, but it does not repair everything. At 100 ms, TCP has the
+time for one or two repairs. At 600 ms, it has no time for one, and a link that loses 10 % of its packets loses 42.4 % of the answers.
+
+What shows that the explanation is wrong: at 100 ms, a loss as with the bridge near the server.
+
+### Rules of the comparison
+
+As for E14: the five runs of a setting together, against the range. `LOST` also contains an uplink without an order, because an order that comes after the
+end of the run is not in the capture. `campaign.py` refuses to start E22 while this section has no date.
