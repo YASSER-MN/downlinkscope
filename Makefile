@@ -131,6 +131,7 @@ test: $(TEST_BIN) $(TARGET) $(GATEWAY_LIB)
 	python3 tests/bench/test_elora.py
 	python3 tests/bench/test_rule.py
 	python3 tests/bench/test_tcp_link.py
+	python3 tests/bench/test_clock.py
 	DLS_PROGRAM=$(TARGET) python3 tests/bench/test_recheck.py
 	bash tests/cli.sh $(TARGET)
 	tests/golden/check.sh $(TARGET)
@@ -143,7 +144,8 @@ asan:
 
 # The same tests with the counters of gcov, then a table: lines and branches of each file, and
 # the lines that no test reaches. Start from zero: the counters of two runs are added. Needs gcc.
-coverage:
+# Some tests of the bench use the normal program too, so it comes first.
+coverage: $(TARGET)
 	rm -rf build/coverage
 	$(MAKE) test BUILD=build/coverage OPT="-O0 -g --coverage" LDFLAGS="--coverage" HARDEN=""
 	python3 -B tests/coverage.py build/coverage/obj
