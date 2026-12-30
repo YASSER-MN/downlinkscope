@@ -37,7 +37,7 @@ The predictions of section 7 contain them.
 | Symbol | Meaning |
 |---|---|
 | `e` | round trip that `ping` measures, minus `2d` |
-| `k` | time from the arrival of an order at the interface to the decision of the gateway |
+| `k` | two small times of the gateway: from the value `tmst` of an uplink to the departure of its datagram, and from the arrival of an order at the interface to the decision |
 | `p2` | time of the bridge between the refusal and the order for RX2 |
 
 - RX1: `2d + e + p + k + m < R`
@@ -134,7 +134,7 @@ number in this column cannot be removed.
 | T10 | Decode the fields of the LoRaWAN frame that are not encrypted: message type, `DevAddr`, ACK bit, `FCnt`. Nothing is decrypted | 4.2, module 3; 4.5 | unit: known frame; comparison with another decoder |
 | T11 | Display each decoded packet, one line for each packet (`-v`, section 8) | 6.1, part 3 | golden text |
 | T12 | Display the indicators of a run (`-s`, section 11): rates of the four classes, number of orders for each `TX_ACK` code of the protocol, distribution of the margin | table 6, table 3 | golden text |
-| T13 | Stay passive: the program contains no function that sends a packet | 4.1 | check in `make lint` |
+| T13 | Stay passive: the program contains no function that sends a packet | 4.1 | check in `make lint`; live test: 0 frames leave the interface |
 | T14 | Write the packets of a live capture to a file (`-w FILE`, only with `-i`). This file gives the same result with `-r` (D7) | | live test |
 | T15 | Put the copies of a frame together that several gateways received (section 13). One copy has the class of the frame, the others have the class `COPY` | | unit, random traffic with the truth |
 | T16 | Display the round trip of the link and the time of the server for each gateway (`-d`, section 13), and the lost frames that are in time through another gateway | | unit, random traffic with a second implementation |
@@ -200,7 +200,7 @@ It is now the requirement T17, and section 12 defines it.
 | D6 | After a stop signal, the program waits for the current block of the kernel, then reads the packets that were captured before the signal | the kernel gives the packets in blocks, up to 100 ms later. Test with a stop directly after the last packet: 0 of 44 packets read without this step, 44 of 44 with it. A later packet ends the program: else, it never stops while the traffic is faster than the output |
 | D7 | The live mode can write the packets that it receives, and `-r` reads this file | two programs that capture the same traffic have time stamps that differ by 1 us, so only this file can give an equal result |
 | D8 | A second implementation in Python (`tests/golden/reader.py`, `linker.py`) gives the expected texts of the reference captures | two programs from one specification, without common code: a common error is improbable |
-| D9 | An answer closes the older orders without an answer | the gateway answers in the order of arrival. Unit tests have the difficult cases (two orders with one token, a lost answer). In 150 random captures whose truth is known (`tests/golden/compare_links.py build/downlinkscope 150`), 0 of 79,800 uplinks get a wrong class |
+| D9 | An answer closes the older orders without an answer | the gateway answers in the order of arrival. Unit tests have the difficult cases (two orders with one token, a lost answer). In 150 random captures whose truth is known (`tests/golden/compare_links.py build/downlinkscope 150`), 0 of 79,800 uplinks get a wrong class. This traffic does not contain the one case where the rule fails: section 9, "Answers", limit |
 | D10 | An uplink whose window is not over at the end of the capture does not count in the rates | its class can still change. A rate with such uplinks depends on the moment of the stop |
 
 ## 7. Predictions, published before the measurements
@@ -385,6 +385,16 @@ The errors of a message are the names in `include/dls/semtech.h`. The bytes afte
 header of a `PUSH_ACK`, a `PULL_DATA` or a `PULL_ACK` have no meaning, and the program
 ignores them.
 
+A malformed datagram is refused as a whole. So one `rxpk` that the program does not know, for example
+with the modulation `LR-FHSS`, hides the other uplinks of the same `PUSH_DATA`, and their orders then count as
+orders without an uplink. The number of malformed datagrams of the last line shows it.
+
+The JSON text follows RFC 8259. The program also accepts what hides nothing: a text that is not UTF-8 (a gateway
+can send one in the field `desc` of its status), a TAB, a CR or an LF in a text, a byte order mark at the start, and
+the numbers `01`, `1.` and `-.5`. It refuses, with `BAD_JSON`: the other control bytes, the escape `\u0000`, one half
+of a character that needs two `\u`, and more than 16 levels. If a name comes two times in one object, the first
+one counts.
+
 The filter of the capture is `udp port 1700`. So the later parts of an IPv4 datagram,
 all the parts of an IPv6 datagram, and in a file the frames with a VLAN tag (802.1Q) do not
 come to the program, and it does not count them.
@@ -401,10 +411,15 @@ header files: `19 malformed (FRAGMENT 1, SHORT 2)`. The errors of a packet are
 of a malformed datagram do not count. With `-i`, `; 0 dropped by the kernel`
 follows.
 
+If the kernel dropped packets, and if the program gives classes or indicators (each option but `-v` and `-w`), one
+more line comes before the last one, because a lost order gives a wrong class:
+
+    downlinkscope: 12 packets are missing: some classes can be wrong
+
 | Exit code | Meaning |
 |---|---|
 | 0 | end of the file, or a stop signal after the start of a live capture |
-| 1 | the source or the output failed, a stop signal came before the end of a file, or a list is full (section 9). The packets before it are in the output, and one line of the standard error output gives the reason |
+| 1 | the source or the output failed, a stop signal came before the end of a file, a list is full (section 9), or there is no memory. The packets before it are in the output, and one line of the standard error output gives the reason |
 | 2 | wrong options |
 
 The stop signals are `SIGINT`, `SIGTERM` and `SIGHUP`, which comes at the end of a terminal. If the
@@ -421,9 +436,10 @@ of the two are mixed.
 Only the opening of a live capture needs the right `CAP_NET_RAW`:
 
 - After `setcap`, a normal user has this right. The program gives it up, with `capset`.
-- With `sudo`, the program takes the user and the group of `SUDO_UID` and `SUDO_GID`. If this is not
-  possible, or if one of them is not a number of a user, it stops. The files of `-o` and `-w` then belong to
-  this user, and it can write them only where this user can.
+- With `sudo`, the program takes the user and the group of `SUDO_UID` and `SUDO_GID`, and the other groups of
+  this user. If this is not possible, or if one of the two is not a number of a user, it stops. The files of `-o`
+  and `-w` then belong to this user, and it can write them only where this user can.
+- If its file is set-user-ID root, the program takes the user and the group of the person who started it.
 - In a shell of root, without `SUDO_UID`, it stays root.
 
 ## 9. Linking and classes
@@ -467,6 +483,12 @@ in the other direction, and was captured 10 s before at the most. The orders
 between the same two addresses that are older than this one and have no answer
 are then closed: they never get one.
 
+Limit. If an order gets no answer (F11, or a lost datagram), and a newer order of the same gateway has the same
+token less than 10 s later, the answer of the newer order goes to the older one. The two classes can then be
+wrong. A token is a random number of 16 bits, so each newer order in these 10 s has a probability of 1/65,536. The
+random traffic of the tests does not contain this case. If the network doubles a `TX_ACK`, the second one has
+no order any more: it counts in "0 TX_ACK without an order" of section 11.
+
 ### Values of an order
 
 | Value | Calculation |
@@ -494,6 +516,10 @@ order for RX2 (the one that counts) was not refused. Its class can still change,
 the indicators do not count it. If the clock of the capture goes back, the last datagram
 does not have the largest time: so each later datagram counts, and not only the last one.
 
+After this time, only one change is still possible: `NO_ORDER` becomes `LOST` if a very late order comes. This needs a
+delay `d` above `(R + 1 s - p) / 2`, 845 ms for `R` = 1 s on the bench, and a capture that ends less than
+`2d + p` after the uplink. The device gets no answer in the two cases.
+
 ### A wrong value of `R`
 
 If `-R` is not the value of the network, the orders belong to no uplink or to the wrong window. So the
@@ -510,18 +536,27 @@ program looks for two signs, and writes the first one that it finds on the stand
 
        downlinkscope: 50 orders come 5 s after an uplink of their device, and R is 1 s: check -R
 
+The program uses one value of `R` for all the devices. In LoRaWAN, each device can have its own RX1 delay. If some
+devices of the network have another value, their answers get the wrong class, and there is no line if the orders
+of the other devices are correct. So start the program one time for each value, and use only the devices with this
+value in its CSV file.
+
 ### Longest capture
 
-The linking keeps each uplink, each order, each `PUSH_DATA` and each report of a gateway until the end: about
-0.3 kilobytes for each uplink with its order. Each of these four lists has 2,097,152 elements at the most. If one
-of them is full, the results end there, and the exit code is 1. The lines of `-v` and the first two alarms of `-a`
+The linking keeps each uplink, each order, each `PUSH_DATA` and each report of a gateway until the end. This is
+0.3 kilobytes for each uplink with its order. The lists have free places, and the calculation of the results needs
+more: measured, 97 megabytes in total for 139,000 uplinks with their orders (0.7 kilobytes for each one). Each of
+these four lists has 2,097,152 elements at the most. If one of them is full, the results end there, and the exit code
+is 1. The lines of `-v` and the first two alarms of `-a`
 go on, because they do not need the lists: who sends many messages must not stop the alarms. All the lists together
 need 0.7 gigabytes at the most, also if a hostile sender invents uplinks. With the calculation of the results, the
 program needed 0.81 gigabytes for an artificial capture that fills the four lists (8.4 million datagrams).
 
 The time has no such limit. An order without an uplink makes the program look at each uplink of the last 35.8
 minutes: with 100,000 uplinks, this needs about 0.4 ms. So a hostile sender of many uplinks and many orders can make
-a live capture lose packets, and the last line then has their number.
+a live capture lose packets, and the last line then has their number. After the last packet, the program sorts the
+uplinks to find the copies of a frame (section 13), so many uplinks at the same time are not a problem: it needed
+32 s in total for the artificial capture above, with one time for all the uplinks.
 
 ### Busy radio (T9)
 
@@ -540,7 +575,9 @@ this interval, the two can decide differently, and each one is correct with its 
 frame. The validation counts such an order as `boundary` and not as a difference.
 
 Limit. An order without an uplink (a join accept, an immediate order, an order with a GPS time) is not
-in this calculation, because its start is not known. So the radio can be busy more often.
+in this calculation. The start of an immediate order and of an order with a GPS time is not known. The start of a join
+accept could be calculated from its join request, but the program does not do it. So the radio can be busy more
+often.
 
 The time on air is the calculation of the gateway (`loragw_aux.c`), in whole
 microseconds:
@@ -770,7 +807,8 @@ Formats of `printf`: `"  %-16s%10s s of %3d s\n"`, the value as text.
 
 Limits. The law also permits a longer time to a gateway that listens before it
 transmits (LBT with a change of the frequency). The capture does not show this. An order without an
-uplink, for example a join accept, is not in the sum: the line "Not used" of `-s` has their number.
+uplink, for example a join accept, is not in the sum, so `used` can be too small: the line "Not used" of `-s` has
+the number of these orders.
 
 ### Memory
 
