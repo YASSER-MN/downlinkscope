@@ -716,6 +716,7 @@ static void test_malformed_nul_in_string(void)
     check(DLS_SEMTECH_BAD_JSON, DLS_TX_ACK, "{\"txpk_ack\":{\"error\":\"NONE\\uZZZZ\"}}");
     check(DLS_SEMTECH_BAD_JSON, DLS_TX_ACK, "{\"txpk_ack\":{\"error\":\"NONE\\u00\"}}");
     check(DLS_SEMTECH_BAD_JSON, DLS_TX_ACK, "{\"txpk_ack\":{\"error\":\"NONE\\uZ000\"}}");
+    check(DLS_SEMTECH_BAD_JSON, DLS_TX_ACK, "{\"txpk_ack\":{\"error\":\"\\ud83d\"}}");
     /* An escaped backslash, then the NUL escape. */
     check(DLS_SEMTECH_BAD_JSON, DLS_TX_ACK, "{\"txpk_ack\":{\"error\":\"\\\\\\u0000TOO_LATE\"}}");
     check(DLS_SEMTECH_BAD_JSON, DLS_TX_ACK, "{\"txpk_ack\\u0000x\":{}}");
@@ -750,6 +751,20 @@ static void test_malformed_control_bytes(void)
     check(DLS_SEMTECH_OK, DLS_TX_ACK, "{\r\n\t \"txpk_ack\" : {}}");
 }
 
+/* What the program accepts more than JSON: section 8 of the specification. A gateway can send a
+ * text that is not UTF-8 in "desc". */
+static void test_more_than_json(void)
+{
+    check(DLS_SEMTECH_OK, DLS_PUSH_DATA, "{\"stat\":{\"desc\":\"caf\xe9\",\"txnb\":7}}");
+    TEST_ASSERT_EQUAL_UINT32(7, msg.txnb);
+    check(DLS_SEMTECH_OK, DLS_TX_ACK, "{\"txpk_ack\":{\"error\":\"caf\xe9\tnoir\"}}");
+    TEST_ASSERT_EQUAL_STRING("caf\xe9\tnoir", msg.tx_error);
+    check(DLS_SEMTECH_OK, DLS_TX_ACK, "\xef\xbb\xbf{\"txpk_ack\":{}}");
+    check_txnb(",\"txnb\":01", true, 1);
+    check_txnb(",\"txnb\":1.", true, 1);
+    check_txnb(",\"txnb\":-.5", false, 0);
+}
+
 static void test_malformed_root(void)
 {
     check(DLS_SEMTECH_WRONG_FIELD_TYPE, DLS_TX_ACK, "[]");
@@ -766,6 +781,13 @@ static void test_malformed_nesting(void)
     memset(text + start + 100, ']', 100);
     text[start + 200] = '}';
     check(DLS_SEMTECH_BAD_JSON, DLS_TX_ACK, text);
+    /* 16 levels are permitted, 17 are not. The program does not read the field "x". */
+    static const char open[] = "[[[[[[[[[[[[[[[[";
+    static const char closed[] = "]]]]]]]]]]]]]]]]";
+    snprintf(text, sizeof text, "{\"stat\":{},\"x\":%.15s%.15s}", open, closed);
+    check(DLS_SEMTECH_OK, DLS_PUSH_DATA, text);
+    snprintf(text, sizeof text, "{\"stat\":{},\"x\":%.16s%.16s}", open, closed);
+    check(DLS_SEMTECH_BAD_JSON, DLS_PUSH_DATA, text);
 }
 
 /* Two fields with the same name: the first one counts. */
@@ -816,6 +838,7 @@ int main(void)
     RUN_TEST(test_malformed_nul_in_string);
     RUN_TEST(test_tx_ack_escapes);
     RUN_TEST(test_malformed_control_bytes);
+    RUN_TEST(test_more_than_json);
     RUN_TEST(test_malformed_root);
     RUN_TEST(test_malformed_nesting);
     RUN_TEST(test_malformed_duplicate_key);

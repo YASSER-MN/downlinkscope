@@ -333,17 +333,15 @@ void dls_display_last_line(const struct dls_display *display, const uint64_t *dr
         [DLS_PACKET_LORAWAN_SHORT] = "LORAWAN_SHORT",
         [DLS_PACKET_LORAWAN_BAD_OPTIONS] = "LORAWAN_BAD_OPTIONS",
     };
-    const size_t n_messages = sizeof display->bad_messages / sizeof display->bad_messages[0];
-
     fprintf(out, "downlinkscope: %" PRIu64 " datagrams, %" PRIu64 " malformed", display->datagrams,
             sum(display->bad_frames, DLS_DATAGRAM_STATUS_COUNT) +
-                sum(display->bad_messages, n_messages));
+                sum(display->bad_messages, DLS_SEMTECH_STATUS_COUNT));
     bool is_first = true;
     for (size_t i = 0; i < DLS_DATAGRAM_STATUS_COUNT; i++) {
         write_error(out, dls_datagram_status_name((enum dls_datagram_status)i),
                     display->bad_frames[i], &is_first);
     }
-    for (size_t i = 0; i < n_messages; i++) {
+    for (size_t i = 0; i < DLS_SEMTECH_STATUS_COUNT; i++) {
         write_error(out, dls_semtech_status_name((enum dls_semtech_status)i),
                     display->bad_messages[i], &is_first);
     }

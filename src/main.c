@@ -1,6 +1,6 @@
 /*
- * main.c - DownlinkScope command-line entry point: options, signals, main loop,
- * exit code.
+ * main.c - DownlinkScope command-line entry point: options, signals, rights of root, files,
+ * main loop, exit code.
  */
 #include "dls/alarm.h"
 #include "dls/capture.h"
@@ -21,6 +21,7 @@
 #include <inttypes.h>
 #include <linux/capability.h>
 #include <pcap/pcap.h>
+#include <pwd.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -72,7 +73,8 @@ static void print_usage(void)
            "                        join requests, and for each transmit time of a gateway\n"
            "                        above the legal limit\n"
            "  -R, --rx1-delay SECONDS\n"
-           "                        delay of the window RX1, 1 to 15 (default 1)\n"
+           "                        delay of the window RX1, 1 to 15 (default 1), one value\n"
+           "                        for all the devices\n"
            "  -m, --lead-time MS    time that the gateway needs before a transmission,\n"
            "                        0 to 1000, up to 3 decimals (default 42.5)\n"
            "  -v, --verbose         write one line for each decoded packet\n"
@@ -282,16 +284,20 @@ static bool drop_capabilities(void)
     return syscall(SYS_capset, &header, sets) == 0;
 }
 
+/* With all the groups of the user: the files of a group stay possible. No name: only one group. */
 static bool become_user(uint32_t user, uint32_t group)
 {
-    return setgroups(0, NULL) == 0 && setgid(group) == 0 && setuid(user) == 0;
+    const struct passwd *entry = getpwuid(user);
+    bool grouped = entry != NULL ? initgroups(entry->pw_name, group) == 0 : setgroups(0, NULL) == 0;
+    return grouped && setgid(group) == 0 && setuid(user) == 0;
 }
 
 /*
  * The source is open: from here the program needs no special right. So with sudo, the user who
  * typed the command reads the packets of the network, and the new files belong to this user.
  * In a shell of root there is no such user, and nothing changes. A value of sudo that is not a
- * number is an error: the program must not stay root without a word.
+ * number is an error: the program must not stay root without a word. If the file of the program
+ * is set-user-ID root, a normal user started it, and the variables of sudo do not count.
  */
 static bool give_up_rights(void)
 {
@@ -300,6 +306,8 @@ static bool give_up_rights(void)
     const char *reason = NULL;
     if (geteuid() != 0) {
         reason = drop_capabilities() ? NULL : strerror(errno);
+    } else if (getuid() != 0) {
+        reason = become_user(getuid(), getgid()) ? NULL : strerror(errno);
     } else if (getenv("SUDO_UID") == NULL) {
         return true;
     } else if (!read_id("SUDO_UID", &user) || (user != 0 && !read_id("SUDO_GID", &group))) {
@@ -333,7 +341,7 @@ struct outputs {
     struct dls_linker *linker;
 };
 
-/* false: no memory for the linker, or its list is full. */
+/* false: no memory, or a list of the linker is full. */
 static bool use_packet(struct outputs *outputs, enum dls_link link,
                        const struct dls_captured *packet)
 {
@@ -346,6 +354,9 @@ static bool use_packet(struct outputs *outputs, enum dls_link link,
         dls_display_bad_frame(&outputs->display, packet->time_us, status, packet->captured);
     } else {
         decoded = dls_semtech_decode(datagram.content, datagram.content_len, &msg);
+        if (decoded == DLS_SEMTECH_NO_MEMORY) {
+            return false;
+        }
         dls_display_message(&outputs->display, packet->time_us, &datagram, decoded, &msg);
     }
     if (outputs->linker == NULL) {
@@ -358,10 +369,10 @@ static bool use_packet(struct outputs *outputs, enum dls_link link,
     return dls_linker_message(outputs->linker, packet->time_us, &datagram, &msg);
 }
 
-/* Why does the linker take no more packets? The reports then have only the packets before. */
+/* Why do the results end? The reports then have only the packets before. */
 static void write_linker_error(const struct dls_linker *linker)
 {
-    if (dls_linker_is_full(linker)) {
+    if (linker != NULL && dls_linker_is_full(linker)) {
         fprintf(stderr,
                 PROGRAM ": %u uplinks, orders, PUSH_DATA or reports are the maximum: the results "
                         "end here\n",
@@ -374,18 +385,21 @@ static void write_linker_error(const struct dls_linker *linker)
 /*
  * Read until the end, a stop signal or an error. false: the source or the memory failed, or a
  * signal stopped the reading of a file. A full linker ends the results, but not -v and the
- * alarms of -a, which need no list: who sends many messages must not stop them.
+ * alarms of -a, which need no list: who sends many messages must not stop them. If there is no
+ * memory for one message, without a linker, nothing more is possible.
  */
 static bool read_packets(struct dls_capture *capture, struct outputs *outputs)
 {
     enum dls_capture_status status = DLS_CAPTURE_PACKET;
     bool linked = true;
-    while (status == DLS_CAPTURE_PACKET && (linked || outputs->shows) && ferror(stdout) == 0) {
+    bool goes_on = true;
+    while (status == DLS_CAPTURE_PACKET && goes_on && ferror(stdout) == 0) {
         struct dls_captured packet;
         status = dls_capture_next(capture, &packet);
         if (status == DLS_CAPTURE_PACKET &&
             !use_packet(outputs, dls_capture_link(capture), &packet)) {
             write_linker_error(outputs->linker);
+            goes_on = outputs->linker != NULL && outputs->shows;
             outputs->linker = NULL;
             linked = false;
         }
@@ -634,6 +648,10 @@ static int run(const struct options *options, struct dls_alarms *alarms)
         success = close_csv(csv, options->csv_file) && success;
     }
     success = flush_output() && success;
+    if (needs_linker && dropped > 0) {
+        fprintf(stderr, PROGRAM ": %" PRIu64 " packets are missing: some classes can be wrong\n",
+                dropped);
+    }
     dls_display_last_line(&outputs.display, has_dropped ? &dropped : NULL, stderr);
     return success ? EXIT_SUCCESS : EXIT_FAILURE;
 }

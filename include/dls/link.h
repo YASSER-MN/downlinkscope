@@ -90,10 +90,7 @@ struct dls_uplink {
     uint32_t push;        /* index of its datagram */
     uint32_t first_order; /* index of its first order in the capture, or DLS_NO_INDEX */
     int64_t later_us;     /* the largest time from here to the next uplink */
-    /*
-     * The next fields are the result of dls_linker_finish(). After it, later_us is the largest
-     * time to the end of the capture.
-     */
+    /* The next fields are the result of dls_linker_finish(). */
     bool open;                        /* the class can still change */
     enum dls_class class;             /* class of the uplink */
     uint32_t order[DLS_WINDOW_COUNT]; /* index of the order that counts, or DLS_NO_INDEX */
@@ -182,8 +179,8 @@ struct dls_lead {
 struct dls_lead dls_linker_other_lead(const struct dls_linker *linker);
 
 /*
- * The end of the capture: choose the orders that count, give the classes, and
- * replay the radio of each gateway. Call it one time. false: no memory.
+ * The end of the capture: choose the orders that count, give the classes, put the copies of a
+ * frame together, and replay the radio of each gateway. false: no memory.
  */
 bool dls_linker_finish(struct dls_linker *linker);
 

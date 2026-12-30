@@ -1,5 +1,6 @@
 /*
- * link.c - link each order to its uplink, and each answer to its order or PUSH_DATA.
+ * link.c - link each order to its uplink, and each answer to its order or PUSH_DATA. At the end
+ * of the capture: give the classes, put the copies of a frame together, and replay the radio.
  *
  * The searches go backward from the newest element. An element can be
  * skipped, but the search can stop only if all the older elements are too old:
@@ -398,18 +399,6 @@ int64_t dls_order_margin(const struct dls_linker *linker, const struct dls_order
            dls_order_arrival(linker, order);
 }
 
-/*
- * The largest time of the capture after each uplink, from the end to the start. If the clock
- * goes back, the last time is not the largest one.
- */
-static void find_later_times(struct dls_linker *linker)
-{
-    struct dls_uplink *uplinks = linker->uplinks;
-    for (size_t i = linker->n_uplinks; i-- > 1;) {
-        uplinks[i - 1].later_us = dls_larger(uplinks[i - 1].later_us, uplinks[i].later_us);
-    }
-}
-
 /* For each window: the first accepted order, else the last order. */
 static void choose_orders(struct dls_linker *linker)
 {
@@ -425,7 +414,8 @@ static void choose_orders(struct dls_linker *linker)
     }
 }
 
-static void classify(const struct dls_linker *linker, struct dls_uplink *uplink)
+/* latest_us: the largest time from this uplink to the end of the capture. */
+static void classify(const struct dls_linker *linker, struct dls_uplink *uplink, int64_t latest_us)
 {
     const struct dls_order *orders[DLS_WINDOW_COUNT] = {NULL, NULL};
     for (size_t i = 0; i < DLS_WINDOW_COUNT; i++) {
@@ -444,64 +434,120 @@ static void classify(const struct dls_linker *linker, struct dls_uplink *uplink)
         /* This order is not accepted, so an answer is a refusal. */
         bool rx2_refused = rx2 != NULL && rx2->answered;
         int64_t window_us = dls_window_lead(linker, DLS_WINDOW_RX2);
-        uplink->open = !rx2_refused && uplink->later_us - uplink->time_us < window_us;
+        uplink->open = !rx2_refused && latest_us - uplink->time_us < window_us;
     }
 }
 
 /* --- Copies of a frame -------------------------------------------------- */
 
-static bool same_frame(const struct dls_uplink *a, const struct dls_uplink *b)
+/* Older uplinks with the same address, counter and MIC, or DLS_NO_INDEX. */
+struct older {
+    uint32_t frame;   /* the last one */
+    uint32_t gateway; /* the last one from the same gateway */
+};
+
+/* An element of the lists that qsort() sorts. */
+struct reception {
+    const struct dls_uplink *uplink;
+};
+
+/* Address, counter and MIC of the frame. */
+static int compare_frames(const struct dls_uplink *a, const struct dls_uplink *b)
 {
-    return a->dev_addr == b->dev_addr && a->f_cnt == b->f_cnt &&
-           memcmp(a->mic, b->mic, sizeof a->mic) == 0;
+    int result = (a->dev_addr > b->dev_addr) - (a->dev_addr < b->dev_addr);
+    if (result == 0) {
+        result = (a->f_cnt > b->f_cnt) - (a->f_cnt < b->f_cnt);
+    }
+    return result != 0 ? result : memcmp(a->mic, b->mic, sizeof a->mic);
+}
+
+/* By frame, then by gateway, then by index. */
+static int compare_receptions(const void *left, const void *right)
+{
+    const struct dls_uplink *a = ((const struct reception *)left)->uplink;
+    const struct dls_uplink *b = ((const struct reception *)right)->uplink;
+    int result = compare_frames(a, b);
+    if (result == 0) {
+        result = dls_compare_gateway(a->gateway, b->gateway);
+    }
+    return result != 0 ? result : (a > b) - (a < b);
+}
+
+/* The same without the gateway. */
+static int compare_copies(const void *left, const void *right)
+{
+    const struct dls_uplink *a = ((const struct reception *)left)->uplink;
+    const struct dls_uplink *b = ((const struct reception *)right)->uplink;
+    int result = compare_frames(a, b);
+    return result != 0 ? result : (a > b) - (a < b);
 }
 
 /*
- * The first copy of the frame of this uplink: the uplink itself, if the frame is
- * new. All the uplinks before it have their first copy. "last" is the last uplink
- * with the same address, counter and MIC.
+ * Two sorts, and no search in the list for each uplink: many uplinks can come at the same time,
+ * and the signals are ignored here. sorted and older have one element for each uplink.
  */
-static size_t first_copy(const struct dls_linker *linker, size_t index, size_t last)
+static void find_older(const struct dls_linker *linker, struct reception *sorted,
+                       struct older *older)
 {
-    const struct dls_uplink *uplink = &linker->uplinks[index];
-    size_t first = linker->uplinks[last].frame;
-    if (uplink->time_us - linker->uplinks[first].time_us >=
-        dls_window_lead(linker, DLS_WINDOW_RX2)) {
-        return index;
+    const struct dls_uplink *uplinks = linker->uplinks;
+    for (size_t i = 0; i < linker->n_uplinks; i++) {
+        sorted[i].uplink = &uplinks[i];
+        older[i] = (struct older){DLS_NO_INDEX, DLS_NO_INDEX};
     }
-    for (size_t i = first; i <= last; i++) {
-        const struct dls_uplink *copy = &linker->uplinks[i];
-        if (copy->frame == first && dls_same_gateway(copy->gateway, uplink->gateway)) {
-            int64_t distance_us = dls_tmst_diff(uplink->tmst, copy->tmst);
-            bool same = distance_us > -SAME_RECEPTION_US && distance_us < SAME_RECEPTION_US;
-            return same ? first : index;
+    qsort(sorted, linker->n_uplinks, sizeof *sorted, compare_copies);
+    for (size_t i = 1; i < linker->n_uplinks; i++) {
+        const struct dls_uplink *before = sorted[i - 1].uplink;
+        const struct dls_uplink *uplink = sorted[i].uplink;
+        if (compare_frames(before, uplink) == 0) {
+            older[uplink - uplinks].frame = (uint32_t)(before - uplinks);
         }
     }
+    qsort(sorted, linker->n_uplinks, sizeof *sorted, compare_receptions);
+    for (size_t i = 1; i < linker->n_uplinks; i++) {
+        const struct dls_uplink *before = sorted[i - 1].uplink;
+        const struct dls_uplink *uplink = sorted[i].uplink;
+        if (compare_frames(before, uplink) == 0 &&
+            dls_same_gateway(before->gateway, uplink->gateway)) {
+            older[uplink - uplinks].gateway = (uint32_t)(before - uplinks);
+        }
+    }
+}
+
+/*
+ * The first copy of the frame of this uplink: the uplink itself, if the frame is new. All the
+ * uplinks before it have their first copy. After the call, older[index].gateway is the first
+ * uplink of this frame from the same gateway: the uplink itself, if there is no older one.
+ */
+static size_t find_frame(const struct dls_linker *linker, size_t index, struct older *older)
+{
+    const struct dls_uplink *uplinks = linker->uplinks;
+    const struct dls_uplink *uplink = &uplinks[index];
+    uint32_t last = older[index].frame;
+    uint32_t same = older[index].gateway;
+    older[index].gateway = (uint32_t)index;
+    if (last == DLS_NO_INDEX || uplink->time_us - uplinks[uplinks[last].frame].time_us >=
+                                    dls_window_lead(linker, DLS_WINDOW_RX2)) {
+        return index;
+    }
+    size_t first = uplinks[last].frame;
+    if (same == DLS_NO_INDEX || uplinks[same].frame != first) {
+        return first;
+    }
+    /* This gateway has the frame already: the same transmission, or the device repeats it. */
+    int64_t distance_us = dls_tmst_diff(uplink->tmst, uplinks[older[same].gateway].tmst);
+    if (distance_us <= -SAME_RECEPTION_US || distance_us >= SAME_RECEPTION_US) {
+        return index;
+    }
+    older[index].gateway = older[same].gateway;
     return first;
 }
 
-/* The search stops where all the older uplinks are too old to be the first copy. */
-static size_t find_frame(const struct dls_linker *linker, size_t index)
-{
-    const struct dls_uplink *uplink = &linker->uplinks[index];
-    for (size_t i = index; i-- > 0;) {
-        const struct dls_uplink *older = &linker->uplinks[i];
-        if (uplink->time_us - older->newest_us >= dls_window_lead(linker, DLS_WINDOW_RX2)) {
-            break;
-        }
-        if (same_frame(older, uplink)) {
-            return first_copy(linker, index, i);
-        }
-    }
-    return index;
-}
-
 /* The first copy with the best class keeps it. The classes are in the order of the enumeration. */
-static void mark_copies(struct dls_linker *linker)
+static void choose_copies(struct dls_linker *linker, struct older *older)
 {
     struct dls_uplink *uplinks = linker->uplinks;
     for (size_t i = 0; i < linker->n_uplinks; i++) {
-        uplinks[i].frame = (uint32_t)find_frame(linker, i);
+        uplinks[i].frame = (uint32_t)find_frame(linker, i, older);
         uplinks[i].keeper = (uint32_t)i;
         struct dls_uplink *first = &uplinks[uplinks[i].frame];
         if (uplinks[i].class < uplinks[first->keeper].class) {
@@ -514,6 +560,24 @@ static void mark_copies(struct dls_linker *linker)
             uplinks[i].class = DLS_CLASS_COPY;
         }
     }
+}
+
+/* false: no memory. */
+static bool mark_copies(struct dls_linker *linker)
+{
+    if (linker->n_uplinks == 0) {
+        return true;
+    }
+    struct reception *sorted = reallocarray(NULL, linker->n_uplinks, sizeof *sorted);
+    struct older *older = reallocarray(NULL, linker->n_uplinks, sizeof *older);
+    bool success = sorted != NULL && older != NULL;
+    if (success) {
+        find_older(linker, sorted, older);
+        choose_copies(linker, older);
+    }
+    free(sorted);
+    free(older);
+    return success;
 }
 
 /* --- Busy radio --------------------------------------------------------- */
@@ -594,13 +658,13 @@ static bool mark_busy_radio(struct dls_linker *linker)
 
 bool dls_linker_finish(struct dls_linker *linker)
 {
-    find_later_times(linker);
     choose_orders(linker);
-    for (size_t i = 0; i < linker->n_uplinks; i++) {
-        classify(linker, &linker->uplinks[i]);
+    int64_t latest_us = INT64_MIN; /* not the last time: the clock can go back */
+    for (size_t i = linker->n_uplinks; i-- > 0;) {
+        latest_us = dls_larger(latest_us, linker->uplinks[i].later_us);
+        classify(linker, &linker->uplinks[i], latest_us);
     }
-    mark_copies(linker);
-    return mark_busy_radio(linker);
+    return mark_copies(linker) && mark_busy_radio(linker);
 }
 
 void dls_linker_free(struct dls_linker *linker)

@@ -2,7 +2,7 @@
  * alarm.h - two signs of an attack that the Semtech UDP protocol permits: a repeated frame,
  * and a burst of join requests. The rules are in docs/spec/SPEC.md, section 12.
  *
- * This module only decides. The text of the option -a is in display.h.
+ * This module only decides. display.h gives it the packets, and writes the text of -a.
  */
 #ifndef DLS_ALARM_H
 #define DLS_ALARM_H

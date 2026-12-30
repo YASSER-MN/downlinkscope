@@ -8,6 +8,7 @@
 #include "unity.h"
 
 #include <string.h>
+#include <unistd.h>
 
 #define S INT64_C(1000000) /* one second in microseconds */
 #define M 42500
@@ -429,6 +430,30 @@ static void test_link_same_token_two_devices(void)
     expect_answer(1, DLS_TX_ACCEPTED);
 }
 
+/* The limit of this rule (section 9): an order without an answer, then the same token again in
+ * less than 10 s. The first order gets the answer of the second one. */
+static void test_link_same_token_after_a_lost_answer(void)
+{
+    uplink(0, DEVICE, 100);
+    order(10, DEVICE, 100 + S, 5);
+    uplink(5 * S, DEVICE, 100 + 5 * S);
+    order(5 * S + 10, DEVICE, 100 + 6 * S, 5);
+    answer(5 * S + 20, 5, DLS_TX_ACCEPTED);
+    expect_answer(0, DLS_TX_ACCEPTED);
+    expect_no_answer(1);
+}
+
+/* An answer that the network doubles: the second one has no order. */
+static void test_link_doubled_answer(void)
+{
+    uplink(0, DEVICE, 100);
+    order(10, DEVICE, 100 + S, 5);
+    answer(20, 5, DLS_TX_TOO_LATE);
+    answer(20, 5, DLS_TX_TOO_LATE);
+    expect_answer(0, DLS_TX_TOO_LATE);
+    TEST_ASSERT_EQUAL_UINT64(1, linker.answers_without_order);
+}
+
 /*
  * Only the older orders between the same two addresses are closed: a later answer
  * with the token of a closed order belongs to a newer order, or to none.
@@ -692,6 +717,16 @@ static void test_other_lead_last_uplink(void)
     order(5 * S, DEVICE, 100 + S, 1);
     expect_uplink_of(1, 0);
     TEST_ASSERT_EQUAL_UINT64(1, linker.other_leads[5]);
+}
+
+/* "The last uplink that gives a whole number of seconds": with two gateways, a newer uplink of the
+ * same device often gives none. */
+static void test_other_lead_older_uplink(void)
+{
+    uplink(0, DEVICE, 100);
+    uplink(50, DEVICE, 777);
+    order(100, DEVICE, 100 + 5 * S, 1);
+    expect_other_lead(5, 1);
 }
 
 /* --- The longest list --------------------------------------------------- */
@@ -1467,6 +1502,70 @@ static void test_copy_other_fields(void)
     expect_class(1, DLS_CLASS_COPY, true);
 }
 
+/* One reception, from any gateway and any device. */
+static void receive_any(uint32_t gateway, uint32_t dev_addr, uint32_t tmst)
+{
+    static const struct dls_datagram datagram = {.ip_version = 4};
+    msg.type = DLS_PUSH_DATA;
+    msg.n_packets = 1;
+    msg.packets[0] = make_packet(DLS_LORAWAN_CONF_UP, dev_addr, tmst);
+    memcpy(msg.eui, &gateway, sizeof gateway);
+    if (!dls_linker_message(&linker, 0, &datagram, &msg)) {
+        TEST_FAIL_MESSAGE("the linker refuses an uplink");
+    }
+}
+
+/*
+ * 300,000 uplinks at the same time, a burst that a sender can invent: the end takes less than a
+ * second. A search in the list for each uplink needs 45,000,000,000 steps, and SIGALRM ends it.
+ * First as many frames as possible, each one from two gateways. Then one frame from all the
+ * gateways.
+ */
+static void test_copy_many(void)
+{
+    enum { HALF = 150000, ALL = 2 * HALF };
+    alarm(30);
+    for (uint32_t i = 0; i < ALL; i++) {
+        receive_any(i / HALF, i % HALF, i);
+    }
+    finish_at(20 * S);
+    for (uint32_t i = 0; i < ALL; i++) {
+        if (linker.uplinks[i].frame != i % HALF) {
+            TEST_FAIL_MESSAGE("a copy has the wrong frame");
+        }
+    }
+
+    restart(S);
+    for (uint32_t i = 0; i < ALL; i++) {
+        receive_any(i % HALF, DEVICE, i < HALF ? 100 : 100 + 50000);
+    }
+    receive_any(HALF - 1, DEVICE, 100 + 100000); /* the device repeats its frame */
+    finish_at(20 * S);
+    for (uint32_t i = 0; i < ALL; i++) {
+        if (linker.uplinks[i].frame != 0) {
+            TEST_FAIL_MESSAGE("a copy has the wrong frame");
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT32(ALL, linker.uplinks[ALL].frame);
+    alarm(0);
+}
+
+/* A second call of dls_linker_finish() changes nothing. */
+static void test_copy_finish_again(void)
+{
+    receive(0, 1, 100, 0);
+    receive(30, 2, 5 * S, 0);
+    receive(3 * S, 1, 100 + 3 * S, 1);
+    order(3 * S + 10, DEVICE, 100 + 5 * S, 1);
+    answer(3 * S + 20, 1, DLS_TX_ACCEPTED);
+    finish_at(4 * S);
+    expect_classes("-c2");
+    TEST_ASSERT_TRUE(dls_linker_finish(&linker));
+    expect_classes("-c2");
+    expect_class(0, DLS_CLASS_NO_ORDER, false);
+    TEST_ASSERT_FALSE(linker.orders[0].radio_busy);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1490,6 +1589,8 @@ int main(void)
     RUN_TEST(test_link_arrays_grow);
     RUN_TEST(test_link_same_token_rx1_rx2);
     RUN_TEST(test_link_same_token_two_devices);
+    RUN_TEST(test_link_same_token_after_a_lost_answer);
+    RUN_TEST(test_link_doubled_answer);
     RUN_TEST(test_link_answer_closes_older);
     RUN_TEST(test_link_answer_closes_very_old);
     RUN_TEST(test_link_answer_10s_limit);
@@ -1505,6 +1606,7 @@ int main(void)
     RUN_TEST(test_other_lead_one_second);
     RUN_TEST(test_other_lead_nothing);
     RUN_TEST(test_other_lead_last_uplink);
+    RUN_TEST(test_other_lead_older_uplink);
     RUN_TEST(test_limit_of_the_lists);
     RUN_TEST(test_class_clock_goes_back);
     RUN_TEST(test_class_later_uplink);
@@ -1553,5 +1655,7 @@ int main(void)
     RUN_TEST(test_copy_clock_goes_back);
     RUN_TEST(test_copy_best_class);
     RUN_TEST(test_copy_other_fields);
+    RUN_TEST(test_copy_many);
+    RUN_TEST(test_copy_finish_again);
     return UNITY_END();
 }

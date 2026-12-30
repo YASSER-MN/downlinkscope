@@ -3,6 +3,9 @@
  *
  * The text is defined in docs/spec/SPEC.md, sections 8 and 12. The functions write to
  * the FILE of the caller. The caller must check it for write errors.
+ *
+ * An alarm comes directly after the line of its packet. So this module gives each packet to
+ * alarm.h, which decides, also if the text of -v is not necessary.
  */
 #ifndef DLS_DISPLAY_H
 #define DLS_DISPLAY_H
@@ -30,7 +33,7 @@ struct dls_display {
     int64_t first_us; /* time of the first datagram */
     uint64_t datagrams;
     uint64_t bad_frames[DLS_DATAGRAM_STATUS_COUNT];
-    uint64_t bad_messages[DLS_SEMTECH_TOO_MANY_PACKETS + 1];
+    uint64_t bad_messages[DLS_SEMTECH_STATUS_COUNT];
     uint64_t packets;
     uint64_t bad_packets[DLS_PACKET_ERROR_COUNT];
 };

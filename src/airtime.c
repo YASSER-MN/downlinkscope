@@ -4,8 +4,8 @@
 #include "dls/airtime.h"
 
 /*
- * Symbols of the payload. A block of cr + 4 symbols carries 4 * (sf - 2 * low)
- * bits. The first block, which carries the header, is in the constants.
+ * Symbols of the payload. A block of cr symbols (5 for the rate 4/5, 8 for 4/8) carries
+ * 4 * (sf - 2 * low) bits. The first block, which carries the header, is in the constants.
  */
 static int64_t payload_symbols(const struct dls_packet *packet)
 {

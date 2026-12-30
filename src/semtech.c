@@ -12,6 +12,7 @@
 #include <cJSON.h>
 #include <ctype.h>
 #include <stdbool.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define PROTOCOL_VERSION 2
@@ -19,6 +20,19 @@
 #define LONG_HEADER 12U
 
 /* --- JSON helpers ------------------------------------------------------- */
+
+/*
+ * cJSON returns NULL for a bad text, and also if there is no memory. This tells them apart.
+ * reallocarray() as in the other files: tests/unit/test_memory.c replaces it by one that fails.
+ */
+static bool no_memory;
+
+static void *allocate(size_t size)
+{
+    void *block = reallocarray(NULL, 1, size);
+    no_memory = no_memory || block == NULL;
+    return block;
+}
 
 static bool is_blank(char c, bool nul_is_blank)
 {
@@ -54,7 +68,7 @@ static bool escape_is_valid(const char *text, size_t len)
  * Refuse what cJSON accepts but JSON does not: control bytes, and "\u" without
  * 4 digits. Refuse "\u0000" too: cJSON gives C strings, so a NUL would hide the
  * text after it, and "\u0000TOO_LATE" would look like an accepted order.
- * Still accepted: text that is not UTF-8, raw TAB, CR or LF in a string, 01.
+ * Section 8 of the specification has the list of what the program still accepts.
  */
 static bool text_is_clean(const char *text, size_t len)
 {
@@ -429,18 +443,20 @@ static enum dls_semtech_status read_root(const cJSON *root, struct dls_semtech_m
     return out->type == DLS_PULL_RESP ? read_pull_resp(root, out) : read_tx_ack(root, out);
 }
 
-/* Parse the JSON text, read the fields, and free the tree. The parser returns NULL for a bad text,
- * and also if there is no memory. A datagram has 64 kB at most, so this case has no own name. */
+/* Parse the JSON text, read the fields, and free the tree. */
 static enum dls_semtech_status decode_json(const char *text, size_t len,
                                            struct dls_semtech_msg *out)
 {
     if (!text_is_clean(text, len)) {
         return DLS_SEMTECH_BAD_JSON;
     }
+    cJSON_Hooks hooks = {.malloc_fn = allocate, .free_fn = free};
+    cJSON_InitHooks(&hooks);
+    no_memory = false;
     const char *end = NULL;
     cJSON *root = cJSON_ParseWithLengthOpts(text, len, &end, 0);
     if (root == NULL) {
-        return DLS_SEMTECH_BAD_JSON;
+        return no_memory ? DLS_SEMTECH_NO_MEMORY : DLS_SEMTECH_BAD_JSON;
     }
     enum dls_semtech_status status = DLS_SEMTECH_BAD_JSON;
     if (all_blank(end, len - (size_t)(end - text), false)) {
@@ -501,7 +517,7 @@ enum dls_semtech_status dls_semtech_decode(const uint8_t *buf, size_t len,
 
 const char *dls_semtech_status_name(enum dls_semtech_status status)
 {
-    static const char *const names[] = {
+    static const char *const names[DLS_SEMTECH_STATUS_COUNT] = {
         [DLS_SEMTECH_OK] = "OK",
         [DLS_SEMTECH_SHORT] = "SHORT",
         [DLS_SEMTECH_BAD_VERSION] = "BAD_VERSION",
@@ -511,7 +527,7 @@ const char *dls_semtech_status_name(enum dls_semtech_status status)
         [DLS_SEMTECH_WRONG_FIELD_TYPE] = "WRONG_FIELD_TYPE",
         [DLS_SEMTECH_BAD_VALUE] = "BAD_VALUE",
         [DLS_SEMTECH_TOO_MANY_PACKETS] = "TOO_MANY_PACKETS",
+        [DLS_SEMTECH_NO_MEMORY] = "NO_MEMORY",
     };
-    size_t index = (size_t)status;
-    return index < sizeof names / sizeof names[0] ? names[index] : "?";
+    return (size_t)status < DLS_SEMTECH_STATUS_COUNT ? names[status] : "?";
 }

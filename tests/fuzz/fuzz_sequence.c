@@ -3,7 +3,8 @@
  *
  * The input is a sequence of datagrams. Before each one, 2 bytes: the 4 high
  * bits select the time after the datagram before it, and the 12 low bits give
- * the length. The direction comes from the type of the message.
+ * the length. The direction comes from the type of the message. The length of the
+ * complete input selects R (1 s or 5 s), and if the program writes the text of -v.
  */
 #include "dls/delays.h"
 #include "dls/display.h"
@@ -157,7 +158,9 @@ static void check_copies(const struct dls_linker *linker, size_t index)
     require(keeper->class != DLS_CLASS_COPY, "the keeper has one of the four classes");
     require((uplink->class == DLS_CLASS_COPY) == (uplink->keeper != index), "one keeper");
     require(first->dev_addr == uplink->dev_addr && first->f_cnt == uplink->f_cnt, "same frame");
-    require(uplink->frame == index || uplink->time_us - first->time_us < 2000000, "age of a copy");
+    require(uplink->frame == index ||
+                uplink->time_us - first->time_us < dls_window_lead(linker, DLS_WINDOW_RX2),
+            "age of a copy");
     require(keeper->class <= expected_class(linker, uplink), "the keeper has the best class");
 }
 
@@ -287,11 +290,13 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         out = fopen("/dev/null", "we");
         require(out != NULL, "/dev/null");
     }
-    struct dls_linker linker = {.lead_time_us = 42500, .rx1_delay_us = 1000000};
+    struct dls_linker linker = {.lead_time_us = 42500,
+                                .rx1_delay_us = size % 4 == 3 ? 5000000 : 1000000};
     struct dls_alarms alarms;
     struct dls_txtime txtime;
     require(dls_alarms_init(&alarms), "memory");
-    struct dls_display display = {.alarms = &alarms, .alarm_out = out};
+    struct dls_display display = {
+        .out = size % 4 == 2 ? out : NULL, .alarms = &alarms, .alarm_out = out};
     struct totals totals = link_sequence(&linker, &display, data, size);
     require(dls_linker_finish(&linker), "memory");
     check_uplinks(&linker, &totals);

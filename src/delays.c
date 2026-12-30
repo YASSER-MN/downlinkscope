@@ -9,6 +9,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+_Static_assert(offsetof(struct dls_gateway_delays, gateway) == 0, "bsearch() needs it");
+
 /* --- Lists of values ---------------------------------------------------- */
 
 static int compare_values(const void *left, const void *right)

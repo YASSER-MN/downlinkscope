@@ -15,6 +15,8 @@ pull_resp_imme 02abcd03 {"txpk":{"imme":true,"tmms":1234567890123,"freq":868.1,"
 tx_ack_empty 02abcd05d15c000000000001
 tx_ack_error 02abcd05d15c000000000001 {"txpk_ack":{"error":"TOO_LATE"}}
 tx_ack_warning 02abcd05d15c000000000001 {"txpk_ack":{"warn":"TX_POWER","value":27}}
+tx_ack_not_utf8 02abcd05d15c0000000000017b227478706b5f61636b223a7b226572726f72223a22636166e9227d7d
+push_data_other_numbers 02abcd00d15c000000000001 {"stat":{"txnb":01,"lati":-.5,"alti":1.}}
 # Complete frames: link header, IP header, UDP header, message (PULL_DATA or TX_ACK).
 frame_ethernet_ipv4 02000000000102000000000108004500002800004000401100000a0a01020a0a02029c4006a40014000002abcd02d15c000000000001
 frame_raw_ipv4 4500002800004000401100000a0a01020a0a02029c4006a40014000002abcd02d15c000000000001

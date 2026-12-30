@@ -205,24 +205,28 @@ static bool start_drain(struct dls_capture *capture)
     return false;
 }
 
-/* A result of pcap_next_ex() without a packet. PACKET means: read again. */
-static enum dls_capture_status after_no_packet(struct dls_capture *capture, int result)
+/*
+ * pcap_next_ex() gave no packet. true: read again. false: the capture ends, and *status says how.
+ */
+static bool read_again(struct dls_capture *capture, int result, enum dls_capture_status *status)
 {
     if (result != 0 && result != PCAP_ERROR_BREAK && !capture->failed) {
         keep_error(capture, pcap_geterr(capture->pcap)); /* the first error is the cause */
         capture->failed = true;
     }
+    *status = capture->failed ? DLS_CAPTURE_ERROR : DLS_CAPTURE_END;
     if (!capture->live && !capture->failed && capture->stopped) {
-        return DLS_CAPTURE_STOPPED;
+        *status = DLS_CAPTURE_STOPPED;
     }
     if (!capture->live || (capture->draining && result != PCAP_ERROR_BREAK)) {
-        return capture->failed ? DLS_CAPTURE_ERROR : DLS_CAPTURE_END;
+        return false;
     }
     if (result == 0 || capture->draining) { /* a timeout, or one more signal in the drain */
-        return DLS_CAPTURE_PACKET;
+        return true;
     }
     /* A stop, or the interface disappeared: the kernel can still hold a block. */
-    return start_drain(capture) ? DLS_CAPTURE_PACKET : DLS_CAPTURE_ERROR;
+    *status = DLS_CAPTURE_ERROR;
+    return start_drain(capture);
 }
 
 enum dls_capture_status dls_capture_next(struct dls_capture *capture, struct dls_captured *packet)
@@ -234,8 +238,8 @@ enum dls_capture_status dls_capture_next(struct dls_capture *capture, struct dls
     const u_char *bytes = NULL;
     int result = 0;
     while ((result = pcap_next_ex(capture->pcap, &header, &bytes)) != 1) {
-        enum dls_capture_status status = after_no_packet(capture, result);
-        if (status != DLS_CAPTURE_PACKET) {
+        enum dls_capture_status status = DLS_CAPTURE_END;
+        if (!read_again(capture, result, &status)) {
             return status;
         }
     }

@@ -26,7 +26,9 @@ enum dls_semtech_status {
     DLS_SEMTECH_MISSING_FIELD,    /* a necessary JSON field is absent */
     DLS_SEMTECH_WRONG_FIELD_TYPE, /* for example a string in place of a number */
     DLS_SEMTECH_BAD_VALUE,        /* the type is correct, the value is impossible */
-    DLS_SEMTECH_TOO_MANY_PACKETS  /* more packets than the structure can hold */
+    DLS_SEMTECH_TOO_MANY_PACKETS, /* more packets than the structure can hold */
+    DLS_SEMTECH_NO_MEMORY,        /* the computer has no memory: the datagram can be correct */
+    DLS_SEMTECH_STATUS_COUNT
 };
 
 /* The values are the message types of the protocol. */

@@ -8,6 +8,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+_Static_assert(offsetof(struct dls_transmitted, gateway) == 0, "bsearch() needs it");
+
 /* The reports of one gateway, in the order of the capture. false: one has no txnb. */
 static bool add_reports(const struct dls_linker *linker, const struct dls_member *members,
                         size_t count, struct dls_transmitted *line)

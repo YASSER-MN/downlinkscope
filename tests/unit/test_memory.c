@@ -1,5 +1,5 @@
 /*
- * test_memory.c - the linker, the reports and the alarms when there is no memory.
+ * test_memory.c - the decoder, the linker, the reports and the alarms when there is no memory.
  *
  * reallocarray() of this file takes the place of the one of the C library. It fails one
  * time, at the first call, then at the second one in a new run, and so on. After each
@@ -107,8 +107,9 @@ static void test_memory_each_call(void)
     TEST_ASSERT_TRUE(complete_run());
     TEST_ASSERT_EQUAL_INT(DLS_CLASS_RX1, linker.uplinks[0].class);
     size_t total = calls;
-    /* 4 arrays, one of them grows, the busy radio, 3 blocks for -s and 3 for -d. */
-    TEST_ASSERT_EQUAL_size_t(12, total);
+    /* 4 arrays, one of them grows, 2 for the copies, the busy radio, 3 blocks for -s and 3 for -d.
+     */
+    TEST_ASSERT_EQUAL_size_t(14, total);
     for (size_t call = 1; call <= total; call++) {
         dls_linker_free(&linker);
         calls = 0;
@@ -152,9 +153,33 @@ static void test_memory_txtime(void)
     }
 }
 
+/* No memory is not a bad text: a correct datagram must not count as a malformed one. */
+static void test_memory_json(void)
+{
+    static const char datagram[] = "\x02\xAB\x01\x05\xD1\x5C\0\0\0\0\0\x01"
+                                   "{\"txpk_ack\":{\"error\":\"TOO_LATE\"}}";
+    static const char wrong[] = "\x02\xAB\x01\x05\xD1\x5C\0\0\0\0\0\x01"
+                                "{\"txpk_ack\":{\"error\":TOO_LATE}}";
+    const uint8_t *bytes = (const uint8_t *)datagram;
+    TEST_ASSERT_EQUAL_INT(DLS_SEMTECH_OK, dls_semtech_decode(bytes, sizeof datagram - 1, &msg));
+    size_t total = calls;
+    TEST_ASSERT_GREATER_THAN_size_t(4, total); /* 3 objects, 2 names, 1 text */
+    for (size_t call = 1; call <= total; call++) {
+        calls = 0;
+        failing_call = call;
+        TEST_ASSERT_EQUAL_INT(DLS_SEMTECH_NO_MEMORY,
+                              dls_semtech_decode(bytes, sizeof datagram - 1, &msg));
+    }
+    failing_call = 0;
+    TEST_ASSERT_EQUAL_INT(DLS_SEMTECH_BAD_JSON,
+                          dls_semtech_decode((const uint8_t *)wrong, sizeof wrong - 1, &msg));
+    TEST_ASSERT_EQUAL_STRING("NO_MEMORY", dls_semtech_status_name(DLS_SEMTECH_NO_MEMORY));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_memory_json);
     RUN_TEST(test_memory_each_call);
     RUN_TEST(test_memory_delays);
     RUN_TEST(test_memory_alarms);
