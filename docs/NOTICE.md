@@ -47,21 +47,27 @@ capture. Ils ne comptent pas dans les taux.
 La capture a besoin d'un droit. Deux possibilités :
 
 ```sh
-sudo build/downlinkscope -i eth0 -s                  # pour une seule fois
-sudo setcap cap_net_raw+ep build/downlinkscope       # pour toujours, sans sudo ensuite
+sudo build/downlinkscope -i eth0 -s                  # une seule fois
+sudo setcap cap_net_raw+ep build/downlinkscope       # de façon permanente, sans sudo ensuite
 ```
 
 - Remplacez `eth0` par le nom de l'interface (`ip link` donne la liste).
 - Arrêtez avec Ctrl-C. Le programme lit d'abord les derniers paquets, puis écrit
   le résultat. Il fait de même si la session SSH se ferme.
-- Avec `sudo`, le programme abandonne les droits d'administrateur dès que la capture et les
-  fichiers sont ouverts.
+- Le programme abandonne ses droits spéciaux dès que la capture est ouverte, avec `sudo` et après `setcap`.
+  Avec `sudo`, les fichiers de `-o` et de `-w` appartiennent donc à l'utilisateur qui a tapé la commande, et ils doivent
+  être dans un dossier où cet utilisateur peut écrire.
 - Ajoutez `-w capture.pcap` pour garder les paquets. L'analyse de ce fichier avec
-  `-r` donne le même résultat.
+  l'option `-r` donne le même résultat.
 
 **Où capturer ?** Du côté de la passerelle. L'instant de capture est alors celui où la passerelle envoie
 ou reçoit le paquet, et la marge est exacte. Une capture du côté du serveur donne une marge trop
 grande d'un aller-retour.
+
+**Quelle interface ?** Celle qui mène au serveur, si le pont (ChirpStack Gateway Bridge) est du côté du serveur. Si le pont est
+sur la passerelle, ce trafic ne sort pas de la passerelle : capturez sur l'interface `lo`.
+
+**Quel trafic ?** Les taux portent sur les messages confirmés, ceux qui demandent une réponse. Il en faut au moins 50 pour un taux utile.
 
 Si vous ne pouvez pas installer l'outil sur la passerelle, `tcpdump` suffit. Analysez ensuite le
 fichier sur votre ordinateur :
@@ -80,11 +86,11 @@ build/downlinkscope -r capture.pcap -s               # sur votre ordinateur
 | `-w FICHIER` | avec `-i` : enregistrer les paquets capturés |
 | `-v` | écrire une ligne pour chaque paquet décodé |
 | `-s` | écrire les indicateurs à la fin |
-| `-d` | écrire le temps de la liaison et celui du serveur, pour chaque passerelle |
-| `-a` | écrire une ligne pour chaque alarme : trame répétée, rafale de demandes d'adhésion, temps d'émission trop long |
+| `-d` | écrire l'aller-retour de la liaison et le temps du serveur, pour chaque passerelle |
+| `-a` | écrire une ligne pour chaque alarme : ancienne trame rejouée, rafale de demandes d'adhésion, temps d'émission trop long |
 | `-o FICHIER` | écrire un fichier CSV, une ligne pour chaque message montant |
-| `-R SECONDES` | délai de la fenêtre RX1, de 1 à 15 (défaut : 1) |
-| `-m MS` | avance dont la passerelle a besoin avant une émission (défaut : 42.5) |
+| `-R SECONDES` | délai RX1, un nombre entier de 1 à 15 (défaut : 1) |
+| `-m MS` | avance dont la passerelle a besoin avant une émission, avec un point décimal (défaut : `-m 42.5`) |
 
 Il faut exactement une source, `-r` ou `-i`. Les autres options se combinent.
 
@@ -109,11 +115,11 @@ dire au serveur. L'outil calcule ce cas : `Accepted orders with a busy radio`.
 
 L'avance d'un ordre est le temps entre son arrivée à la passerelle et l'instant d'émission. La
 marge est cette avance moins `m`, l'avance dont la passerelle a besoin (section 6). Au-dessus de 0,
-l'ordre arrive à temps. `-s` donne la distribution de la marge, et `-o` sa valeur pour chaque message.
+l'ordre arrive à temps. L'option `-s` donne la distribution de la marge, et l'option `-o` sa valeur pour chaque message.
 
 ### Où passe le temps
 
-`-d` sépare le temps de la liaison (`Round trip`, aller et retour) et le temps du serveur
+L'option `-d` sépare l'aller-retour de la liaison (`Round trip`) et le temps du serveur
 (`Server`). La dernière ligne donne le plus long aller-retour qui permet encore RX1, puis RX2 :
 
 ```
@@ -125,27 +131,27 @@ Gateway d15c000000000001: 10 uplinks, 10 with a round trip, 10 with an order
 ```
 
 Ici, l'aller-retour dure 762 ms : trop pour RX1, assez court pour RX2. Ces deux limites sont des
-aller-retours : elles sont deux fois plus grandes que les limites du tableau de la section 6, qui
+allers-retours : elles sont deux fois plus grandes que les limites du tableau de la section 6, qui
 sont celles d'un seul sens. La limite de RX2 est valable si le pont envoie le deuxième ordre
 seulement après un refus, comme ChirpStack par défaut.
 
 Le pont doit être du côté du serveur. S'il est sur la passerelle, le `PUSH_ACK` ne traverse pas la
 liaison : l'aller-retour paraît presque nul, et les deux limites ne sont pas valables.
 
-Si plusieurs passerelles reçoivent les messages, `-d` compte aussi les réponses perdues qui
+Si plusieurs passerelles reçoivent les messages, l'option `-d` compte aussi les réponses perdues qui
 seraient arrivées à temps par une autre passerelle. Avec une capture pour chaque passerelle,
-`mergecap` les réunit. Leurs horloges doivent être d'accord à une milliseconde près.
+`mergecap` les réunit. Leurs horloges doivent être synchronisées à une milliseconde près.
 
 ### Les réponses réellement émises
 
 Une passerelle envoie un rapport toutes les 30 secondes, avec le nombre de messages qu'elle a émis
-(`txnb`). S'il y en a deux ou plus, `-s` ajoute un tableau : les réponses acceptées, les réponses
+(`txnb`). S'il y en a deux ou plus, l'option `-s` ajoute un tableau : les réponses acceptées, les réponses
 émises, et la différence. Une différence positive montre des réponses que le serveur croit parties, et
 que l'antenne n'a jamais émises.
 
 ### Alarmes
 
-`-a` écrit une ligne pour chaque signe qui demande l'attention de l'exploitant. Avec `-v`, la ligne
+L'option `-a` écrit une ligne pour chaque signe qui demande l'attention de l'exploitant. Avec `-v`, la ligne
 vient juste après celle du paquet. Les lignes `TX_TIME` viennent à la fin.
 
 ```
@@ -210,6 +216,9 @@ Ces deux valeurs ne sont pas dans les paquets.
 Avec un mauvais `R`, presque tous les messages sont `NO_ORDER`, et l'outil donne la valeur à essayer :
 `10 orders come 1 s after an uplink of their device, and R is 5 s: check -R`.
 
+Si `R` a une seconde de moins que le réseau, les messages paraissent tous en `RX2`. L'outil écrit alors `10 orders come 5 s after an uplink of
+their device, and R is 4 s: check -R, or the server uses only RX2`. La deuxième possibilité est normale avec le réglage `rx_window=2`.
+
 ### Vérifier `m`
 
 Regardez la ligne `Sign of the margin equal to the answer`. Si les deux nombres sont
@@ -249,7 +258,8 @@ Une marge négative signifie que l'ordre arrive trop tard. Souvent, vous ne pouv
 réglages donnent plus de temps à l'ordre. Le tableau donne les limites mesurées sur le banc avec ChirpStack 4.20.1
 (`data/*/limits.csv`), pour un seul sens de la liaison. La limite RX1 est le délai où la moitié des ordres pour RX1 arrive à temps.
 La limite totale est celui où la moitié des réponses est perdue. Ces valeurs dépendent du temps de réponse de votre serveur, ici
-311 ms : l'option `-d` le mesure.
+311 ms : l'option `-d` le mesure. Une passerelle réelle garde un message jusqu'à 10 ms avant de l'envoyer. Cette attente s'ajoute au temps
+du serveur, et elle réduit la limite RX1 de la moitié de sa durée.
 
 | Réglage | Où | Limite RX1 | Limite totale | Coût |
 |---|---|---|---|---|
@@ -262,8 +272,9 @@ La limite totale est celui où la moitié des réponses est perdue. Ces valeurs 
 Un réglage ne donne pas de temps à la liaison : un délai RX1 plus long dans le profil des capteurs seulement. ChirpStack attend
 alors la différence avant de répondre, et la limite RX1 reste à 323 ms.
 
-**Si la liaison perd des paquets**, le pont sur la passerelle aide aussi, parce que TCP renvoie un paquet perdu. Avec un délai de
-380 ms et 5 % de pertes dans chaque sens, 8 % des réponses sont perdues au lieu de 18 %.
+**Si la liaison perd des paquets**, le pont sur la passerelle aide aussi. Une réponse en RX2 traverse alors la liaison deux fois au lieu de
+quatre. Avec un délai de 380 ms et 5 % de pertes dans chaque sens, 8 % des réponses sont perdues au lieu de 18 %. Si le
+délai est plus court, TCP a aussi le temps de retransmettre un paquet perdu : avec 100 ms et 10 % de pertes, 0,4 % au lieu de 17 %.
 
 **Si beaucoup de capteurs demandent une réponse**, réglez aussi RX2 à SF9 (`rx2_dr=3` dans la région, et le même débit dans le
 profil des capteurs). Avec 50 capteurs et un délai de 100 ms, la radio émet alors 75 % des réponses au lieu de 49 %, et la
@@ -276,13 +287,17 @@ passerelle manque 23 % des messages montants au lieu de 38 %.
 | `Give the right one time with: sudo setcap ...` | le droit de capture est absent | voir la section 3 |
 | `No such device exists` | mauvais nom d'interface | `ip link` |
 | `unknown file format` | le fichier n'est pas une capture | utiliser un fichier pcap ou pcapng |
+| `Permission denied` pour le fichier de `-o` ou de `-w` | l'utilisateur ne peut pas écrire dans ce dossier, aussi avec `sudo` (section 3) | choisir un dossier de cet utilisateur |
+| `cannot give up the rights of root` | les variables `SUDO_UID` ou `SUDO_GID` ne sont pas des numéros | lancer le programme avec `sudo`, sans changer ces variables |
 | `exactly one source is necessary` | `-r` et `-i` ensemble, ou aucun des deux | garder une seule source |
-| `0 datagrams` à la fin | aucun trafic sur le port UDP 1700 | vérifier l'interface et l'adresse du serveur |
+| `0 datagrams` à la fin | aucun trafic sur le port UDP 1700 | vérifier l'interface (`lo` si le pont est sur la passerelle) et l'adresse du serveur |
 | `… malformed` à la fin | paquets que l'outil ne peut pas lire | la raison est entre parenthèses, et `-v` montre chaque paquet |
 | `… check -R` à la fin | le délai RX1 du réseau n'est pas celui de `-R` | la section 6 |
+| `a signal came before the end of the file` | Ctrl-C pendant la lecture d'un fichier | les résultats portent seulement sur la partie déjà lue : relancer la commande |
+| `… are the maximum: the results end here` | plus de deux millions de messages, d'ordres ou de rapports | couper la capture en plusieurs fichiers, par exemple avec `editcap -i 86400` (un fichier par jour) |
 
-Code de retour : 0 si tout va bien, 1 si la source ou le fichier de sortie a un
-problème, 2 si les options sont fausses.
+Code de retour : 0 si tout va bien, 2 si les options sont fausses. Il est de 1 si la source ou un fichier de sortie a un
+problème, si un signal arrête la lecture d'un fichier, ou si la capture a trop de messages. Les résultats déjà calculés sont quand même écrits.
 
 ## 8. Diagnostiquer la liaison
 
@@ -294,7 +309,7 @@ l'adresse ou le nom du serveur qui est dans la configuration de la passerelle :
 python3 bench/diagnose.py chirpstack.example.org
 ```
 
-Il lui faut Python 3.11 et les fichiers du dossier `bench/`, sans droits d'administrateur. Il fait quatre étapes et s'arrête à la première qui échoue :
+Il lui faut Python 3.11 et les fichiers du dossier `bench/`, sans droits d'administrateur. Il exécute quatre étapes et s'arrête à la première qui échoue :
 
 1. **Le nom** : une requête DNS (le service qui donne l'adresse d'un nom).
 2. **Le chemin** : `ping`. Certains serveurs n'y répondent pas. Ce n'est une panne que si l'étape 3 échoue aussi.
@@ -356,10 +371,10 @@ The name is correct and the computer answers, but nothing listens on UDP port 17
 - Un message reçu par deux passerelles donne deux lignes. L'une des deux a l'état `COPY`, et les
   indicateurs comptent le message une seule fois.
 - L'outil ne voit pas la radio. Il sait qu'un ordre est accepté, pas que le capteur a reçu la réponse.
-- Une passerelle réelle garde souvent un message montant quelques millisecondes avant de l'envoyer. La
-  marge calculée est alors trop grande de cette durée.
-- L'outil garde chaque message en mémoire jusqu'à la fin : 72 Mo pour 556 000 paquets. Il s'arrête avec
-  une erreur au-dessus de deux millions de messages.
+- Une passerelle réelle garde un message montant jusqu'à 10 ms avant de l'envoyer, et parfois jusqu'à 110 ms sur une liaison lente.
+  La marge calculée est alors trop grande de cette durée.
+- L'outil garde chaque message en mémoire jusqu'à la fin : environ 100 Mo pour 139 000 messages avec leur réponse (556 000 paquets). Au-dessus de
+  deux millions de messages, les résultats s'arrêtent. Les lignes de `-v` et les alarmes `REPLAY` et `JOIN_BURST` continuent.
 
 La définition exacte de chaque sortie est dans `docs/spec/SPEC.md` (sections 8 à
 13). Le banc d'essai a sa propre notice : `bench/README.md`.

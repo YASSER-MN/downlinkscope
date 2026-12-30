@@ -11,19 +11,20 @@ that of one direction, and the limit of a window is the delay where half of the 
 
 ![Part of the answers in RX1 and in RX2 for each delay of the link, with two settings of the server](figures/delay.svg)
 
-1. **Three regimes.** Up to 307.6 ms, the answers go in RX1. Up to 402.8 ms, they go in RX2, where
-   each answer occupies the radio 28 times longer. Above, they are lost. The prediction, published in this
+1. **Three regimes.** Up to 307.6 ms, most of the answers go in RX1. Up to 402.8 ms, most of them go in RX2, where
+   each answer occupies the radio 28 times longer. Above, they are lost: all of them from 412 ms. The prediction, published in this
    repository before the measurement, was 307.2 and 403.0 ms.
 2. **The limits follow the time of the server.** During the project, the server became 27.5 ms faster. The published prediction
-   moved the two limits by 13.7 and 7.3 ms, and the measurement gives 13.7 and 8.1 ms. On a second computer, whose
-   server needs 310.8 ms, the limit of RX1 is 322.5 ms, and the model with the times of this computer says 323.2 ms.
+   moved the two limits by 14 and 7 ms, and the measurement, in steps of 2 ms, gives 14 and 8 ms. On a second computer, whose
+   server needs 310.8 ms, the limit of RX1 is between 320 and 325 ms, and the equation says 322.6 ms.
 3. **The place of one program doubles the limit.** With the ChirpStack Gateway Bridge on the gateway, and no other change, it is
-   823 ms instead of 411 ms (on the second computer). TCP then also repairs a lost packet, if it has the time: with 380 ms and 5 % of
-   losses in each direction, 8 % of the answers are lost instead of 18 %.
+   823 ms instead of 411 ms (on the second computer). An exchange in RX2 then crosses the link two times and not four: with 380 ms and 5 % of
+   losses in each direction, 8 % of the answers are lost instead of 18 %. With a shorter delay, TCP also has the time to repair a lost
+   packet: with 100 ms and 10 % of losses, 0.4 % instead of 17 %.
 4. **To measure the round trip is not enough.** The Things Stack 3.37.0 measures it, but its scheduler counts one half of it. With
-   an RX1 delay of 1 s, it loses most of the answers between 253 and 514 ms, although RX2 is still possible. With one line
-   changed, 99 % or more of the answers are accepted from 300 to 700 ms. The captured traffic alone shows this rule: it separates 6,996 orders without an
-   exception ([figure](figures/rule.svg)).
+   an RX1 delay of 1 s, it loses most of the answers between 253 and 514 ms, although RX2 is still possible. Without this
+   division by two, 99 % or more of the answers are accepted from 300 to 700 ms, after the first five messages of a run. Near 250 ms, 10 %
+   stay lost. The captured traffic alone shows the rule of the server: one line separates 6,996 orders without an exception ([figure](figures/rule.svg)).
 
 Each number comes from `data/`: 1,751 runs, 124,395 messages. The recordings of all the runs are a file on the page "Releases", and
 `bench/recheck.py` makes each table again from them.
@@ -88,7 +89,9 @@ build/downlinkscope -r FILE -a              # repeated frames, bursts of joins, 
 ```
 
 Without `sudo`, give the right to capture one time:
-`sudo setcap cap_net_raw+ep build/downlinkscope`.
+`sudo setcap cap_net_raw+ep build/downlinkscope`. In the two cases, the program gives up its
+special right when the capture is open. So with `sudo`, `FILE` belongs to the user who typed
+the command, and it must be in a folder where this user can write.
 
 `-v` writes one line for each radio packet, and one line for each message
 without a radio packet. The last line goes to the standard error output.
@@ -212,7 +215,8 @@ Limits:
 - An uplink that two gateways receive gives two lines, one for each gateway. One of them has the
   class `COPY`, and the indicators count the frame one time.
 - The program keeps all the uplinks and orders in memory until the end, only
-  with `-o`, `-s`, `-d` or `-a`.
+  with `-o`, `-s`, `-d` or `-a`: about 100 MB for 139 000 uplinks with their answers.
+  Above two million uplinks, the results end, but `-v` and the first two alarms go on.
 - With a wrong `-R`, each order searches all the uplinks of the last 35.8
   minutes: 300 000 uplinks need 34 s, and 7 s with the correct value.
 - The filter `udp port 1700` reads the captured bytes. If another program

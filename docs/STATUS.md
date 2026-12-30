@@ -1,12 +1,12 @@
 # Project status
 
-Last update: 29 December 2026.
+Last update: 30 December 2026.
 
 ## State
 
 | Part | State | Evidence |
 |---|---|---|
-| Build, unit tests, sanitizers, lint, CI | done | `make verify`. The page "Actions" of the repository shows each CI run. 250 unit tests in C. All the tests together execute 98.6 % of the lines of the program and 95.4 % of its branches (`make coverage`) |
+| Build, unit tests, sanitizers, lint, CI | done | `make verify`. The page "Actions" of the repository shows each CI run. 251 unit tests in C. All the tests together execute 98.8 % of the lines of the program and 96.0 % of its branches (`make coverage`) |
 | `tmst` counter arithmetic | done | 5 unit tests |
 | Bench network (namespaces, `netem`) | done, validated on the bench host | `docs/JOURNAL.md`, entry 2026-11-26 |
 | ChirpStack v4 in Docker | done, validated on the bench host | cold start `ready` at the first attempt |
@@ -16,8 +16,8 @@ Last update: 29 December 2026.
 | Private Docker Engine for a WSL 2 bench (`bench/engine.sh`) | done, used on the laptop | the same entry |
 | Reference captures and a second reader (`tests/golden/`) | done | `tests/golden/README.md` |
 | Original Semtech queue in the simulated gateway, `R` and `N` as parameters | done, run on the laptop with `R` = 1 s and 8 devices | `tests/bench/test_queue.py`, `data/validation/*.gateway.log`: the texts of the original program |
-| Decoders: Semtech messages, base64, LoRaWAN header | done | unit tests. `make fuzz`, almost four hours for each of its two programs, with sanitizers: 72.1 million random inputs, no finding (`data/fuzz.csv`) |
-| Capture source and display (`-r`, `-i`, `-w`, `-v`) | done | `make test`: 14 reference captures equal byte for byte, 2000 random datagrams equal to the second reader, live capture with a stop directly after the last packet: 66 of 66 datagrams. On the bench: `data/live/`, 484 datagrams, 0 lost |
+| Decoders: Semtech messages, base64, LoRaWAN header | done | unit tests. `make fuzz`, almost five hours for each of its two programs, with sanitizers: 89.9 million random inputs, no finding (`data/fuzz.csv`) |
+| Capture source and display (`-r`, `-i`, `-w`, `-v`) | done | `make test`: 14 reference captures equal byte for byte, 2000 random datagrams equal to the second reader, live capture with a stop directly after the last packet: 66 of 66 datagrams, and the frames of the reference captures from a RAW socket: 675 of 675 lines. On the bench: `data/live/`, 484 datagrams, 0 lost |
 | Linker, margin, classes, busy radio, CSV file, indicators (`-o`, `-s`, `-R`, `-m`) | done | unit tests, `make fuzz` with sequences of datagrams. `make test`: the classes, the answers and the busy radio of the two real captures are equal to the log of the simulated gateway, and a live capture gives the CSV file of its own capture file |
 | Copies of a frame from several gateways, time of the link and of the server (`-d`), transmitted orders (`txnb`) | done, used on the bench in E11 and E15 | sections 11 and 13 of the specification, unit tests `test_copy`, `test_delays`, `test_stat`, `make fuzz`. Reference captures `gateways.pcap` and `status.pcap`, equal byte for byte to the second implementation |
 | Alarms (`-a`): repeated frame, burst of join requests, transmit time | done. On captures of the bench: the transmit time is that of the log of the gateway. No recording of the experiments gives an alarm | section 12 of the specification, unit tests `test_alarm`, `test_txtime`, `make fuzz`. Reference captures `alarms.pcap` and `alarms-time.pcap`, and random traffic, equal byte for byte to the second implementation |

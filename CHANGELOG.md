@@ -18,7 +18,7 @@ The first version, with the results of all the experiments.
   arrival and the margin of each order, the answers of the gateway, and if the radio was busy.
 - `-s` writes the indicators: rates of the classes, answers of the gateway, margins.
 - `-R` and `-m` give the delay of the window RX1 and the time that the gateway needs. If the orders do not agree with `-R`, a
-  warning says which value to check.
+  warning says which value to check, also if `-R` is one second too short and all the answers look like RX2.
 - `-d` writes the round trip of the link and the time of the server, for each gateway, and the
   longest round trip that is possible for each window.
 - A frame that several gateways receive counts one time. The other lines have the class `COPY`.
@@ -26,8 +26,10 @@ The first version, with the results of all the experiments.
 - `-a` writes an alarm for a repeated frame, for a burst of join requests, and for a gateway that transmits
   longer than the law permits. With `-s`, also the highest transmit time of each band.
 - An uplink whose windows are not finished at the end of a capture does not count in the rates.
-- With `sudo`, the program gives up the root rights when the capture and its files are open. `-o` and `-w` never destroy the input,
-  and an older file stays if the capture cannot start.
+- When the capture is open, the program gives up its special rights, after `sudo` and after `setcap`. So the files of `-o` and `-w` belong to the
+  user who typed `sudo`. These options never destroy the input, and an older file stays if the capture cannot start.
+- If a capture has more than two million uplinks, orders or reports, the results end there, but `-v` and the alarms `REPLAY` and `JOIN_BURST` go on.
+  A signal during the reading of a file gives the exit code 1: the results are not those of the complete file.
 
 ### Test bench
 
@@ -38,7 +40,7 @@ The first version, with the results of all the experiments.
 - A diagnosis of the link to the server (`bench/diagnose.py`).
 - Checksums of all the stored results (`make check-data`), and a description of each file in `data/README.md`.
 - The Things Stack 3.37.0 as a second server. Its first runs give the predictions of the experiments E17 and E19.
-- The same server with one line changed (`bench/tts.sh up-full-rtt`), for a comparison. It is the server of the experiment E19.
+- The same server without the division of the round trip by two (`bench/tts.sh up-full-rtt`), for a comparison. It is the server of the experiment E19.
 - The emulator ELoRa as a second gateway, behind a slow link (`bench/elora.sh`): experiment E18.
 - `bench/tts/rule.py`: the captured traffic alone shows how The Things Stack chooses between RX1 and RX2 (`data/rule.csv`, `figures/rule.svg`).
 - A second set of predictions for a faster server (`data/p-315/`). The analysis compares each campaign with the set whose
@@ -58,6 +60,9 @@ The first version, with the results of all the experiments.
 - Correction: on a computer in French, or in another language with a decimal comma, `bench/run.sh` calculated wrong
   times, and the captures were too short. The language of the computer has no effect on the scripts now.
 
+- A test sends the frames of the reference captures again, byte for byte, with a RAW socket: also a fragment or a wrong length, which an
+  ordinary socket cannot send (`tests/golden/raw_replay.py`).
+
 ### Results
 
 All the delays are those of one direction, for ChirpStack 4.20.1 if the line names no other server. The prediction of each experiment was
@@ -68,9 +73,9 @@ where chance counts (losses, load, random delay), the runs of a setting are comp
 - **E1, the delay:** the limits are 307.6 ms for RX1 (predicted 307.2 ms) and 402.8 ms for RX1 or RX2 (predicted 403.0 ms).
 - **E2, losses:** with 10 % in each direction, 17 % of the answers are lost at 100 ms, and 39 % at 380 ms.
 - **E3 and E8, several devices:** with 50 devices at 380 ms, the radio transmits 25 % of the answers with RX2 at SF12, and 66 % with RX2 at SF9.
-- **E4, `R` = 5 s:** the limit is 2,322.2 ms. The prediction was 2,307.2 ms, for an older time of the server. The equation with the measured time gives 2,321.0 ms.
+- **E4, `R` = 5 s:** the limit is 2,322.2 ms. The prediction was 2,307.2 ms, for an older time of the server. The equation with the measured time gives 2,320.4 ms, the largest difference of the 15 limits.
 - **E5, the older gateway (`m` = 32.5 ms):** 328.5 ms for RX1, and 323.0 ms with the newer one (E21).
-- **E6, a second computer:** 322.5 ms for RX1, and the model with the times of this computer gives 323.2 ms.
+- **E6, a second computer:** between 320 and 325 ms for RX1, and the equation with the `p` of this computer gives 322.6 ms.
 - **E7, only RX2:** 823.0 ms. **E13, the bridge on the gateway:** 822.6 ms. **E21, the default setting on the same computer:** 411.0 ms.
 - **E9, `R` = 5 s in the devices only:** no effect, 322.6 ms for RX1. **E10, 150 ms less in the server:** 398.6 ms for RX1.
 - **E11, two gateways:** with 290 and 455 ms, 100 % of the answers are lost. The fast gateway alone delivers 100 %.
@@ -79,10 +84,11 @@ where chance counts (losses, load, random delay), the runs of a setting are comp
   just below its published range (18.8 to 29.6 %): the delays that the network drew for these messages were longer than the setting.
 - **E15, a gateway that hears nothing while it transmits:** with 50 devices at 380 ms, it loses 52 % of the uplinks with RX2 at SF12, and 25 % with RX2 at SF9.
 - **E16, a frame that comes two times:** the repeated frame gets no answer.
-- **E17, The Things Stack 3.37.0:** it loses most of the answers from 253 to 514 ms, although RX2 is still possible. **E19, the same server with one line changed:** 99 % or more are accepted from 300 to 700 ms.
+- **E17, The Things Stack 3.37.0:** it loses most of the answers from 253 to 514 ms, although RX2 is still possible. **E19, the same server without the division
+  of the round trip by two:** 99 % or more are accepted from 300 to 700 ms, after the first five messages of a run.
 - **The rule of this server, from the traffic alone** (added after the measurements): one line separates 6,996 orders of E17 without an exception, and its factor is
   from 0.498 to 0.508, so one half of the round trip.
 - **E18, the emulator ELoRa behind a slow link:** at 350 ms, 99.6 % of the answers are lost, although RX2 is still possible.
 - **E20, E1 again with a faster server:** the limits move to 321.3 and 410.9 ms, as predicted.
-- **E22, losses with the bridge on the gateway:** with 10 % in each direction, 0.4 % of the answers are lost at 100 ms, 20 % at 380 ms and 38 % at 600 ms. TCP
-  repairs a loss if it has the time.
+- **E22, losses with the bridge on the gateway:** with 10 % in each direction, 0.4 % of the answers are lost at 100 ms, 20 % at 380 ms and 38 % at 600 ms.
+  The exchange crosses the link two times and not four, and TCP repairs a loss if it has the time.

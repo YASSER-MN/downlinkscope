@@ -1125,3 +1125,38 @@ after this step. The leak check of the sanitizer needs to trace it, so it stoppe
 
 Now the tests start the program without the two variables of `sudo`. One test has them, without the leak check: it looks at the rights of the process,
 and it compares the two files that the program opened before this step.
+
+## 2026-12-30: the program again, and a test with a RAW socket
+
+One more complete reading of the program and of all the sentences about the results. No raw result, no published prediction and no published table changed:
+the new program reads the 1,751 recordings again, and each table is equal, byte for byte.
+
+**The program.** Each point has a test now (`tests/cli.sh`, `tests/unit/`):
+
+- With `sudo` and a user number of ten digits, or with a wrong `SUDO_UID`, the program stayed root and said nothing. Now it takes each correct number, and a wrong one is an error.
+- After `setcap`, the program kept the right to capture until its end. Now it gives it up as soon as the capture is open.
+- With `sudo`, the files of `-o` and `-w` belonged to root. Now the program gives up its rights before it opens them, so they belong to the user who typed the command.
+- A signal during the reading of a file gave the exit code 0 and no message, although the results were not complete.
+- With `-R` one second too short, all the answers looked like RX2, and the program gave no hint. Now it says it.
+- If one of the lists was full (two million elements), the whole program stopped. So a hostile sender could stop the alarms. Now only the results end.
+- A burst of join requests with a clock that goes back could give a wrong alarm.
+
+**A RAW socket.** The live test used an ordinary UDP socket, and the kernel then writes correct headers. `tests/golden/raw_replay.py` builds complete Ethernet frames and sends them byte for
+byte with a RAW socket (`AF_PACKET`), in a private network namespace: the reference captures again, also the fragments, the wrong lengths and the unknown versions. The live output of
+the program is equal to the 675 lines of the reference texts. With one error in the program (fragments accepted), this test fails. All the tests together now execute 98.8 % of the lines and 96.0 % of
+the branches of the program.
+
+**Which sentences said more than the data?**
+
+- *One rule for the equation.* The entry of 29 December compares the limits with the equation and all the times of each campaign: 1.2 ms at the most. This calculation was made after the
+  measurements. The published rule changes only `p`, and its largest difference is 1.8 ms (E4). The two are below the published tolerance of 2.5 ms. The report and the README now use only the
+  published rule, as `data/*/limits.csv`.
+- *The interval of a limit.* The published rule had only the random draws. This interval contains the equation for 4 of the 15 limits. With the two measured delays around the
+  limit, a rule that came after E1, it contains it for all of them.
+- *The published criterion of E19* says: one lost uplink between 300 and 700 ms, after the first five, shows that the explanation of E17 is wrong. This happened three times, of 1750. The gateway
+  refused no order: these three uplinks got none, as four uplinks of E17. The cause is another defect, the wait without an end in the queue of Redis (entry of 28 December), and not the
+  choice of the window. So the explanation stays, and the report says it.
+- *The first five messages of each run* of E17 and E19: the server has no round trip yet and takes RX1 each time. From 300 to 700 ms, all the 475 answers are lost.
+- *The Things Stack forgets a round trip after 30 minutes*, and not after 3 (`pkg/gatewayserver/io`, and its documentation "Gateway Round Trip Times").
+- *Attempts and runs.* `refused.csv` has 41 lines: 10 attempts of E0, and 31 of the experiments. Of these 31, 25 were replaced (for 18 runs), 5 are the runs of E3 on the laptop, and one is
+  the second attempt of E22 that does not count.

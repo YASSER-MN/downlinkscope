@@ -28,7 +28,7 @@ measurement. `bench/README.md` explains the bench, and `docs/spec/SPEC.md` the e
 | `e16/` | experiment E16, each frame comes two times: 4 runs of 20 frames | 27 December 2026 |
 | `e17/` | experiment E17, The Things Stack, 0 to 1000 ms: 140 runs of 55 uplinks | 28 December 2026 |
 | `e18/` | experiment E18, the emulator ELoRa with The Things Stack at 0, 250, 350 and 600 ms: 12 runs of 5 minutes (`bench/elora/experiment.py`) | 28 December 2026 |
-| `e19/` | experiment E19, E17 with one line of the server changed: 45 runs | 28 December 2026 |
+| `e19/` | experiment E19, E17 with a server that does not divide the round trip by two: 45 runs | 28 December 2026 |
 | `e20/` | experiment E20, E1 again near its two limits, with the faster server of the laptop: 80 runs | 28 December 2026 |
 | `e21/` | experiment E21, the same list on the second computer: the reference for E5, E7, E9, E10 and E13. 80 runs | 28 December 2026 |
 | `e22/` | experiment E22, losses of 1, 5 and 10 % at 100, 380 and 600 ms with the Gateway Bridge on the gateway: 45 runs | 29 December 2026 |
@@ -58,7 +58,7 @@ measurement. `bench/README.md` explains the bench, and `docs/spec/SPEC.md` the e
 | `NAME/secondary.csv` | the limits again with a second method, from the time that was left for each uplink, and the time that the gateway really needs | `bench/secondary.py --experiment NAME` |
 | `e1/rhythm.csv` | the time of the server and of the gateway program for each moment of a period of 12.5 s: the answers are fast for 2 s of each period | `bench/rhythm.py data/e1` |
 | `rule.csv` | the rule that The Things Stack uses to choose between RX1 and RX2, from the orders of E17 alone, and how many orders of E18 and E19 follow it | `bench/tts/rule.py` |
-| `refused.csv` | each attempt of a campaign that is not in its `runs.csv`, with the reason: a check found a problem, or the run was stopped. Eleven complete runs are in it too, with their result: five of E4 were measured again because the server was slower than in the other runs, five of E3 are not used because this experiment moved to the second computer, and one of E22 was not necessary, because a check had refused its first attempt wrongly | the file `reason.txt` of each attempt |
+| `refused.csv` | each attempt of a campaign that is not in its `runs.csv`, with the reason: a check found a problem, or the run was stopped. Twelve complete runs are in it too, with their result: one of E0, whose program was not yet in Git, five of E4 that were measured again because the server was slower than in the other runs, five of E3 that are not used because this experiment moved to the second computer, and one of E22 that was not necessary, because a check had refused its first attempt wrongly | the file `reason.txt` of each attempt |
 | `clock.csv` | the clock of the laptop each 15 s during its measurements since 27 December: jump in s, and speed against the clock of the processor in millionths. Time of the laptop, UTC + 1 h | `bench/clock.py`, a part of the program of the student that starts the campaigns of the laptop |
 | `speed.csv` | the speed of the laptop each 15 s since 28 December: time of a fixed calculation in µs, just after a pause and the shortest of five, load of the system, and `loop` = 1 if `bench/background.py` keeps the processor awake | the same program |
 | `captures.sha256` | the checksum of the recording of each run: `NAME/RUN.pcap` | the file of the recordings (below) |
@@ -80,6 +80,10 @@ python3 bench/recheck.py captures
 
 So each table of this folder can be made again from the packets of its run, with the version 1.0.0 of the program. The runs
 themselves used older states of it: the column `commit` of `runs.csv` names each one.
+
+The predictions of E3 and E8 are for the times of the laptop, but these experiments were measured on the second computer. The rate of the accepted orders
+depends on these times. `python3 bench/load.py data/e6/runs` calculates it again with those of the second computer: 74 % with 50 devices at 380 ms, in the
+place of 79 %, and 73 % measured. This calculation came after the runs.
 
 ## The columns of `runs.csv`
 
@@ -105,7 +109,7 @@ the smallest value, the values for 5, 50 and 95 %, and the largest one.
 | `half_duplex`, `stat` | 1: the gateway hears nothing while it transmits. 1: it sends its report each 30 s |
 | `repeat`, `repeat_after_s` | each frame is sent again: how many times, and after how many seconds |
 | `fcnt_check` | 1: the server refuses a frame counter that it already saw |
-| `server` | empty: ChirpStack. `tts`: The Things Stack. `tts-full-rtt`: the same with one line changed |
+| `server` | empty: ChirpStack. `tts`: The Things Stack. `tts-full-rtt`: the same without the division of the round trip by two |
 | `date` | start of the run, UTC |
 | `RX1`, `RX2`, `LOST`, `NO_ORDER`, `COPY` | number of uplinks with each class, from the tool |
 | `radio_busy` | accepted orders that met a busy radio, from the tool |
@@ -139,7 +143,7 @@ whose rate is in this range.
 | `limit_low_ms`, `limit_high_ms` | 95 % of 2000 random draws of the runs. With five runs for each delay, this interval is too narrow: in simulated campaigns, it contains the true limit in 81 to 90 % of the cases (`tests/bench/test_analyse.py`, class `Interval`) |
 | `above_ms`, `below_ms` | the two measured delays around the limit: the rate is 50 % or more at the first one, and less at the second one. Between them, nothing is measured, so the limit has no better precision than this step |
 | `predicted_*`, `difference_ms`, `as_predicted` | the published prediction, its range, and the measured limit minus the prediction |
-| `p_ms`, `equation_ms`, `equation_difference_ms` | the equation with the `p` of the campaign itself, and the measured limit minus this value. The small times `e`, `k` and `p2` are those of the published prediction. The report uses all the times of the campaign, so its value is up to 1 ms different |
+| `p_ms`, `equation_ms`, `equation_difference_ms` | the equation with the `p` of the campaign itself, and the measured limit minus this value. The small times `e`, `k` and `p2` are those of the published prediction |
 | `equation_confirmed` | 1 if this difference is 2.5 ms or less, for a limit that moves by 0.5 ms for each ms of `p`, and 1.5 ms or less for a limit that moves by 0.25 ms. These tolerances were published before E1. In `e6/limits.csv`, with fewer runs and larger steps: 4 ms for RX1, and 2 ms for RX1 or RX2 |
 
 So the honest interval of a limit is from the smallest to the largest of these four values: `limit_low_ms`,
