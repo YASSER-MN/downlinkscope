@@ -17,7 +17,7 @@ agree with all the orders? This program was written after the measurements, so i
      same time until the server, so this time changes nothing here: all the moments are those of the capture.
   3. Before five round trips of a gateway, the server has another rule (F24). These orders are only counted.
   4. e17 gives the rule: a range of factors, then the constant for the factor 1/2. The two others test it. e19 must have the same
-     constant with the factor 1, because one line of its server is changed. e18 has the same server and the traffic of another team.
+     constant with the factor 1, because its server does not divide the round trip by two. e18 has the same server and the traffic of another team.
      There, two answers can need the radio at the same moment. The server then moves the second one to RX2.
 
 Only the standard library is necessary. Exit code: 0, 2 for an error.

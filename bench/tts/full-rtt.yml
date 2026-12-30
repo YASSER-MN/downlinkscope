@@ -1,4 +1,4 @@
-# The Things Stack with one line changed (experiment E19), as a second file after docker-compose.yml.
+# The Things Stack without the division of the round trip by two (experiment E19), as a second file after docker-compose.yml.
 #
 # full_rtt.py makes the copy from the program of the image. The image does not change. The label tells
 # bench/tts.sh which of the two variants runs. Start it with 'bench/tts.sh up-full-rtt'.

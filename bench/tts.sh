@@ -5,7 +5,7 @@
 # Usage: bench/tts.sh <command>
 #   up        start the server (the bench network must exist: netns.sh up). The first
 #             start also makes the secrets, the database and the API key
-#   up-full-rtt   the same server with one line of its scheduler changed (tts/full-rtt.patch).
+#   up-full-rtt   the same server, but its scheduler counts the complete round trip (tts/full-rtt.patch).
 #             The first start makes a changed copy of the program in tts/.build
 #   down      stop the containers and keep the data
 #   reset     stop the containers and DELETE the data and the API key

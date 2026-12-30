@@ -257,7 +257,7 @@ These columns are empty in a run with one gateway and one constant delay. The ol
 | `half_duplex`, `stat` | the gateway hears nothing while it transmits, and it sends its report each 30 s: `refsim.py` |
 | `repeat`, `repeat_after_s` | each device sends the same frame again: `refsim.py` |
 | `fcnt_check` | the server refuses a frame counter that it already saw: `provision.py --update --fcnt-check` |
-| `server` | `tts`: The Things Stack, see "Second server". `tts-full-rtt`: the same with one line changed. Empty: ChirpStack. All the runs of a list have the same one |
+| `server` | `tts`: The Things Stack, see "Second server". `tts-full-rtt`: the same without the division of the round trip by two. Empty: ChirpStack. All the runs of a list have the same one |
 
 The round trip is measured before each run with the constant delays, one time for each gateway. The random
 delays start after this. With two gateways, `p` is the arrival of the order minus one direction of the fastest
@@ -311,7 +311,7 @@ one of the two servers can run. `campaign.py` changes the server itself:
 
 1. At the start: `tts.sh down`, `bench.sh down`, `tts.sh up`, then 10 uplinks that do not count.
 2. Before each attempt: `tts/provision.py` with a new gateway EUI. This server keeps the last round trips of a gateway for
-   3 minutes, and it chooses the window with them. With a new gateway, a run does not depend on the one before.
+   30 minutes, and it chooses the window with them. With a new gateway, a run does not depend on the one before.
 3. At the end, also after an error or a stop: `tts.sh down`, then `bench.sh up` with the default settings. The next campaign
    with ChirpStack applies all its settings again.
 
@@ -326,7 +326,7 @@ There are differences in the check of a run:
 `runs.csv` has all the 55 uplinks of a run. `analyse.py e17` leaves the first 5 out, because the server uses the round trip
 only after 5 answers of a gateway. `predict.sh` makes the prediction of E17 from `data/e0-tts`.
 
-`pilot5` and `e19` use the same server with one line changed: it compares the time with the complete round trip, and not with
+`pilot5` and `e19` use the same server without the division of the round trip by two: it compares the time with the complete round trip, and not with
 one half of it (`tts/full-rtt.patch`). `campaign.py` starts it with this command and not with `tts.sh up`:
 
 ```sh
@@ -417,9 +417,9 @@ The gateway program is slow if it waits more than 10 ms before it reads an order
 (`lead_min_us` below -10000). The order then has a smaller lead time than on a real
 gateway, and its class can change. The limit was fixed before E1, from the runs in
 `data/e0` and `data/validation` (24 December 2026): 67 runs, 5119 orders, median
-0.73 ms, 99 % below 1.6 ms, 99.9 % below 2.2 ms, largest 3.5 ms. A later run had
-4.6 ms. The rule does not look at the class of the uplink, so it cannot push the
-result in one direction.
+0.73 ms, 99 % below 1.6 ms, 99.9 % below 2.2 ms, largest 3.5 ms. The largest wait of all
+the later runs is 9.4 ms (E4), and that of the published validation 9.6 ms. The rule does
+not look at the class of the uplink, so it cannot push the result in one direction.
 
 Do not use the computer during a campaign: its load changes the server time.
 

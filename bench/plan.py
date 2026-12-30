@@ -28,7 +28,7 @@ The columns that came with several gateways are empty if a run does not use them
   stat                         1: the gateway sends its report each 30 s
   repeat, repeat_after_s       each device sends the same frame again, N times, each S seconds
   fcnt_check                   1: the server refuses a frame counter that it already saw
-  server                       "tts": The Things Stack. "tts-full-rtt": the same with one line changed. Empty: ChirpStack. All the runs of a list have the same one
+  server                       "tts": The Things Stack. "tts-full-rtt": the same without the division of the round trip by two. Empty: ChirpStack. All the runs of a list have the same one
 """
 
 import csv
@@ -124,7 +124,7 @@ CAMPAIGNS = {
     "e22": NORMAL | {"delay_ms": [100, 380, 600], "loss_pct": [1, 5, 10], "bridge": ["gateway"]},
     # One short run with its hardest setting, before it. It is not a result.
     "pilot7": NORMAL | {"delay_ms": [600], "loss_pct": [10], "bridge": ["gateway"], "uplinks": [10], "repetitions": 1},
-    # The same server with one line changed (bench/tts/full-rtt.patch). First one run that is not a result.
+    # The same server without the division of the round trip by two (bench/tts/full-rtt.patch). First one run that is not a result.
     "pilot5": CHANGED | {"delay_ms": [350], "repetitions": 1},
     "e19": CHANGED | {"delay_ms": [*range(200, 501, 50), 600, 700]},
     # One short run for each mechanism of e11 to e16, before their first night. It is not a result.

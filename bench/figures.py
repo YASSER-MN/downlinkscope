@@ -386,7 +386,7 @@ def gateways(data: pathlib.Path):
     ax.text(112, 350, "écart de 200 ms", fontsize=7.5, ha="right", va="center")
     ax.text(140, 560, "copie lente ignorée :\nla passerelle rapide répond", ha="center", va="center")
     ax.text(190, 238, "la passerelle lente répond", ha="center", va="center", rotation=24, rotation_mode="anchor")
-    ax.text(380, 200, "(la première passerelle\nest la plus rapide)", ha="center", va="center", color=SECOND, fontsize=7.5)
+    ax.text(380, 200, "impossible : la passerelle lente\nserait la plus rapide", ha="center", va="center", color=SECOND, fontsize=7.5)
     ax.set_xlim(0, 450)
     ax.set_ylim(0, 650)
     ax.set_xlabel("délai de la passerelle rapide, en ms")
@@ -399,12 +399,12 @@ def gateways(data: pathlib.Path):
 
 
 def servers(data: pathlib.Path):
-    """The same slow link with two servers (E1 above E17). With the data of E19: the second server, official and with one
-    line changed. Dark: lost, although RX2 was possible."""
+    """The same slow link with two servers (E1 above E17). With the data of E19: the second server, official and without the
+    division of the round trip by two. Dark: lost, although RX2 was possible."""
     titles = {
         "e1": "ChirpStack 4.20.1 : RX1, puis RX2 après un refus",
         "e17": "The Things Stack 3.37.0 : une seule fenêtre, choisie avec l'aller-retour (E17)",
-        "e19": "La même version avec une ligne changée : l'aller-retour entier (E19)",
+        "e19": "La même version sans la division par deux : l'aller-retour entier (E19)",
     }
     names = ("e17", "e19") if (data / "e19/points.csv").exists() else ("e1", "e17")
     figure, axes = plt.subplots(2, 1, figsize=(WIDTH, 3.4), sharex=True, layout="constrained")
@@ -424,7 +424,7 @@ def servers(data: pathlib.Path):
             rows = [row for row in rows if name != "e1" or row["delay_ms"] % 50 == 0]
             measured(ax, [row["delay_ms"] for row in rows], rows, color)
         if name == "e19":
-            for place, text in ((105, "acceptés en RX1"), (500, "acceptés en RX2"), (885, "sans ordre")):
+            for place, text in ((105, "acceptés en RX1"), (500, "acceptés en RX2"), (885, "sans ordre\n(prédiction)")):
                 ax.text(place, 50, text, ha="center", va="center")
         else:
             limits = [float(row["limit_ms"]) for row in read(data / name / "limits.csv")]  # from the shortest delay to the longest
@@ -464,9 +464,8 @@ def rhythm(data: pathlib.Path):
                 patch.set(color=GREEN, alpha=1)
         ax.set_title(title)
         ax.set_ylim(0, 1.12 * max(counts))
-        ax.set_yticks([])
-        ax.set_ylabel("nombre de réponses")
-        ax.spines["left"].set_visible(False)
+        ax.set_yticks(range(0, round(1.12 * max(counts)), 5 if max(counts) < 25 else 20))
+        ax.set_ylabel("réponses, en %")
         fast = 100 * sum(value < FAST_US / 1000 for value in values) / len(values)
         ax.text(321, 0.93 * ax.get_ylim()[1], f"rapides\u00a0: {french(fast)}\u00a0%", va="top", fontsize=7.5, color=GREEN, fontweight="bold")
         if name == "e1":
@@ -490,7 +489,8 @@ def rhythm(data: pathlib.Path):
 
 def rule(data: pathlib.Path):
     """Each order of E17 and E19 near the limit between the two windows: the round trip A, and the time that is left before RX1 when the
-    order leaves the server. The line is the rule that this traffic gives (tts/rule.py)."""
+    order leaves the server. The orders of E17 give the rule (tts/rule.py). Those of E19 do not give its factor: they only agree with the
+    complete round trip, so this line is dashed."""
     found = {row["experiment"]: row for row in read(data / "rule.csv")}
     figure, axes = plt.subplots(1, 2, figsize=(WIDTH, 2.7), sharey=True, layout="constrained", gridspec_kw={"width_ratios": (1.55, 1)})
     panels = (("e17", "a) E17, le serveur officiel\u00a0: A\u00a0/\u00a02 + {}\u00a0ms", (875, 1225)), ("e19", "b) E19\u00a0: A + {}\u00a0ms", (370, 630)))
@@ -501,7 +501,8 @@ def rule(data: pathlib.Path):
             near = [order for order in orders if order.rx1 == rx1 and not order.first and ends[0] < order.round_trip_us / 1000 < ends[1]]
             ax.plot([order.round_trip_us / 1000 for order in near], [order.left_us / 1000 for order in near], "o", ms=2.6, mfc=color, mec="none",
                     label=label, zorder=4)  # fmt: skip
-        ax.plot(ends, [factor * end + constant for end in ends], color=TEXT, lw=1.1, label="règle donnée par ces ordres", zorder=5)
+        style, label = ("-", "a) règle donnée par ces ordres") if name == "e17" else ((0, (5, 2)), "b) règle attendue")
+        ax.plot(ends, [factor * end + constant for end in ends], color=TEXT, lw=1.1, ls=style, label=label, zorder=5)
         ax.set_title(title.format(french(constant, 1)))
         ax.set_xlim(*ends)
         ax.set_ylim(485, 603)
@@ -509,7 +510,8 @@ def rule(data: pathlib.Path):
         ax.set_xlabel("aller-retour A de la liaison, en ms")
     axes[0].set_xticks(range(900, 1201, 50), [french(value) for value in range(900, 1201, 50)])
     axes[0].set_ylabel("temps restant avant RX1, en ms")
-    figure.legend(*axes[0].get_legend_handles_labels(), loc="outside lower center", ncols=3, frameon=False, fontsize=7.5, handlelength=1.5, columnspacing=1.6)
+    marks = dict(pair for ax in axes for pair in zip(*reversed(ax.get_legend_handles_labels()), strict=True))
+    figure.legend(marks.values(), marks.keys(), loc="outside lower center", ncols=4, frameon=False, fontsize=7.5, handlelength=1.9, columnspacing=1.3)
     return figure
 
 FIGURES = {"delay": delay, "limits": limits, "causes": causes, "loss": loss, "load": load, "settings": settings, "gateways": gateways, "servers": servers, "rhythm": rhythm, "rule": rule}

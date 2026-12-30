@@ -76,7 +76,7 @@ python3 bench/analyse.py --limits "${RUNS[@]}" --bridge gateway >data/prediction
 if [[ -d ${SECOND_RUNS} ]]; then
     delays=(0:1000:50 225:225:1 275:275:1 475:475:1 525:525:1 575:575:1 725:725:1 775:775:1)
     python3 bench/model.py "${SECOND_RUNS}" --server tts --delays "${delays[@]}" >data/prediction-e17.csv
-    # Section 17: the same server with one line changed, and the same delays, for the figure.
+    # Section 17: the same server without the division by two, and the same delays, for the figure.
     python3 bench/model.py "${SECOND_RUNS}" --server tts --full-rtt --delays "${delays[@]}" >data/prediction-e19.csv
     python3 bench/analyse.py --limits "${SECOND_RUNS}" --server tts >data/prediction-limits-3.csv
 else

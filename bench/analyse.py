@@ -35,7 +35,7 @@ Two questions about each limit are separate:
 e17 is with the second server. The first 5 uplinks of each run do not count, so the classes come from the
 files runs/*.tool.csv, and not from runs.csv. The five runs of a delay are compared together. There are three limits:
 the end of RX1, the start of RX2 and its end. RX2 starts and ends, so each of the two has its side of the
-delay with the highest rate. e19 is the same server with one line changed. It has the same rules and no limits: its
+delay with the highest rate. e19 is the same server without the division by two. It has the same rules and no limits: its
 delays are far from them.
 """
 

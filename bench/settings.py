@@ -43,7 +43,7 @@ FORGET_S = 125
 # The median of p of a run with the default settings. The runs of e0 and e1: 325.8 to 355.3 ms.
 P_RANGE_MS = (300, 400)
 # The second server. What a run needs in these columns, because no program changes these settings there.
-# Its names in a list, and the command of bench/tts.sh that starts it. The second one has one line changed.
+# Its names in a list, and the command of bench/tts.sh that starts it. The second one does not divide the round trip by two.
 SECOND = {"tts": "up", "tts-full-rtt": "up-full-rtt"}
 SECOND_SETTINGS = {"region_delay_s": "1", "dedup_ms": "200", "rx2_sf": "9", "rx_window": "0", "fcnt_check": "", "priority": "",
                    "second_delay_ms": "", "bridge": ""}  # fmt: skip
@@ -192,7 +192,7 @@ class Server:
 
 class SecondServer:
     """The Things Stack, with the same functions as Server. It listens on the address of ChirpStack, so only one of
-    the two can run. It keeps the last 20 round trips of a gateway for 3 minutes, also those of the run before,
+    the two can run. It keeps the last 20 round trips of a gateway for 30 minutes, also those of the run before,
     and it chooses the window with them. So each attempt has a new gateway. name: one of SECOND."""
 
     def __init__(self, path: pathlib.Path, name: str, execute: Callable[[Step], None] | None = None) -> None:

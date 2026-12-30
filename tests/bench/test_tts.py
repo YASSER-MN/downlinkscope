@@ -608,7 +608,7 @@ class SecondNight(unittest.TestCase):
         self.assertNotEqual(json.loads(self.note.read_text(encoding="ascii")), settings.DEFAULTS)  # not known for the next campaign
 
     def test_variant(self):
-        """The server with one line changed. All the other steps are the same."""
+        """The server without the division by two. All the other steps are the same."""
         self.runs = [run | {"server": "tts-full-rtt"} for run in self.runs]
         self.write()
         self.assertEqual(self.main("1"), 0)

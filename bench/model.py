@@ -55,7 +55,7 @@ A = 2 d + e of the gateway, and it chooses one window. There is no second order 
   no order  else
   lost      if the gateway does not accept the order
 
-With --full-rtt, the server has one line changed (experiment E19): A in the place of A / 2. The gateway is the same.
+With --full-rtt, the server does not divide the round trip by two (experiment E19): A in the place of A / 2. The gateway is the same.
 
 The interval is that of a campaign, as above. In each simulated campaign all the values of p also move together,
 by -5 to +5 ms. The last column: the uplinks that are lost, and an order for RX2 was possible.
@@ -372,7 +372,7 @@ def main() -> int:
     parser.add_argument("--jitter", metavar="MS", help="standard deviation of the delay of each datagram")
     parser.add_argument("--bridge", choices=("gateway",), help="the bridge runs on the gateway, not next to the server")
     parser.add_argument("--server", choices=(SECOND,), help="The Things Stack, and not ChirpStack. Only with -m, -R, --delays, --e, --k and --full-rtt")
-    parser.add_argument("--full-rtt", action="store_true", help="only with --server: the server with one line changed (E19)")
+    parser.add_argument("--full-rtt", action="store_true", help="only with --server: the server without the division by two (E19)")
     args = parser.parse_args()
     if args.full_rtt and not args.server:
         parser.error("--full-rtt: only with --server")
