@@ -27,8 +27,8 @@ import matplotlib.pyplot as plt  # noqa: E402
 BLUE, ORANGE, GREEN = "#257de0", "#f47230", "#00b894"  # RX1, RX2 (SF12), RX2 at SF9
 TEXT, SECOND, GRID, WHITE = "#191919", "#666666", "#e4e4e4", "#ffffff"
 WIDTH = 16 / 2.54  # width of the text of the report, in inches
-# Average latency from a LoRaWAN gateway to ChirpStack over a geostationary satellite: Stiri et al., 2026, section 3.1.
-SATELLITE_MS = 343.7
+# Half of the mean round trip of a LoRaWAN gateway behind a geostationary satellite, 685 ms: Stiri et al., 2026, section 3.1.
+SATELLITE_MS = 342.5
 M_MS = 42.5  # lead time that the gateway needs
 STYLE = {
     "font.family": "DejaVu Sans", "font.size": 8.5,  # it comes with matplotlib, so each computer has it
@@ -83,9 +83,9 @@ def measured(ax, x, rows, color, size=4.6, bars=None, hollow=False):
     ax.plot(x, y, "o", ms=size, mfc=inside, mec=ring, mew=1.2 if hollow else 0.9, zorder=5, clip_on=False)
 
 
-def add_key(ax, **place):
+def add_key(ax, line="prédiction publiée", **place):
     """What a line and a point are, the same in each figure."""
-    ax.plot([], [], color=SECOND, label="prédiction publiée")
+    ax.plot([], [], color=SECOND, label=line)
     ax.plot([], [], "o", ms=4.6, color=SECOND, label="mesure")
     ax.legend(**{"ncols": 2} | place, frameon=False, handlelength=1.5, columnspacing=1.2, borderaxespad=0, fontsize=7.5)
 
@@ -400,11 +400,11 @@ def gateways(data: pathlib.Path):
 
 def servers(data: pathlib.Path):
     """The same slow link with two servers (E1 above E17). With the data of E19: the second server, official and without the
-    division of the round trip by two. Dark: lost, although RX2 was possible."""
+    division of the round trip by two. Dark: lost, although RX2 was possible. This figure must also be clear without the report."""
     titles = {
         "e1": "ChirpStack 4.20.1 : RX1, puis RX2 après un refus",
-        "e17": "The Things Stack 3.37.0 : une seule fenêtre, choisie avec l'aller-retour (E17)",
-        "e19": "La même version sans la division par deux : l'aller-retour entier (E19)",
+        "e17": "The Things Stack 3.37.0 : la fenêtre est choisie avec la moitié de l'aller-retour",
+        "e19": "La même version, modifiée : la fenêtre est choisie avec l'aller-retour entier",
     }
     names = ("e17", "e19") if (data / "e19/points.csv").exists() else ("e1", "e17")
     figure, axes = plt.subplots(2, 1, figsize=(WIDTH, 3.4), sharex=True, layout="constrained")
@@ -436,18 +436,18 @@ def servers(data: pathlib.Path):
         if name == "e17":
             ax.text(660, 25, "acceptés\nen RX2", ha="center", va="center")
             ax.text(387, 78, "perdus : RX2\nreste possible", ha="center", va="center", bbox={"fc": WHITE, "ec": "none", "pad": 1.5, "alpha": 0.8}, zorder=6)
-            ax.text(SATELLITE_MS + 7, 20, "liaison par\nsatellite", va="center", fontsize=7.5, linespacing=1.1)
+            ax.text(SATELLITE_MS + 7, 22, "liaison par\nsatellite\n(343 ms)", va="center", fontsize=7.5, linespacing=1.1)
         elif name == "e1":
             ax.text(sum(limits) / 2 + 14, 80, "RX2", ha="center", va="center")
         ax.set_title(f"{letter}) {titles[name]}")
-        percent_axis(ax, "part des messages")
+        percent_axis(ax, "messages (cumul)")
         ax.set_xlim(0, 1000)
     if names[0] == "e17":  # the free place is narrow
-        add_key(axes[0], loc="center right", bbox_to_anchor=(1, 0.8), ncols=1)
+        add_key(axes[0], line="prédiction faite\navant la mesure", loc="center right", bbox_to_anchor=(1, 0.78), ncols=1)
     else:
         add_key(axes[0], loc="center right", bbox_to_anchor=(1, 0.62))
     axes[1].set_xticks(range(0, 1001, 100), [french(value) for value in range(0, 1001, 100)])
-    axes[1].set_xlabel("délai de la liaison dans un sens, en ms")
+    axes[1].set_xlabel("délai de la liaison dans un sens, en ms (en gras : la moitié des messages y change de résultat)")
     return figure
 
 

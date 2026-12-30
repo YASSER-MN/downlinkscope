@@ -3,7 +3,7 @@
 # second_machine.sh - repeat the work on another computer (docs/spec/SPEC.md: experiment E6, section 18).
 #
 # Usage: bash bench/second_machine.sh check
-#          without Docker and without root rights, about 5 minutes: build, tests, then the predictions,
+#          without Docker and without root rights, 5 to 8 minutes: build, tests, then the predictions,
 #          the tables and the figures again from data/. Each file of data/ must stay the same, byte for byte
 #        bash bench/second_machine.sh measure [MAX_RUNS]
 #          the test bench, one short measurement, then E6: 84 runs, about 3 hours. It needs Docker, and sudo

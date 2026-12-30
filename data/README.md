@@ -53,7 +53,7 @@ measurement. `bench/README.md` explains the bench, and `docs/spec/SPEC.md` the e
 | `NAME/runs/RUN.json` | the settings and the environment of the run: commit, date, kernel, versions, digests of the images | `bench/run.sh` |
 | `NAME/points.csv` | the runs of a setting together, next to the prediction | `bench/analyse.py` |
 | `NAME/limits.csv` | the measured limits of the delay, next to the prediction | `bench/analyse.py` |
-| `e6/limits.csv` | the limits of the two computers, and the equation with the `p` of each one | `bench/second_machine.py` |
+| `e6/limits.csv` | the limits of the two computers, and the equation with the `p` of each one. The other times of the equation (`e`, `k`, `p2`) are those of the first computer, as published | `bench/second_machine.py` |
 | `NAME/causes.csv` | the answers of the gateway for each setting | `bench/causes.py` |
 | `NAME/secondary.csv` | the limits again with a second method, from the time that was left for each uplink, and the time that the gateway really needs | `bench/secondary.py --experiment NAME` |
 | `e1/rhythm.csv` | the time of the server and of the gateway program for each moment of a period of 12.5 s: the answers are fast for 2 s of each period | `bench/rhythm.py data/e1` |
@@ -61,6 +61,8 @@ measurement. `bench/README.md` explains the bench, and `docs/spec/SPEC.md` the e
 | `refused.csv` | each attempt of a campaign that is not in its `runs.csv`, with the reason: a check found a problem, or the run was stopped. Twelve complete runs are in it too, with their result: one of E0, whose program was not yet in Git, five of E4 that were measured again because the server was slower than in the other runs, five of E3 that are not used because this experiment moved to the second computer, and one of E22 that was not necessary, because a check had refused its first attempt wrongly | the file `reason.txt` of each attempt |
 | `clock.csv` | the clock of the laptop each 15 s during its measurements since 27 December: jump in s, and speed against the clock of the processor in millionths. Time of the laptop, UTC + 1 h | `bench/clock.py`, a part of the program of the student that starts the campaigns of the laptop |
 | `speed.csv` | the speed of the laptop each 15 s since 28 December: time of a fixed calculation in µs, just after a pause and the shortest of five, load of the system, and `loop` = 1 if `bench/background.py` keeps the processor awake | the same program |
+| `load-pairs.csv` | each run of E3, E8 and E15 against simulated runs that send at the same moments: the mean difference for each setting, and its interval at 95 %. This comparison came after the runs | `bench/load.py data/e6/runs --pairs --runs 10` |
+| `link-loss.csv` | the loss that the link of E2 really had in each direction, from the uplinks without a round trip in the recordings | `bench/recheck.py captures --write-loss` |
 | `captures.sha256` | the checksum of the recording of each run: `NAME/RUN.pcap` | the file of the recordings (below) |
 | `fuzz.csv` | the decoders (`fuzz_semtech`) and the linker with the report (`fuzz_sequence`) with random inputs and sanitizers: time limit in s, number of inputs, parts of the code that they reach, number of findings, and the commit or the version of the program | `make fuzz FUZZ_TIME=3600`, numbers copied from its output |
 
@@ -152,7 +154,7 @@ of the cases. In the stored tables, it contains the value of the equation for ea
 
 ## Computer and versions
 
-- **Laptop:** `e0`, `e1`, `e2`, `e4`, `e17` to `e20`, and all the folders without a number. Windows 11, WSL 2 with Debian 13, kernel 6.18.58.1, 8 processors.
+- **Laptop:** `e0`, `e1`, `e2`, `e4`, `e17` to `e20`, `e22`, and all the folders without a number. Windows 11, WSL 2 with Debian 13, kernel 6.18.58.1, 8 processors.
 - **Server of the university:** `e3`, `e5` to `e16`, and `e21`. Debian 13 in an LXC container on Proxmox VE, AMD EPYC 9554, 4 processors.
 
 The same versions on the two computers:

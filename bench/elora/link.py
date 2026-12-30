@@ -14,7 +14,7 @@ The program downlinkscope captures on elora0, on the side of the gateway, as on 
 
 Usage: bench/elora/link.py --delay-ms D --minutes M --number N FOLDER
 N gives the random numbers and the EUI of the gateway: use each number one time only, because
-the server keeps the round trips of a gateway for 3 minutes.
+the server keeps the round trips of a gateway for 30 minutes.
 Files in FOLDER: capture.pcap, table.csv, summary.txt, last.txt, emulator.txt, run.json
 """
 

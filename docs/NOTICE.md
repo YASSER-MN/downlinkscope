@@ -89,14 +89,14 @@ build/downlinkscope -r capture.pcap -s               # sur votre ordinateur
 | `-d` | écrire l'aller-retour de la liaison et le temps du serveur, pour chaque passerelle |
 | `-a` | écrire une ligne pour chaque alarme : ancienne trame rejouée, rafale de demandes d'adhésion, temps d'émission trop long |
 | `-o FICHIER` | écrire un fichier CSV, une ligne pour chaque message montant |
-| `-R SECONDES` | délai RX1, un nombre entier de 1 à 15 (défaut : 1) |
+| `-R SECONDES` | délai RX1, un nombre entier de 1 à 15 (défaut : 1), le même pour tous les capteurs |
 | `-m MS` | avance dont la passerelle a besoin avant une émission, avec un point décimal (défaut : `-m 42.5`) |
 
 Il faut exactement une source, `-r` ou `-i`. Les autres options se combinent.
 
 ## 5. Lire le résultat
 
-### Les états d'un message
+### États d'un message
 
 | État | Signification |
 |---|---|
@@ -111,13 +111,13 @@ Un **ordre** est le paquet du serveur qui demande à la passerelle d'émettre un
 émet encore un autre message à l'instant prévu, la passerelle abandonne l'ordre sans le
 dire au serveur. L'outil calcule ce cas : `Accepted orders with a busy radio`.
 
-### La marge
+### Marge
 
 L'avance d'un ordre est le temps entre son arrivée à la passerelle et l'instant d'émission. La
 marge est cette avance moins `m`, l'avance dont la passerelle a besoin (section 6). Au-dessus de 0,
 l'ordre arrive à temps. L'option `-s` donne la distribution de la marge, et l'option `-o` sa valeur pour chaque message.
 
-### Où passe le temps
+### Aller-retour et temps du serveur
 
 L'option `-d` sépare l'aller-retour de la liaison (`Round trip`) et le temps du serveur
 (`Server`). La dernière ligne donne le plus long aller-retour qui permet encore RX1, puis RX2 :
@@ -130,9 +130,9 @@ Gateway d15c000000000001: 10 uplinks, 10 with a round trip, 10 with an order
   RX1 in time up to a round trip of 618.405 ms, RX2 up to 809.202 ms
 ```
 
-Ici, l'aller-retour dure 762 ms : trop pour RX1, assez court pour RX2. Ces deux limites sont des
-allers-retours : elles sont deux fois plus grandes que les limites du tableau de la section 6, qui
-sont celles d'un seul sens. La limite de RX2 est valable si le pont envoie le deuxième ordre
+Ici, l'aller-retour dure 762 ms : il est trop long pour RX1, et assez court pour RX2. Ces deux limites
+sont des allers-retours : elles sont deux fois plus grandes que les limites du tableau de la section 6,
+qui sont celles d'un seul sens. La limite de RX2 est valable si le pont envoie le deuxième ordre
 seulement après un refus, comme ChirpStack par défaut.
 
 Le pont doit être du côté du serveur. S'il est sur la passerelle, le `PUSH_ACK` ne traverse pas la
@@ -142,7 +142,7 @@ Si plusieurs passerelles reçoivent les messages, l'option `-d` compte aussi les
 seraient arrivées à temps par une autre passerelle. Avec une capture pour chaque passerelle,
 `mergecap` les réunit. Leurs horloges doivent être synchronisées à une milliseconde près.
 
-### Les réponses réellement émises
+### Réponses réellement émises
 
 Une passerelle envoie un rapport toutes les 30 secondes, avec le nombre de messages qu'elle a émis
 (`txnb`). S'il y en a deux ou plus, l'option `-s` ajoute un tableau : les réponses acceptées, les réponses
@@ -189,7 +189,7 @@ Highest transmit time in one hour
   869.4-869.65 MHz   213.688 s of 360 s
 ```
 
-### Le fichier CSV
+### Fichier CSV
 
 ```sh
 build/downlinkscope -r tests/golden/smoke-d380.pcap -o resultat.csv
@@ -218,6 +218,10 @@ Avec un mauvais `R`, presque tous les messages sont `NO_ORDER`, et l'outil donne
 
 Si `R` a une seconde de moins que le réseau, les messages paraissent tous en `RX2`. L'outil écrit alors `10 orders come 5 s after an uplink of
 their device, and R is 4 s: check -R, or the server uses only RX2`. La deuxième possibilité est normale avec le réglage `rx_window=2`.
+
+L'outil prend une seule valeur de `R` pour tous les capteurs. Si quelques capteurs du réseau ont un autre délai, leurs réponses ont un
+mauvais état, et l'outil ne le dit pas toujours. Lancez alors l'outil une fois pour chaque valeur, sur le même fichier de capture, et gardez dans chaque
+fichier CSV seulement les lignes des capteurs qui ont cette valeur.
 
 ### Vérifier `m`
 
@@ -264,7 +268,7 @@ du serveur, et elle réduit la limite RX1 de la moitié de sa durée.
 | Réglage | Où | Limite RX1 | Limite totale | Coût |
 |---|---|---|---|---|
 | aucun changement | | 323 ms | 411 ms | |
-| pont (ChirpStack Gateway Bridge) sur la passerelle | son fichier de configuration : l'adresse du serveur MQTT dans `[integration.mqtt.auth.generic]` | la même | 823 ms | un programme de plus sur la passerelle, et `-d` ne mesure plus la liaison |
+| pont (ChirpStack Gateway Bridge) sur la passerelle | son fichier de configuration : l'adresse du serveur MQTT dans `[integration.mqtt.auth.generic]` | la même, selon le modèle | 823 ms | un programme de plus sur la passerelle, et `-d` ne mesure plus la liaison |
 | délai RX1 de 5 s | à **deux** endroits : `rx1_delay=5` dans `[regions.network]` de la région, et le délai RX1 du profil des capteurs | 2 322 ms | 2 322 ms | le capteur attend 4 s de plus |
 | fenêtre RX2 seulement | `rx_window=2` dans `[regions.network]` de la région | aucune | 823 ms | une seule bande de fréquences, et des réponses plus longues |
 | déduplication plus courte | `deduplication_delay="50ms"` dans `[network]` de `chirpstack.toml` | 399 ms | 449 ms | les copies tardives des autres passerelles sont ignorées |
@@ -274,7 +278,8 @@ alors la différence avant de répondre, et la limite RX1 reste à 323 ms.
 
 **Si la liaison perd des paquets**, le pont sur la passerelle aide aussi. Une réponse en RX2 traverse alors la liaison deux fois au lieu de
 quatre. Avec un délai de 380 ms et 5 % de pertes dans chaque sens, 8 % des réponses sont perdues au lieu de 18 %. Si le
-délai est plus court, TCP a aussi le temps de retransmettre un paquet perdu : avec 100 ms et 10 % de pertes, 0,4 % au lieu de 17 %.
+délai est plus court, TCP a aussi le temps de retransmettre un paquet perdu : avec 100 ms et 10 % de pertes, 0,4 % au lieu de 17 %. Mais
+une réponse retransmise arrive souvent trop tard pour RX1 : dans ce cas, 12 % des réponses partent en RX2.
 
 **Si beaucoup de capteurs demandent une réponse**, réglez aussi RX2 à SF9 (`rx2_dr=3` dans la région, et le même débit dans le
 profil des capteurs). Avec 50 capteurs et un délai de 100 ms, la radio émet alors 75 % des réponses au lieu de 49 %, et la
@@ -293,6 +298,7 @@ passerelle manque 23 % des messages montants au lieu de 38 %.
 | `0 datagrams` à la fin | aucun trafic sur le port UDP 1700 | vérifier l'interface (`lo` si le pont est sur la passerelle) et l'adresse du serveur |
 | `… malformed` à la fin | paquets que l'outil ne peut pas lire | la raison est entre parenthèses, et `-v` montre chaque paquet |
 | `… check -R` à la fin | le délai RX1 du réseau n'est pas celui de `-R` | la section 6 |
+| `… packets are missing: some classes can be wrong` | pendant une capture en direct, l'ordinateur n'a pas lu tous les paquets à temps. Un ordre perdu donne un mauvais état | recommencer avec `tcpdump`, puis analyser le fichier (section 3) |
 | `a signal came before the end of the file` | Ctrl-C pendant la lecture d'un fichier | les résultats portent seulement sur la partie déjà lue : relancer la commande |
 | `… are the maximum: the results end here` | plus de deux millions de messages, d'ordres ou de rapports | couper la capture en plusieurs fichiers, par exemple avec `editcap -i 86400` (un fichier par jour) |
 

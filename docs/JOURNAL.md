@@ -1160,3 +1160,57 @@ the branches of the program.
 - *The Things Stack forgets a round trip after 30 minutes*, and not after 3 (`pkg/gatewayserver/io`, and its documentation "Gateway Round Trip Times").
 - *Attempts and runs.* `refused.csv` has 41 lines: 10 attempts of E0, and 31 of the experiments. Of these 31, 25 were replaced (for 18 runs), 5 are the runs of E3 on the laptop, and one is
   the second attempt of E22 that does not count.
+
+## 2026-12-30: wrong programs, and the tests that must see them
+
+A test is useful only if it fails with a wrong program. So this reading had one question for each requirement of the tool: which wrong program passes all the tests?
+There were ten. Each of them fails now:
+
+| Wrong program | The test that sees it |
+|---|---|
+| it always says `0 dropped by the kernel` | the program stops for a moment, and 100,000 frames come. The received and the dropped ones are together 100,000 |
+| it sends one frame on the interface | the number of frames that leave the interface of a live capture is 0. The list of the forbidden functions also has those that give the descriptor of the capture |
+| a second Ctrl-C cuts the results | a stop signal while the program writes the CSV file |
+| the file of `-w` has one packet too many | traffic that goes on after the stop |
+| with `sudo`, it keeps the group of root | the groups of the process |
+| only one of the four lists has a limit | 257 orders, then two messages with 510 uplinks |
+| the rule for a wrong `-R` looks only at the last uplink | a unit test with two gateways |
+| the text for a wrong `-R` has no end | the complete text is compared |
+| the filter also takes TCP on port 1700 | two more frames in `malformed.pcap` |
+| the radio is never busy | a third real capture, `busy.pcap`: 10 orders with a busy radio, equal to the log of the gateway |
+
+The live tests also pass in a virtual machine with the kernel of Ubuntu 24.04. This machine is slow, and it showed two tests that depended on the speed of the computer. They
+do not any more. The random traffic for the alarms had an error in its own truth: a very old frame that the program has forgotten looks new, and then the frame before it is an
+older one. With the correction, 301 random captures are equal.
+
+**The program.**
+
+- *Many uplinks at the same time.* The search for the copies of a frame compared each uplink with all those of the last `R` + 1 s, and no signal could stop it. A sender can invent such
+  a burst. Now the uplinks are sorted. 300,000 uplinks with one time need 0.5 s, and they needed more than 30 s before. With the four lists full, the complete program needs 32 s and
+  0.81 GB.
+- *No memory for a JSON text.* The datagram counted as malformed. Now the program says it, and stops.
+- *The groups.* With `sudo`, the program kept only the main group of the user, so it could not write in the folder of another group. And with a file that is set-user-ID root, it stayed root.
+- *Missing packets.* If the kernel dropped packets, one more line says that some classes can be wrong.
+
+**The rule for a JSON text.** The program and the second reader did not agree about a text that is not UTF-8, which a gateway can send in the description of its status. The rule is in section 8
+of the specification now, and both programs follow it: 400,000 random datagrams without a difference.
+
+**What the specification did not say.** An answer goes to the wrong order if an order gets no answer and the same token comes again in 10 s. One value of `R` is for all the devices. After `R` + 1 s, a
+very late order can still change `NO_ORDER` to `LOST`. One unknown packet hides the others of its message. The program does not count the join accepts in the transmit time. The symbol `k` of the
+equation is the sum of two times.
+
+**The numbers.** No raw result, no published prediction and no published table changed: the new program reads the 1,751 recordings again, each table is equal, and `-a` finds no alarm.
+
+- *The load, run by run.* The published range of E3, E8 and E15 is for five random runs. But the seed of a run is its repetition, and the bench and the simulation draw the moments of the uplinks in
+  the same way. So each run has simulated runs with the same moments, and the comparison can be much sharper (`bench/load.py --pairs`, `data/load-pairs.csv`). The mean part of the transmitted
+  answers differs by 0.16 points at the most, and the part that the gateway did not hear by 0.13 points. This also gives the cause of the one rate of E15 below its range (24.5 %, and the range starts at 24.9 %): with
+  the moments of these five runs, the simulation gives 24.6 %.
+- *The loss of the link in E2.* The bench did not store the counters of `netem`. The recordings have the answer: without a loss, each `PUSH_DATA` has its `PUSH_ACK`. For 1, 5 and 10 %, the real
+  loss was 0.9, 5.0 and 10.6 % in each direction (`data/link-loss.csv`, made and checked by `bench/recheck.py`).
+- *E6.* The table of the second computer has 322.6 and 410.7 ms for the equation, because the published rule changes only `p`. With all the times of this computer, it gives 323.2 and 411.5 ms. The
+  measurement gives 322.5 and 412.5 ms, in steps of 5 ms. The README and the state of the project now say which value is which.
+- *The set of predictions of a campaign.* The analysis takes the set whose `p` is nearer to the measured one. This looks like a choice after the result. A new test shows that it is not: for each stored
+  campaign, the rule gives the last set that was on GitHub for its computer before its first run.
+- *The random tests again.* One more hour for each of the two programs with this version: 13.8 million inputs, no finding. The total is 103.7 million inputs (`data/fuzz.csv`).
+- *The time of the commands.* `bench/second_machine.sh check` needed 8 minutes on a virtual machine with two processors, and `make reproduce` 4 minutes. The README says "less than 10 minutes" now.
+- *The figure of the two servers* (`figures/servers.pdf`) is clear without the report now: the titles say which round trip the server uses, and the line says that the prediction came first.

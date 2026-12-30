@@ -16,7 +16,7 @@ that of one direction, and the limit of a window is the delay where half of the 
    repository before the measurement, was 307.2 and 403.0 ms.
 2. **The limits follow the time of the server.** During the project, the server became 27.5 ms faster. The published prediction
    moved the two limits by 14 and 7 ms, and the measurement, in steps of 2 ms, gives 14 and 8 ms. On a second computer, whose
-   server needs 310.8 ms, the limit of RX1 is between 320 and 325 ms, and the equation says 322.6 ms.
+   server needs 310.8 ms, the limit of RX1 is between 320 and 325 ms, and the equation says 323.2 ms.
 3. **The place of one program doubles the limit.** With the ChirpStack Gateway Bridge on the gateway, and no other change, it is
    823 ms instead of 411 ms (on the second computer). An exchange in RX2 then crosses the link two times and not four: with 380 ms and 5 % of
    losses in each direction, 8 % of the answers are lost instead of 18 %. With a shorter delay, TCP also has the time to repair a lost
@@ -29,7 +29,7 @@ that of one direction, and the limit of a window is the delay where half of the 
 Each number comes from `data/`: 1,751 runs, 124,395 messages. The recordings of all the runs are a file on the page "Releases", and
 `bench/recheck.py` makes each table again from them.
 
-## Check it in 5 minutes
+## Check it in less than 10 minutes
 
 On Debian 13 or Ubuntu 24.04, without Docker. Only the installation of the packages needs root rights.
 
@@ -68,12 +68,14 @@ make asan       # the same tests with AddressSanitizer and UndefinedBehaviorSani
 make lint       # clang-format check, cppcheck, clang-tidy, shellcheck, passive program
 make verify     # all of the above, the gate of each finished step
 make coverage   # the lines and branches of the C code that the tests reach
+make fuzz       # random inputs for the decoders and the linker, with clang
+make reproduce  # the predictions, tables and figures again from the stored results
 make help       # list all targets
 ```
 
 The test of the live capture uses a private network namespace. It needs no
 root rights and no network. If the computer does not permit such a namespace,
-the test prints `SKIPPED`.
+the test prints `SKIPPED`, and the last lines of `make test` name the parts that did not run.
 
 ## Use
 
@@ -133,8 +135,8 @@ The margin says how early the order came: the time from the uplink to the
 window, minus `m` (the time that the gateway needs before a transmission),
 minus the time from the uplink to the order. Above 0, the order comes in time.
 `R` and `m` are not in the packets, so give them to the program if the values
-are not the usual ones: `-R SECONDS` (1 to 15, default 1) and `-m MS` (default
-42.5).
+are not the usual ones: `-R SECONDS` (1 to 15, default 1, one value for all the
+devices) and `-m MS` (default 42.5).
 
 Example: `build/downlinkscope -r tests/golden/smoke-d380.pcap -o run.csv -s`,
 with a delay of 380 ms in each direction. Each order for RX1 comes about 145 ms
@@ -218,7 +220,7 @@ Limits:
   with `-o`, `-s`, `-d` or `-a`: about 100 MB for 139 000 uplinks with their answers.
   Above two million uplinks, the results end, but `-v` and the first two alarms go on.
 - With a wrong `-R`, each order searches all the uplinks of the last 35.8
-  minutes: 300 000 uplinks need 34 s, and 7 s with the correct value.
+  minutes: if 100 000 uplinks come in this time, the program needs 24 s, and 1.3 s with the correct value.
 - The filter `udp port 1700` reads the captured bytes. If another program
   stored so few bytes of a frame that the UDP ports are not in the file, the
   frame is not counted, also not as `TRUNCATED`.

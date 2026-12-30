@@ -27,7 +27,9 @@ The first version, with the results of all the experiments.
   longer than the law permits. With `-s`, also the highest transmit time of each band.
 - An uplink whose windows are not finished at the end of a capture does not count in the rates.
 - When the capture is open, the program gives up its special rights, after `sudo` and after `setcap`. So the files of `-o` and `-w` belong to the
-  user who typed `sudo`. These options never destroy the input, and an older file stays if the capture cannot start.
+  user who typed `sudo`, and they can be in each folder where this user can write, also through a group. These options never destroy the input, and an
+  older file stays if the capture cannot start.
+- If the computer does not read all the packets of a live capture in time, a line says how many are missing, and that some classes can be wrong.
 - If a capture has more than two million uplinks, orders or reports, the results end there, but `-v` and the alarms `REPLAY` and `JOIN_BURST` go on.
   A signal during the reading of a file gives the exit code 1: the results are not those of the complete file.
 
@@ -54,14 +56,18 @@ The first version, with the results of all the experiments.
 - `data/refused.csv`: each attempt of a campaign that was refused, with its reason.
 - `bench/recheck.py` reads the recording of each run again, and compares the result with the published table. The recordings are a file of
   this version on the page "Releases".
+- `bench/load.py --pairs` compares each run of the load with simulated runs that send at the same moments (`data/load-pairs.csv`), and
+  `bench/recheck.py` counts the losses that the link of E2 really had (`data/link-loss.csv`).
 - `bench/clock.py` measures the clock and the speed of the computer during a campaign (`data/clock.csv`, `data/speed.csv`).
 - Each table of limits has the two measured delays around the limit: the interval of the random draws alone is too narrow.
 - `bench/second_machine.sh` says before the build that a clone on a network share is not possible.
 - Correction: on a computer in French, or in another language with a decimal comma, `bench/run.sh` calculated wrong
   times, and the captures were too short. The language of the computer has no effect on the scripts now.
 
-- A test sends the frames of the reference captures again, byte for byte, with a RAW socket: also a fragment or a wrong length, which an
+- A test sends the frames of ten reference captures again, byte for byte, with a RAW socket: also a fragment or a wrong length, which an
   ordinary socket cannot send (`tests/golden/raw_replay.py`).
+- A third real capture is in the tests: ten devices, and a radio that is still busy for a third of the answers (`tests/golden/busy.pcap`).
+- `make test` ends with the names of the live tests that this computer does not permit.
 
 ### Results
 

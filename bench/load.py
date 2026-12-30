@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """load.py - simulation: how many acknowledgements leave the antenna when several devices send?
 
-Usage: load.py FOLDER... [--p2 MS] [--runs 40] [--curves | --half-duplex]
+Usage: load.py FOLDER... [--p2 MS] [--runs 40] [--curves | --half-duplex | --pairs]
   FOLDER         runs with the measured times of the server, for example data/e0/runs
   --curves       more numbers of devices, for the lines of the figure
   --half-duplex  the gateway hears nothing while it transmits, like a real one (experiment E15)
+  --pairs        each measured run of E3, E8 and E15 against simulated runs that send at the same moments
 
 Each device sends one confirmed uplink in each period of 20 s, at a random time. The
 order of the server arrives after a round trip of the network and one of the measured
@@ -26,6 +27,9 @@ Output, one line for each setting: the part of the uplinks with an accepted orde
 part whose order is transmitted, the range that contains the mean of five runs in 95 %
 of the cases, and the part of the time that the radio transmits. With --half-duplex also
 the part that is not received, and a range for each part. All the uplinks of the devices count.
+
+With --pairs, one line for each setting and each part: the measured mean, the simulated one, and the
+mean difference of the runs with its interval at 95 % (Student). This comparison came after the runs.
 """
 
 import argparse
@@ -50,6 +54,7 @@ PERIOD_S = 20.0
 SPACING_S = 10.0  # smallest time between two uplinks of one device
 DURATION_S = 300
 RX1_SF = 7
+STUDENT_OF_FIVE = 2.776  # five runs of each setting
 
 
 @dataclasses.dataclass(frozen=True)
@@ -104,9 +109,10 @@ def overlaps(frame: tuple[int, int, int], begin: int, end: int) -> bool:
     return frame[0] < end and frame[1] > begin
 
 
-def simulate(setting: Setting, times: Times, seed: int) -> tuple[float, ...]:
+def simulate(setting: Setting, times: Times, seed: int, draw: int | None = None) -> tuple[float, ...]:
     """Percent of the uplinks with an accepted order and with a transmitted one, and of the time on air.
-    If the gateway is half-duplex, also of the uplinks that it does not receive."""
+    If the gateway is half-duplex, also of the uplinks that it does not receive. With `draw`, the seed gives only
+    the moments of the uplinks, and this number gives the values of p."""
     generator = random.Random(seed)
     windows = {0: (1, 2), 1: (1,), 2: (2,)}[setting.rx_window]
     factors = {1: RX1_SF, 2: setting.rx2_sf}
@@ -123,6 +129,8 @@ def simulate(setting: Setting, times: Times, seed: int) -> tuple[float, ...]:
     looking = False
 
     uplinks = uplink_times(setting.devices, generator)
+    if draw is not None:
+        generator = random.Random(f"p {draw}")
     number = itertools.count()  # two events at the same time stay in the order of their creation
     arrivals = [time + round_trip + generator.choice(times.p) + times.k for time in uplinks]
     if setting.half_duplex:  # the end of each uplink. A frame that starts before this moment cannot change any more
@@ -199,6 +207,45 @@ def line(setting: Setting, times: Times, runs: int) -> dict:
     }
 
 
+def pairs(data: pathlib.Path, times: Times, draws: int) -> list[dict]:
+    """Each run of the three campaigns against the simulation of the same moments. The seed of a run is its repetition, and refsim.py
+    draws the moments as uplink_times() does. So only p, the queue and the radio can make a difference."""
+    lines = []
+    for name in ("e3", "e8", "e15"):
+        groups: dict[Setting, list[dict]] = {}
+        with (data / name / "runs.csv").open(newline="", encoding="ascii") as handle:
+            for run in csv.DictReader(handle):
+                window, factor = int(run["rx_window"] or 0), int(run["rx2_sf"] or 12)
+                setting = Setting(window, factor, int(run["devices"]), int(run["delay_ms"]), name == "e15")
+                groups.setdefault(setting, []).append(run)
+        for setting, runs in sorted(groups.items(), key=lambda item: dataclasses.astuple(item[0])):
+            parts = {"accepted": 0, "transmitted": 1} | ({"not_received": 3} if setting.half_duplex else {})
+            measured, simulated = {part: [] for part in parts}, {part: [] for part in parts}
+            for run in runs:
+                counts = {"accepted": int(run["RX1"]) + int(run["RX2"]), "transmitted": int(run["sent"])}
+                counts["not_received"] = int(run["not_received"] or 0)
+                results = [simulate(setting, times, int(run["repetition"]), draw) for draw in range(draws)]
+                for part, column in parts.items():
+                    measured[part].append(100 * counts[part] / int(run["uplinks"]))
+                    simulated[part].append(statistics.mean(result[column] for result in results))
+            for part in parts:
+                differences = [a - b for a, b in zip(measured[part], simulated[part], strict=True)]
+                half = STUDENT_OF_FIVE * statistics.stdev(differences) / len(differences) ** 0.5
+                lines.append(
+                    {
+                        "experiment": name,
+                        **{column: getattr(setting, column) for column in ("rx_window", "rx2_sf", "devices", "delay_ms")},
+                        "runs": len(runs),
+                        "quantity": part,
+                        "measured_pct": f"{statistics.mean(measured[part]):.2f}",
+                        "simulated_pct": f"{statistics.mean(simulated[part]):.2f}",
+                        "difference_points": f"{statistics.mean(differences):.2f}",
+                        "interval_points": f"{half:.2f}",
+                    }
+                )
+    return lines
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Simulated acknowledgements for several devices")
     parser.add_argument("folders", nargs="+", type=pathlib.Path, metavar="FOLDER")
@@ -208,6 +255,8 @@ def main() -> int:
     choice = parser.add_mutually_exclusive_group()
     choice.add_argument("--curves", action="store_true", help="the settings of the lines of the figure")
     choice.add_argument("--half-duplex", action="store_true", help="the gateway hears nothing while it transmits")
+    choice.add_argument("--pairs", action="store_true", help="the runs of E3, E8 and E15 against simulated runs with the same moments")
+    parser.add_argument("--data", type=pathlib.Path, default=pathlib.Path("data"), help="with --pairs: the folder of the campaigns")
     args = parser.parse_args()
     if args.runs < 2:
         parser.error("--runs must be 2 or more")
@@ -225,7 +274,7 @@ def main() -> int:
             k=one_value("k", None, measured.k),
         )
         settings = CURVES if args.curves else HALF_DUPLEX if args.half_duplex else SETTINGS
-        lines = [line(setting, times, args.runs) for setting in settings]
+        lines = pairs(args.data, times, args.runs) if args.pairs else [line(setting, times, args.runs) for setting in settings]
     except (OSError, ValueError, KeyError) as exc:
         print(f"load.py: error: {exc}", file=sys.stderr)
         return 2

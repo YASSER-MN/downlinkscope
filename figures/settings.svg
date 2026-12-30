@@ -1480,15 +1480,15 @@ z
    </g>
    <g id="text_20">
     <g id="patch_23">
-     <path d="M 164.327571 15.428608 
-L 305.573665 15.428608 
-L 305.573665 6.278022 
-L 164.327571 6.278022 
+     <path d="M 164.177617 15.428608 
+L 305.423711 15.428608 
+L 305.423711 6.278022 
+L 164.177617 6.278022 
 z
 " style="fill: #ffffff"/>
     </g>
     <!-- liaison par satellite (Stiri et al., 2026) -->
-    <g style="fill: #666666" transform="translate(165.152571 12.80185) scale(0.075 -0.075)">
+    <g style="fill: #666666" transform="translate(165.002617 12.80185) scale(0.075 -0.075)">
      <defs>
       <path id="DejaVuSans-36" d="M 3425 4513 
 L 3425 3897 
@@ -1604,8 +1604,8 @@ z
     </g>
    </g>
    <g id="line2d_19">
-    <path d="M 163.153177 182.499096 
-L 163.153177 3.00024 
+    <path d="M 163.003222 182.499096 
+L 163.003222 3.00024 
 " clip-path="url(#p7e30abdb97)" style="fill: none; stroke-dasharray: 2.7,2.7; stroke-dashoffset: 0; stroke: #191919; stroke-width: 0.9"/>
    </g>
    <g id="legend_1">

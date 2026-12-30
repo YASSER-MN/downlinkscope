@@ -2750,8 +2750,8 @@ z
     </g>
    </g>
    <g id="line2d_51">
-    <path d="M 183.158698 206.259096 
-L 183.158698 123.064078 
+    <path d="M 182.69205 206.259096 
+L 182.69205 123.064078 
 " clip-path="url(#p06e06e0a90)" style="fill: none; stroke-dasharray: 2.7,2.7; stroke-dashoffset: 0; stroke: #666666; stroke-width: 0.9"/>
    </g>
    <g id="patch_8">
@@ -2825,7 +2825,7 @@ L 438.376114 206.259096
    </g>
    <g id="text_35">
     <!-- liaison par satellite -->
-    <g style="fill: #191919" transform="translate(186.658556 184.236823) scale(0.075 -0.075)">
+    <g style="fill: #191919" transform="translate(186.191908 184.236823) scale(0.075 -0.075)">
      <use xlink:href="#DejaVuSans-4f"/>
      <use xlink:href="#DejaVuSans-4c" transform="translate(27.78125 0)"/>
      <use xlink:href="#DejaVuSans-44" transform="translate(55.5625 0)"/>
@@ -2849,7 +2849,7 @@ L 438.376114 206.259096
      <use xlink:href="#DejaVuSans-48" transform="translate(887.375 0)"/>
     </g>
     <!-- (Stiri et al., 2026) -->
-    <g style="fill: #191919" transform="translate(186.658556 192.772174) scale(0.075 -0.075)">
+    <g style="fill: #191919" transform="translate(186.191908 192.772174) scale(0.075 -0.075)">
      <defs>
       <path id="DejaVuSans-b" d="M 1984 4856 
 Q 1566 4138 1362 3434 

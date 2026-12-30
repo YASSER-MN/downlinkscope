@@ -52,14 +52,14 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 | `model.py` | predicted losses for each delay, from measured values |
 | `measures.py` | times of one run, used by the programs above |
 | `gateway/`, `semtech_queue.py` | the original queue of the Semtech gateway (`third_party/semtech`), for Python. `make bench-lib` builds it |
-| `load.py` | simulation of several devices with this queue |
+| `load.py` | simulation of several devices with this queue. With `--pairs`: each measured run against simulated runs that send at the same moments |
 | `predict.sh` | makes the files `data/prediction-*.csv` again, but not the one of `e22` |
 | `tcp_link.py` | the prediction of `e22`: what the TCP of Linux does on a slow link that loses packets |
 | `analyse.py` | compares the runs of an experiment with its published prediction |
 | `causes.py` | counts the answers of the gateway for each setting: `data/NAME/causes.csv` (`make reproduce`) |
 | `second_machine.sh`, `second_machine.py` | the same work on another computer, and the limits of the two computers in one table (E6) |
 | `secondary.py` | a second method for the limits: it measures from the capture how much time was left for each uplink, and how much time the gateway really needs (`secondary.py --experiment e4`, or `secondary.py FOLDER` for other runs) |
-| `rhythm.py` | why the server has two speeds: its fast answers in E1 come back every 12.5 s (`rhythm.py data/e1`) |
+| `rhythm.py` | when the answers of the server are fast: in E1, they come back every 12.5 s (`rhythm.py data/e1`) |
 | `figures.py` | figures of the report, from `data/` (`make reproduce`): PDF and SVG files that are the same on each computer, and PNG files with `--png` |
 | `plan.py` | list of the runs of a campaign, in `campaigns/` |
 | `trial.py` | puts the runs of a trial in the folders of their experiments, to test `analyse.py` and `causes.py` with real files |
@@ -75,7 +75,7 @@ Tested on Debian 13 in an LXC container on Proxmox VE (kernel 7.0).
 | `small_dns.py` | DNS server with a few names, for `run.sh diagnose`: `diagnose.py` on the gateway in four real cases, 1 minute. PASS if each exit code and each conclusion are correct |
 | `background.py` | keeps the processor or the disk busy, for `run.sh server-load`: does the time `p` of the server depend on a quiet computer? 9 runs, 13 minutes |
 | `clock.py` | records the clock and the speed of the computer during a campaign: `data/clock.csv` and `data/speed.csv` |
-| `recheck.py` | makes the table of each published run again from its recording, with the file of the recordings from the page "Releases" (`data/README.md`) |
+| `recheck.py` | makes the table of each published run again from its recording, with the file of the recordings from the page "Releases" (`data/README.md`). It also counts the losses that the link of E2 really had |
 | `data_sums.py` | checksums of `data/` (`make data-sums`, `make check-data`) |
 | `provision.py` | creates the application, device profile, gateway and devices |
 | `chirpstack/` | Docker Compose file and configuration, see `chirpstack/UPSTREAM.md` |
@@ -287,7 +287,8 @@ The program does not trust this file. A run is refused if one of these shows ano
   order goes to RX2;
 - the median of `p`: 300 to 400 ms with the default settings, 1 s more for each second that
   the device has more than the region, and less with a shorter deduplication delay. With random delays
-  (`jitter_ms`), the range is wider: 269 to 431 ms for 50 uplinks and 40 ms;
+  (`jitter_ms`), the range is wider: 269 to 431 ms for 50 uplinks and 40 ms. If the bridge is on the gateway and
+  the link loses packets, the value at 5 % decides, and not the median: many orders can wait for a repair of TCP;
 - `m`, `R` and the time from the first to the last uplink, in the result of the tool.
 
 In `runs.csv`, the columns `seen_capture` and `seen_mqtt` keep the first two. With
@@ -383,7 +384,7 @@ as a normal user. Debian 13 or Ubuntu 24.04:
 ```sh
 sudo apt install build-essential pkg-config libpcap-dev python3-venv jq git
 git clone https://github.com/YASSER-MN/downlinkscope && cd downlinkscope
-bash bench/second_machine.sh check      # 5 minutes, no Docker, no root rights
+bash bench/second_machine.sh check      # 5 to 8 minutes, no Docker, no root rights
 ```
 
 Make the clone on a disk of this computer, not on a network share (NFS). A home folder is often on one, and root cannot write there:

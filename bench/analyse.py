@@ -217,7 +217,8 @@ def predictions(name: str, data: pathlib.Path) -> dict[tuple, dict[str, tuple[fl
 
 
 def published(name: str, runs: list[dict], data: pathlib.Path) -> pathlib.Path:
-    """The folder of the predictions for these runs: the set whose p is nearer to their median p (sections 19 and 20)."""
+    """The folder of the predictions for these runs: the set whose p is nearer to their median p (sections 19 and 20). For each stored
+    campaign, this is also the last set that was public for its computer before its first run: tests/bench/test_analyse.py checks it."""
     values = [float(run["p_50_ms"]) for run in runs if run.get("p_50_ms")]
     if name in AGAIN:
         return data / AGAIN[name]

@@ -877,6 +877,19 @@ class Published(unittest.TestCase):
             self.assertEqual(analyse.published(name, runs(p, p, 9999), DATA), DATA / folder, (name, p))
         self.assertEqual(analyse.published("e5", [{"p_50_ms": ""}, {}], DATA), DATA)
 
+    def test_set_of_each_campaign(self):
+        """A choice by the measured p is not a choice after the result: for each stored campaign, it gives the last set that was on
+        GitHub for its computer before its first run. The times are those of the pushes."""
+        pushes = (("", "laptop", "2026-12-25T01:13:44Z"), ("p-315", "laptop", "2026-12-27T18:27:12Z"), ("p-311", "server", "2026-12-27T23:43:27Z"))
+        for name in ("e1", "e4", *analyse.FASTER_EXPERIMENTS, *analyse.AGAIN):
+            runs = analyse.read_csv(DATA / name / "runs.csv")
+            first = min(run["date"] for run in runs)
+            kernels = {json.loads(path.read_text(encoding="utf-8"))["kernel"] for path in (DATA / name / "runs").glob("*.json")}
+            self.assertEqual(len(kernels), 1, name)
+            computer = "laptop" if "WSL2" in kernels.pop() else "server"
+            before = [folder for folder, place, push in pushes if place == computer and push < first]
+            self.assertEqual(analyse.published(name, runs, DATA), DATA / before[-1], name)
+
     @staticmethod
     def cell(row, name):
         value, low, high = (row[f"{name}{end}_pct"] for end in ("", "_low", "_high"))

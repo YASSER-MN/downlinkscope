@@ -76,6 +76,17 @@ class Recheck(unittest.TestCase):
         shutil.copy(CAPTURE, self.captures / "e1/hidden.pcap")
         self.assertEqual(self.recheck()[::2], (1, "e1/hidden: a capture without a published run\n"))
 
+    def test_loss_of_the_link(self):
+        """The ten uplinks of the capture all have their PUSH_ACK, so the measured loss is 0. Another published table is an error."""
+        for folder in (self.captures, self.data):
+            shutil.copytree(folder / "e1", folder / "e2")
+        for name in ("e2/runs.csv", "e1/runs.csv"):
+            text = (self.data / name).read_text(encoding="utf-8").splitlines()
+            (self.data / name).write_text("\n".join([text[0] + ",delay_ms,loss_pct", *(row + ",380,10" for row in text[1:])]) + "\n")
+        self.assertEqual(self.recheck()[::2], (1, "link-loss.csv: another table than the published one\n"))
+        (self.data / "link-loss.csv").write_text("delay_ms,loss_pct,uplinks,round_trips,measured_loss_pct\n380,10,20,20,0.00\n")
+        self.assertEqual(self.recheck()[::2], (0, ""))
+
     def test_no_data(self):
         """An empty folder is not a success."""
         shutil.rmtree(self.data / "e1")

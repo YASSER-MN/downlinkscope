@@ -7,6 +7,7 @@ Usage: test_queue.py (from the root of the repository)
 
 import argparse
 import contextlib
+import csv
 import hashlib
 import json
 import os
@@ -358,6 +359,19 @@ class Load(unittest.TestCase):
     def test_one_device(self):
         for setting in ((0, 12, 1, 100), (0, 12, 1, 380), (1, 12, 1, 100), (2, 12, 1, 700)):
             self.assertEqual(load.simulate(load.Setting(*setting), self.TIMES, 1)[:2], (100, 100), setting)
+
+    def test_pairs(self):
+        """At 100 ms, the simulation of the same moments gives exactly what the bench measured with ten devices, in the three
+        campaigns. In the published table, no difference is larger than half a point."""
+        measured = load.measured_runs([ROOT / "data/e6/runs"], "")
+        values = {name: load.one_value(name, None, getattr(measured, name)) for name in ("e", "p2", "k")}
+        lines = load.pairs(ROOT / "data", load.Times(p=[p for run in measured.p for p in run], **values), 1)
+        near = [line for line in lines if (line["devices"], line["delay_ms"]) == (10, 100)]
+        self.assertEqual((len(lines), len(near), {line["difference_points"] for line in near}), (48, 12, {"0.00"}))
+        with (ROOT / "data/load-pairs.csv").open(newline="", encoding="ascii") as handle:
+            published = list(csv.DictReader(handle))
+        self.assertEqual(len(published), len(lines))
+        self.assertLess(max(abs(float(line["difference_points"])) for line in published), 0.5)
 
     def test_link_too_slow(self):
         for setting in ((0, 12, 1, 410), (1, 12, 1, 310), (2, 12, 1, 810)):
