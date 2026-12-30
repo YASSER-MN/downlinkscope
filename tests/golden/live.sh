@@ -13,8 +13,8 @@
 #   2. the file of -w, read with -r, gives the same output
 #   3. without the times and the addresses, the output is the reference text
 #
-# Then raw_replay.py sends all the reference captures, byte for byte, with a RAW socket: also the malformed frames, which
-# an ordinary socket cannot send. Without the times, the live output is the same text as for the files.
+# Then raw_replay.py sends ten of the reference captures, byte for byte, with a RAW socket: also the malformed frames,
+# which an ordinary socket cannot send. Without the times, the live output is the same text as for the files.
 
 set -euo pipefail
 export LC_ALL=C
@@ -40,6 +40,7 @@ if [[ ${2:-} != inside ]]; then
         exec sudo -n unshare --net "$0" "${program}" inside
     fi
     echo "live: SKIPPED: this computer permits no private network namespace"
+    echo "tests/golden/live.sh: the live capture (it needs a private network namespace)" >>"${DLS_NOT_TESTED:-/dev/null}"
     exit 0
 fi
 

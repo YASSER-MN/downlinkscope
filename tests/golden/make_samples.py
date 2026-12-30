@@ -155,6 +155,17 @@ def malformed() -> list[tuple[bytes, int]]:
     add(ipv4(semtech(TX_ACK, {"txpk_ack": {"error": "COLLISION_PACKET"}})))
     add(ipv4(semtech(TX_ACK, {"txpk_ack": {"warn": "TX_POWER", "value": 27}})))
     add(ipv4(semtech(TX_ACK, {"txpk_ack": {"error": 'NEW "CODE"\n\x1b[31m of a future gateway'}})))
+    # The program accepts more than JSON: a text that is not UTF-8 and has a TAB; a byte order mark, and the numbers 01, -.5 and 1.
+    add(ipv4(semtech(TX_ACK, b'{"txpk_ack":{"error":"caf\xe9\tnoir"}}')))
+    add(ipv4(semtech(PUSH_DATA, b'\xef\xbb\xbf{"stat":{"txnb":01,"lati":-.5,"alti":1.,"desc":"caf\xe9"}}')))
+    # 16 levels of brackets are permitted. BAD_JSON (2 times): 17 levels, and half of a character of two "\u".
+    add(ipv4(semtech(PUSH_DATA, b'{"stat":{},"x":' + 15 * b"[" + 15 * b"]" + b"}")))
+    add(ipv4(semtech(PUSH_DATA, b'{"stat":{},"x":' + 16 * b"[" + 16 * b"]" + b"}")))
+    add(ipv4(semtech(TX_ACK, rb'{"txpk_ack":{"error":"\ud83d"}}')))
+    # The filter refuses these two, so they give no line: the protocol TCP with port 1700, and UDP with port 1701.
+    packet = ipv4(push)
+    add(packet[:9] + b"\x06" + packet[10:])
+    add(packet[:22] + struct.pack(">H", 1701) + packet[24:])
     return frames
 
 

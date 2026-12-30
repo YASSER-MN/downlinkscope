@@ -27,6 +27,10 @@ LORAWAN = ["JOIN_REQUEST", "JOIN_ACCEPT", "UNCONFIRMED_UP", "UNCONFIRMED_DOWN", 
 CODES = ["TOO_LATE", "TOO_EARLY", "COLLISION_PACKET", "COLLISION_BEACON", "TX_FREQ", "TX_POWER", "GPS_UNLOCKED"]
 CODING_RATES = {"4/5": "4/5", "4/6": "4/6", "2/3": "4/6", "4/7": "4/7", "4/8": "4/8", "1/2": "4/8"}
 UINT32 = 2**32 - 1
+JSON_LEVELS = 16
+# A string, a bracket, or a number: also the forms of a number that JSON does not permit.
+JSON_TOKEN = re.compile(rb'"(?:[^"\\]|\\.)*"|[][{}]|-\.[0-9][-+.0-9eE]*|-?[0-9][-+.0-9eE]*', re.DOTALL)
+JSON_NUMBER = re.compile(rb"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?")
 SHOW_MORE = "--more" in sys.argv[2:]
 # The order of the names in the last line of the output.
 DATAGRAM_ERRORS = ["TRUNCATED", "NOT_UDP", "FRAGMENT", "BAD_HEADER", "SHORT", "BAD_VERSION", "BAD_TYPE", "BAD_JSON",
@@ -120,17 +124,47 @@ def integer(item: dict, name: str, lowest: int, highest: int) -> int:
     return int(value)
 
 
+def standard_text(data: bytes) -> bytes:
+    """The numbers 01, 1. and -.5 in the form of the standard. Too many levels of brackets are an error."""
+    level = 0
+
+    def change(found: re.Match) -> bytes:
+        nonlocal level
+        token = found[0]
+        level += (token in (b"{", b"[")) - (token in (b"}", b"]"))
+        if level > JSON_LEVELS:
+            raise Malformed("BAD_JSON")
+        if token[:1] in b'"[]{}' or JSON_NUMBER.fullmatch(token):
+            return token
+        try:
+            return repr(float(token)).encode()
+        except ValueError:
+            return token
+
+    return JSON_TOKEN.sub(change, data)
+
+
+def text_bytes(text: str) -> bytes:
+    """The bytes of a JSON text, also if they are not UTF-8."""
+    return text.encode("utf-8", "surrogateescape")
+
+
 def json_object(data: bytes) -> dict:
+    """The end of section 8, "Malformed datagrams", has the differences from the standard."""
+
     def first_counts(pairs):
         fields = {}
         for name, value in pairs:
             fields.setdefault(name, value)
         return fields
 
-    if re.search(rb"(?<!\\)(\\\\)*\\u0000", data):  # a zero byte can hide the text after it
+    escapes = re.sub(rb"\\[^u]", b"", data)  # only the escapes "\u" stay, then without the pairs that make one character
+    escapes = re.sub(rb"(?i)\\ud[89ab]..\\ud[c-f]..", b"", escapes)
+    if re.search(rb"(?i)[\x00-\x08\x0b\x0c\x0e-\x1f]|\\u(0000|d[89a-f])", escapes):
         raise Malformed("BAD_JSON")
+    text = standard_text(data.removeprefix(b"\xef\xbb\xbf")).decode("utf-8", "surrogateescape")
     try:
-        root = json.loads(data.decode("utf-8"), object_pairs_hook=first_counts)
+        root = json.loads(text, object_pairs_hook=first_counts, strict=False)
     except ValueError:
         raise Malformed("BAD_JSON") from None
     if not isinstance(root, dict):
@@ -162,18 +196,18 @@ def lorawan_text(payload: bytes) -> str:
 
 def payload_text(item: dict, counts: collections.Counter) -> str:
     """A bad payload does not refuse the message. The error is counted."""
-    size, text = integer(item, "size", 0, 255), field(item, "data", str)
+    size, text = integer(item, "size", 0, 255), text_bytes(field(item, "data", str))
     counts["packets"] += 1
-    core = text.rstrip("=")
+    core = text.rstrip(b"=")
     padding, complete = len(text) - len(core), -len(core) % 4
     try:
         if complete == 3 or padding not in (0, complete):
             raise Malformed("BAD_BASE64")
         if len(core) * 3 // 4 > 255:  # a radio packet has 255 bytes at most
             raise Malformed("BAD_SIZE")
-        if not re.fullmatch(r"[A-Za-z0-9+/]*", core):
+        if not re.fullmatch(rb"[A-Za-z0-9+/]*", core):
             raise Malformed("BAD_BASE64")
-        payload = base64.b64decode(core + "=" * complete)
+        payload = base64.b64decode(core + b"=" * complete)
         if len(payload) != size:
             raise Malformed("BAD_SIZE")
         return f"size={size} {lorawan_text(payload)}"
@@ -221,7 +255,7 @@ def packet_text(item, is_order: bool, counts: collections.Counter) -> str:
 
 def printable(text: str) -> str:
     """The text of a message must not control the terminal. The program keeps 31 bytes."""
-    return "".join(chr(b) if 32 <= b < 127 and b not in b'"\\' else f"\\x{b:02x}" for b in text.encode()[:31])
+    return "".join(chr(b) if 32 <= b < 127 and b not in b'"\\' else f"\\x{b:02x}" for b in text_bytes(text)[:31])
 
 
 def result_text(data: bytes) -> str:

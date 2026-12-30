@@ -1,0 +1,6 @@
+Gateway d15c000000000001: 30 uplinks, 30 with a round trip, 30 with an order
+                           min        5 %       50 %       95 %        max
+  Round trip in ms     760.233    760.369    760.448    760.637    760.710
+  Server in ms         308.728    308.795    310.467    311.741    311.852
+  RX1 in time up to a round trip of 647.033 ms, RX2 up to 823.516 ms
+

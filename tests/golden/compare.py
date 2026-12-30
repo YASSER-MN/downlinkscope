@@ -7,7 +7,7 @@ exception: a datagram can have two errors, and then the name of the error can
 differ, but the two programs must refuse the datagram.
 
 Usage: compare.py PROGRAM [COUNT] [SEED]      (default: 2000 datagrams, seed 1)
-A difference gives exit code 1. The capture stays in build/compare.pcap.
+A difference gives exit code 1. The capture stays beside PROGRAM: compare.pcap.
 """
 
 import base64
@@ -92,9 +92,9 @@ def message(rng: random.Random) -> bytes:
         data = data[:rng.randrange(len(data) + 1)]
     elif place < 0.08:
         data += rng.choice([b" ", b"\r\n", b"x", b"{}", b"\0"])
-    elif place < 0.10:  # an escape, or a control byte, at a random position
+    elif place < 0.12:  # an escape, a control byte, a text that is not UTF-8, or a part of a number, at a random position
         at = rng.randrange(len(data) + 1)
-        data = data[:at] + rng.choice([rb"\u0000", rb"\u005f", rb"\uZZZZ", b"\x01", b"\x1f"]) + data[at:]
+        data = data[:at] + rng.choice([rb"\u0000", rb"\u005f", rb"\uZZZZ", rb"\ud83d", rb"\ud83d\ude00", b"\x01", b"\x1f", b"\t", b"\xe9", b"0", b"."]) + data[at:]
     return data
 
 
@@ -121,8 +121,7 @@ def main() -> int:
     count = int(sys.argv[2]) if len(sys.argv) > 2 else 2000
     seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
     rng = random.Random(seed)
-    capture = pathlib.Path("build/compare.pcap")
-    capture.parent.mkdir(exist_ok=True)
+    capture = pathlib.Path(program).with_name("compare.pcap")
     samples.write(capture, samples.ETHERNET, [frame(rng) for _ in range(count)])
     run = subprocess.run([program, "-r", str(capture), "-v"], capture_output=True, text=True, check=False)
     second = subprocess.run([sys.executable, str(HERE / "reader.py"), str(capture)], capture_output=True, text=True, check=True)

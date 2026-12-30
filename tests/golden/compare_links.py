@@ -8,7 +8,7 @@ compared with the truth. Then the clock of the same capture goes back at a rando
 place, and the three texts must be equal again.
 
 Usage: compare_links.py PROGRAM [RUNS] [SEED]      (default: 10 runs of 300 uplinks, seed 1)
-A difference gives exit code 1. The capture stays in build/compare_links.pcap.
+A difference gives exit code 1. The capture stays beside PROGRAM: compare_links.pcap.
 """
 
 import collections
@@ -25,7 +25,7 @@ import linker
 import make_samples as samples
 import traffic
 
-CAPTURE, TABLE = pathlib.Path("build/compare_links.pcap"), pathlib.Path("build/compare_links.csv")
+CAPTURE, TABLE = (pathlib.Path(sys.argv[1]).with_name(f"compare_links.{kind}") for kind in ("pcap", "csv"))
 
 
 def first_difference(ours: str, expected: str) -> str:
@@ -36,7 +36,6 @@ def first_difference(ours: str, expected: str) -> str:
 
 def write_capture(frames: list[tuple[int, bytes, int]], first: int, back_us: int) -> None:
     """From the packet number `first`, the clock is `back_us` too early."""
-    CAPTURE.parent.mkdir(exist_ok=True)
     times = [time_us - (back_us if i >= first else 0) for i, (time_us, _, _) in enumerate(frames)]
     base_us = min(0, *times)  # a time of a capture file is not negative
     samples.write(CAPTURE, samples.ETHERNET, [(data, length) for _, data, length in frames], [time_us - base_us for time_us in times])

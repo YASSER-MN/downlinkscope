@@ -5,6 +5,7 @@
 #
 # Usage: tests/cli.sh PROGRAM
 # "make test" also builds the same program with very short lists, in the folder tests beside PROGRAM.
+# A live test that this computer does not permit is not an error: its name goes to the file DLS_NOT_TESTED.
 
 set -euo pipefail
 export LC_ALL=C
@@ -99,10 +100,35 @@ finish() {
     count=$((count + 1))
 }
 
+# read_pipe PIPE FILE: read a pipe that only the descriptor 4 of this shell keeps open, in the background ("reader").
+# The reader has the pipe before the shell closes it: without a reader, the program gets an error. It must not keep
+# the other end open itself.
+read_pipe() {
+    exec 5<"$1"
+    cat <&5 >"$2" 4>&- &
+    reader=$!
+    exec 4>&- 5<&-
+}
+
 # --- Live capture, in a private network namespace (see the end) ----------
 
-replay() { # the 66 datagrams of this capture
-    python3 "${golden}/replay.py" "${golden}/smoke-d380.pcap"
+replay() { # the 66 datagrams of this capture, one time or more
+    python3 "${golden}/replay.py" "${golden}/smoke-d380.pcap" "${1:-1}"
+}
+
+# veth_pair: the two ends test0 and test1 of one link. They have no address, also none of IPv6 (a kernel can be
+# without IPv6), so the kernel sends nothing by itself.
+veth_pair() {
+    ip link add test0 type veth peer name test1
+    ip link set dev test0 addrgenmode none 2>/dev/null || true
+    ip link set dev test1 addrgenmode none 2>/dev/null || true
+    ip link set test1 up
+    ip link set test0 up
+}
+
+# frames NAME NUMBER: a count of this interface, for example "rx".
+frames() {
+    ip -s -j link show "$1" | jq ".[0].stats64.$2.packets"
 }
 
 # send_short ADDRESS N: send N datagrams of one byte.
@@ -115,6 +141,11 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
     for _ in range(int(sys.argv[2])):
         sender.sendto(b"x", (sys.argv[1], 1700))
 END
+}
+
+# groups_of PROCESS: its supplementary groups, in the order of their numbers.
+groups_of() {
+    sed -n 's/^Groups://p' "/proc/$1/status" | xargs -n 1 | sort -n | xargs
 }
 
 live_tests() {
@@ -210,6 +241,48 @@ live_tests() {
     kill -s INT "${pid}"
     finish 0 "sudo of root"
 
+    # The program is passive (T13): it captures the 66 datagrams that arrive, and no frame leaves its interface. The
+    # frames come byte for byte from a RAW socket at the other end.
+    veth_pair
+    launch "${program}" -i test0 -v -s -d -a -o "${work}/passive.csv" >"${work}/out"
+    python3 "${golden}/raw_replay.py" test1 "${golden}/smoke-d380.pcap"
+    kill -s INT "${pid}"
+    finish 0 "passive program"
+    last_line_is "66 datagrams, 0 malformed; 30 packets, 0 malformed; 0 dropped by the kernel"
+    [[ $(frames test0 tx) -eq 0 && $(frames test1 rx) -eq 0 ]] || die "passive program: $(frames test0 tx) frames leave its interface"
+    [[ $(frames test0 rx) -ge 66 ]] || die "passive program: only $(frames test0 rx) frames arrive"
+
+    # The program does not read, so the kernel must drop packets. Those that it reads and those that are missing
+    # are together all the packets. A text says that classes can be wrong. The packets come in blocks of 500: the queue
+    # of the interface has 1000 places, and a packet that is lost there does not count as dropped. The second before the
+    # signal is for the last packets, which can still be in this queue.
+    launch "${program}" -i test0 -o "${work}/dropped.csv"
+    kill -s STOP "${pid}"
+    python3 - "${golden}" <<'END'
+import socket
+import sys
+import time
+
+sys.path.insert(0, sys.argv[1])
+import make_samples as samples
+
+frame = bytes.fromhex("020000000002 020000000001 0800") + samples.ipv4(b"x")
+with socket.socket(socket.AF_PACKET, socket.SOCK_RAW) as sender:
+    sender.bind(("test1", 0))
+    for _ in range(200):
+        for _ in range(500):
+            sender.send(frame)
+        time.sleep(0.001)
+END
+    kill -s CONT "${pid}"
+    sleep 1
+    kill -s INT "${pid}"
+    finish 0 "dropped packets"
+    [[ $(tail -n 1 "${work}/err") =~ ^"downlinkscope: "([0-9]+)" datagrams, ".*"; "([0-9]+)" dropped by the kernel"$ ]] || die "dropped packets: $(cat "${work}/err")"
+    [[ ${BASH_REMATCH[2]} -gt 0 && $((BASH_REMATCH[1] + BASH_REMATCH[2])) -eq 100000 ]] || die "dropped packets: $(cat "${work}/err")"
+    [[ $(head -n 1 "${work}/err") == "downlinkscope: ${BASH_REMATCH[2]} packets are missing: some classes can be wrong" ]] || die "dropped packets: $(cat "${work}/err")"
+    ip link delete test0
+
     # With sudo, the program gives up the rights of root before it opens its files and reads a packet, also for the
     # large numbers of a directory. In a namespace of a normal user this is not possible: then it stops.
     if [[ ${sudo_user} -ne 0 ]]; then
@@ -220,6 +293,8 @@ live_tests() {
             start -v -w "${work}/user/a.pcap" -o "${work}/user/a.csv" >"${work}/out"
         [[ $(grep -c "^[UG]id:[[:space:]]\(${sudo_user}\|${sudo_group}\)[[:space:]]" "/proc/${pid}/status") -eq 2 ]] || die "sudo: $(grep "id:" "/proc/${pid}/status")"
         grep -q "^CapEff:[[:space:]]0*$" "/proc/${pid}/status" || die "sudo: $(grep Cap "/proc/${pid}/status")"
+        # All the groups of this user, and not those of root.
+        [[ $(groups_of "${pid}") == "$(id -G "${sudo_user}" | tr ' ' '\n' | sort -n | xargs)" ]] || die "sudo: the groups are $(groups_of "${pid}")"
         replay
         kill -s INT "${pid}"
         finish 0 "without the rights of root"
@@ -234,8 +309,22 @@ live_tests() {
 
         SUDO_UID=4294967294 SUDO_GID=2147483648 ASAN_OPTIONS=detect_leaks=0 start -v >"${work}/out"
         grep -q "^Uid:[[:space:]]4294967294[[:space:]]" "/proc/${pid}/status" || die "large number: $(grep Uid "/proc/${pid}/status")"
+        [[ -z $(groups_of "${pid}") ]] || die "a user without a name: the groups are $(groups_of "${pid}")"
         kill -s INT "${pid}"
         finish 0 "the user has a large number"
+
+        # The file of the program is set-user-ID root: the user who starts it gets the rights of root only for the
+        # opening. A variable of sudo that this user writes changes nothing.
+        if ! findmnt --noheadings --output OPTIONS --target "${work}" | grep -qw nosuid; then
+            cp "${program}" "${work}/downlinkscope"
+            chmod 4755 "${work}/downlinkscope"
+            SUDO_UID=0 SUDO_GID=0 ASAN_OPTIONS=detect_leaks=0 launch setpriv --reuid="${sudo_user}" --regid="${sudo_group}" \
+                --clear-groups "${work}/downlinkscope" -i lo -v >"${work}/out"
+            [[ $(grep -c "^[UG]id:\([[:space:]]\(${sudo_user}\|${sudo_group}\)\)\{4\}$" "/proc/${pid}/status") -eq 2 ]] || die "set-user-ID: $(grep "id:" "/proc/${pid}/status")"
+            grep -q "^CapEff:[[:space:]]0*$" "/proc/${pid}/status" || die "set-user-ID: $(grep Cap "/proc/${pid}/status")"
+            kill -s INT "${pid}"
+            finish 0 "set-user-ID"
+        fi
 
         # The right of "setcap" goes away too, when the capture is open.
         ASAN_OPTIONS=detect_leaks=0 launch setpriv --reuid="${sudo_user}" --regid="${sudo_group}" --clear-groups \
@@ -283,18 +372,17 @@ live_tests() {
     mkfifo "${work}/slow"
     exec 4<>"${work}/slow"
     start -v >"${work}/slow"
-    for _ in {1..12}; do replay; done
+    replay 12
     for _ in {1..3}; do
         kill -s INT "${pid}" 2>/dev/null || true # finish() reports a program that ended
         sleep 0.1
     done
-    cat "${work}/slow" >"${work}/out" 4>&- & # it must not keep the pipe open itself
-    local reader=$!
-    exec 4>&-
+    local reader
+    read_pipe "${work}/slow" "${work}/out"
     finish 0 "signals with a slow output"
     wait "${reader}"
     lines=$(wc -l <"${work}/out")
-    [[ ${lines} -eq 792 ]] || die "signals with a slow output: ${lines} lines, expected 792"
+    [[ ${lines} -eq 792 ]] || die "signals with a slow output: ${lines} lines, expected 792: $(cat "${work}/err")"
     [[ $(cat "${work}/err") == "downlinkscope: 792 datagrams, 0 malformed; "*"; 0 dropped by the kernel" ]] || die "signals with a slow output: $(cat "${work}/err")"
 
     # The traffic does not stop, and it is faster than the output: a packet that
@@ -326,11 +414,36 @@ END
     wait "${sender}" "${reader}" || true
     [[ $(cat "${work}/err") == "downlinkscope: "[1-9]*" datagrams, "* ]] || die "continuous traffic: $(cat "${work}/err")"
 
+    # The same traffic, and the file of -w: it has the packets of the output, and not one more (T14).
+    start -v -w "${work}/going.pcap" >"${work}/out"
+    timeout 12 python3 - <<'END' &
+import socket
+
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+    while True:
+        sender.sendto(b"x", ("127.0.0.1", 1700))
+END
+    sender=$!
+    for _ in {1..200}; do # on a slow computer, the traffic starts late
+        [[ ! -s ${work}/out ]] || break
+        sleep 0.05
+    done
+    kill -s INT "${pid}"
+    finish 0 "traffic after the stop"
+    kill -0 "${sender}" 2>/dev/null || die "traffic after the stop: the traffic stopped before the program"
+    kill "${sender}"
+    wait "${sender}" || true
+    mv "${work}/out" "${work}/going.txt"
+    [[ -s ${work}/going.txt ]] || die "traffic after the stop: no line"
+    run 0 -r "${work}/going.pcap" -v
+    cmp "${work}/going.txt" "${work}/out" || die "traffic after the stop: the file of -w gives another output"
+    rm "${work}/going.pcap" "${work}/going.txt"
+
     # The reader of the output stops: the program stops too, without a signal.
     mkfifo "${work}/closed"
     : <"${work}/closed" &
     start -v >"${work}/closed"
-    for _ in {1..3}; do replay; done
+    replay 3
     finish 1 "the reader of the output stops"
 
     # The standard output is closed at the start. Its number must not go to the
@@ -352,10 +465,8 @@ END
 
     # The interface disappears directly after the last packet: exit code 1, but
     # the packets that the kernel still holds are in the output.
-    ip link add test0 type veth peer name test1
+    veth_pair
     ip address add 192.0.2.1/24 dev test0
-    ip link set test1 up
-    ip link set test0 up
     ip neighbour replace 192.0.2.2 lladdr 02:00:00:00:00:02 dev test0
     start -i test0 -v >"${work}/out" # the last -i counts
     send_short 192.0.2.2 20
@@ -515,7 +626,7 @@ for value in "" 1000.001 1001 42.5000 42. .5 -1 +1 " 1" 1e2 0x10 42,5 4294967296
     refuse 2 "-m" -r "${good}" -m "${value}"
 done
 
-# The CSV file and the indicators of two real captures: the classes, the answers
+# The CSV file and the indicators of three real captures: the classes, the answers
 # and the busy radio are equal to the log of the simulated gateway. Its lead does
 # not subtract m, and its clock is not the clock of the capture: 5 ms are permitted.
 cat >"${work}/compare_log.py" <<'END'
@@ -537,11 +648,12 @@ for mine, truth in zip(ours, log):
         if lead:
             assert abs(float(margin) + 42.5 - int(lead) / 1000) < 5, (window, mine, truth)
 END
-for name in smoke-d0 smoke-d380; do
+for name in smoke-d0 smoke-d380 busy; do
     run 0 -r "${golden}/${name}.pcap" -o "${work}/${name}.csv"
     [[ ! -s ${work}/out ]] || die "${name}: -o writes on the standard output"
     python3 "${work}/compare_log.py" "${work}/${name}.csv" "${golden}/${name}.refsim.csv" || die "${name}: the CSV file is not equal to the log"
 done
+[[ $(cut -d , -f 18 "${work}/busy.csv" | grep -c '^1$') -eq 10 ]] || die "busy: the radio is busy for 10 orders of this capture"
 [[ $(sed -n 2p "${work}/smoke-d380.csv") == "5.507461,d15c000000000001,00d15000,0,1,1861599964,868.100000,SF7BW125,21,RX2,1,1101.160,-143.660,TOO_EARLY,1863.535,93.965,NONE,0,42.500,1" ]] || die "first line: $(sed -n 2p "${work}/smoke-d380.csv")"
 
 # The indicators are the example of the specification (section 11).
@@ -698,9 +810,7 @@ exec 4<>"${work}/stopped"
 launch "${program}" -r "${work}/long" -v -o "${work}/stopped.csv" >"${work}/stopped"
 sleep 0.3
 kill -s INT "${pid}"
-cat "${work}/stopped" >"${work}/out" 4>&- &
-reader=$!
-exec 4>&-
+read_pipe "${work}/stopped" "${work}/out"
 finish 1 "a stop during the reading of a file"
 wait "${reader}"
 lines=$(wc -l <"${work}/out")
@@ -708,6 +818,30 @@ lines=$(wc -l <"${work}/out")
 [[ $(head -n 1 "${work}/err") == "downlinkscope: a signal came before the end of the file: the results end here" ]] || die "a stop during the reading of a file: $(cat "${work}/err")"
 [[ $(tail -n 1 "${work}/err") == "downlinkscope: ${lines} datagrams, "* ]] || die "a stop during the reading of a file: ${lines} lines: $(cat "${work}/err")"
 [[ $(wc -l <"${work}/stopped.csv") -gt 10 ]] || die "a stop during the reading of a file: $(wc -l <"${work}/stopped.csv") lines of CSV"
+
+# A stop signal after the last packet, when the program writes its results: nothing is lost. The file of -o is a
+# pipe that nobody reads, and it is full after 64 KiB. The program ignores SIGTERM then (bit 14 of SigIgn).
+{
+    cat "${work}/long"
+    for _ in {1..2}; do tail -c +25 "${work}/long"; done
+} >"${work}/longer"
+mkfifo "${work}/late"
+exec 4<>"${work}/late"
+"${program}" -r "${work}/longer" -o "${work}/late" 2>"${work}/err" 4>&- &
+pid=$!
+for _ in {1..200}; do
+    ignored="$(sed -n 's/^SigIgn:[[:space:]]*//p' "/proc/${pid}/status" 2>/dev/null || true)"
+    ((0x${ignored:-0} & 0x4000)) && break
+    sleep 0.05
+done
+((0x${ignored:-0} & 0x4000)) || die "a stop during the writing: the program does not write its results"
+sleep 0.3
+kill -s TERM "${pid}"
+kill -s INT "${pid}"
+read_pipe "${work}/late" "${work}/late.csv"
+finish 0 "a stop during the writing"
+wait "${reader}"
+[[ $(wc -l <"${work}/late.csv") -eq 1231 ]] || die "a stop during the writing: $(wc -l <"${work}/late.csv") lines of CSV, expected 1231"
 
 # A list is full: one text, and the results end there. The program of this test has lists of 256 elements. -v and
 # the alarms go on: who sends many messages must not stop them. 300 uplinks, then the frame 290 again.
@@ -746,6 +880,32 @@ grep -q "^Uplinks: 256, " "${work}/out" || die "a full list: $(head -n 1 "${work
 full 301 -v -a
 cmp "${work}/many.txt" "${work}/out" || die "a full list stops the output of -v or -a"
 
+# Each of the lists can be full alone: 257 orders without an uplink, or two PUSH_DATA with 510 uplinks.
+python3 -B - "${golden}" "${work}" <<'END'
+import pathlib
+import struct
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import make_samples as samples
+
+order = samples.ipv4(samples.semtech(samples.PULL_RESP, {"txpk": samples.ORDER}), to_server=False)
+uplinks = samples.ipv4(samples.semtech(samples.PUSH_DATA, {"rxpk": [samples.UPLINK] * 255}))
+for name, frame, number in ("orders", order, 257), ("uplinks", uplinks, 2):
+    data = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 262144, samples.RAW)
+    for second in range(number):
+        data += struct.pack("<IIII", samples.START + second, 0, len(frame), len(frame)) + frame
+    pathlib.Path(sys.argv[2], f"{name}.pcap").write_bytes(data)
+END
+for name in orders uplinks; do
+    state=0
+    "${short}" -r "${work}/${name}.pcap" -s >"${work}/out" 2>"${work}/err" || state=$?
+    [[ ${state} -eq 1 ]] || die "257 ${name}: exit code ${state}"
+    [[ $(head -n 1 "${work}/err") == "downlinkscope: 256 uplinks, orders, PUSH_DATA or reports are the maximum: the results end here" ]] || die "257 ${name}: $(cat "${work}/err")"
+    run 0 -r "${work}/${name}.pcap" -s
+    count=$((count + 1))
+done
+
 # The file of -o cannot be written: at the start, or at the end.
 refuse 1 "${work}/absent/file: No such file" -r "${good}" -v -o "${work}/absent/file"
 run 1 -r "${good}" -o /dev/full
@@ -782,25 +942,32 @@ last_line_is "44 datagrams, 0 malformed; 20 packets, 0 malformed"
 
 # R is one second too short: each order for RX1 comes 2 s after its uplink, so all of them are for RX2.
 run 0 -r "${golden}/orders-r5.pcap" -s -R 4
-[[ $(head -n 1 "${work}/err") =~ ^"downlinkscope: "[0-9]+" orders come 5 s after an uplink of their device, and R is 4 s: check -R" ]] || die "-R 4: $(cat "${work}/err")"
+[[ $(head -n 1 "${work}/err") =~ ^"downlinkscope: "[1-9][0-9]*" orders come 5 s after an uplink of their device, and R is 4 s: check -R, or the server uses only RX2"$ ]] || die "-R 4: $(cat "${work}/err")"
 for options in "-s -R 1" "-v -R 5"; do
     read -r -a arguments <<<"${options}"
     run 0 -r "${good}" "${arguments[@]}"
     [[ $(wc -l <"${work}/err") -eq 1 ]] || die "${options}: $(cat "${work}/err")"
 done
 
-# Without the right to capture: the text says how to give it.
+# Without the right to capture: the text says how to give it. If the user did this, the program has the right: a copy
+# of its file does not have it.
 if [[ $(id -u) -ne 0 ]]; then
-    run 1 -i lo
+    state=0
+    cp "${program}" "${work}/plain"
+    timeout 60 "${work}/plain" -i lo >"${work}/out" 2>"${work}/err" || state=$?
+    [[ ${state} -eq 1 ]] || die "no right: exit code ${state}: $(cat "${work}/err")"
     grep -q "setcap cap_net_raw" "${work}/err" || die "no right: $(cat "${work}/err")"
+    count=$((count + 1))
 fi
 
 echo "cli: ${count} calls: PASS"
 
 if unshare --map-root-user --net true 2>/dev/null; then
     unshare --map-root-user --net bash "$0" "${program}" inside
+    echo "tests/cli.sh: the rights with sudo, with setcap and with a set-user-ID file (this part needs sudo)" >>"${DLS_NOT_TESTED:-/dev/null}"
 elif sudo -n unshare --net true 2>/dev/null; then
     sudo -n unshare --net bash "$0" "${program}" inside
 else
     echo "cli: SKIPPED: this computer permits no private network namespace"
+    echo "tests/cli.sh: the live capture (it needs a private network namespace)" >>"${DLS_NOT_TESTED:-/dev/null}"
 fi

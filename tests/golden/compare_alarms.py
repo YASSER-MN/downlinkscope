@@ -9,7 +9,7 @@ Two types of captures, and each output of the program must be equal to alarms.py
 - Three gateways during two hours, with all bands, spreading factors, sizes and answers.
 
 Usage: compare_alarms.py PROGRAM [RUNS] [SEED]      (default: 10 captures of each type, seed 1)
-A difference gives exit code 1. The capture stays in build/compare_alarms.pcap.
+A difference gives exit code 1. The capture stays beside PROGRAM: compare_alarms.pcap.
 """
 
 import pathlib
@@ -55,11 +55,14 @@ class Uplinks:
                 sent.append((counter, packet))
                 time_us += self.rng.randrange(8_000, 30_000) * MS
                 counter = (counter + 1) % 65_536
+            known = list(range(len(sent)))[-alarms.FRAMES:]  # the frames that a program must remember, the newest one at the end
             for _ in range(self.rng.choice([0, 0, 1, 3])):
                 place = self.rng.randrange(len(sent))
                 self.messages.append((time_us, 9, [sent[place][1]]))
                 time_us += self.rng.randrange(1, 5_000) * MS
-                if len(sent) - alarms.FRAMES <= place < len(sent) - 1:
+                if place not in known:  # a forgotten frame looks new, and it is the newest one from now on
+                    known = [*known[1:], place]
+                elif place != known[-1]:
                     self.truth.append((address, sent[place][0]))
 
     def join_requests(self) -> None:
@@ -142,8 +145,7 @@ def main() -> int:
     program = sys.argv[1]
     runs = int(sys.argv[2]) if len(sys.argv) > 2 else 10
     first = int(sys.argv[3]) if len(sys.argv) > 3 else 1
-    capture = pathlib.Path("build/compare_alarms.pcap")
-    capture.parent.mkdir(exist_ok=True)
+    capture = pathlib.Path(program).with_name("compare_alarms.pcap")
     totals = dict.fromkeys(("REPLAY", "JOIN_BURST", "TX_TIME"), 0)
     kinds = ["devices"] * runs + ["full lists"] + ["two hours"] * runs
     for number, kind in enumerate(kinds):
@@ -173,7 +175,7 @@ def main() -> int:
                 return 1
         for name in totals:
             totals[name] += counts[name]
-    print(f"compare_alarms: {len(kinds)} captures ({', '.join(f'{name} {value}' for name, value in totals.items())}): equal to alarms.py and to the truth")
+    print(f"compare_alarms: {len(kinds)} captures ({', '.join(f'{name} {value}' for name, value in totals.items())}): equal to alarms.py; the replays of the devices are also equal to the truth")
     return 0
 
 

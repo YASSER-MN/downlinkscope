@@ -71,6 +71,9 @@ all: $(TARGET)
 $(TARGET): $(BUILD)/obj/main.o $(LIB_OBJ) $(CJSON_OBJ)
 	$(CC) $(ALL_CFLAGS) $(LDFLAGS) -o $@ $^ $(PCAP_LIBS)
 
+# The compiler writes no dependency on a file of -isystem.
+$(BUILD)/obj/semtech.o: $(CJSON_DIR)/cJSON.h
+
 $(BUILD)/obj/%.o: src/%.c | $(BUILD)/obj
 	$(CC) $(CPPFLAGS) -isystem $(CJSON_DIR) $(HARDEN) $(ALL_CFLAGS) -MMD -MP -c -o $@ $<
 
@@ -120,6 +123,7 @@ reproduce: predictions
 	    case $$n in e1|e4|e5|e7|e9|e10|e13|e20|e21) python3 bench/secondary.py --experiment $$n;; esac; fi; done
 	python3 bench/rhythm.py data/e1
 	python3 bench/tts/rule.py
+	python3 bench/load.py data/e6/runs --pairs --runs 10 >data/load-pairs.csv
 	bench/.venv/bin/python bench/figures.py
 
 # The checksums of all the files of data/. A changed raw result is an error in both targets. 'make lint' does
@@ -131,9 +135,13 @@ check-data:
 	python3 bench/data_sums.py --check
 
 # Unit tests, then the Python tools of the bench, then the program of the same
-# build from outside.
+# build from outside. The last lines name the live tests that this computer does not permit.
+NOT_TESTED := $(BUILD)/not-tested.txt
+
 test: $(TEST_BIN) $(TARGET) $(SHORT) $(GATEWAY_LIB)
 	@for p in python3 jq; do command -v $$p >/dev/null || { echo "make test needs the program $$p"; exit 1; }; done
+	@python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' || { echo "make test needs Python 3.10 or later"; exit 1; }
+	@rm -f $(NOT_TESTED)
 	@set -e; for t in $(TEST_BIN); do echo "== $$t"; $$t; done
 	DLS_PROGRAM=$(TARGET) python3 tests/bench/test_bench.py
 	python3 tests/bench/test_queue.py
@@ -143,9 +151,11 @@ test: $(TEST_BIN) $(TARGET) $(SHORT) $(GATEWAY_LIB)
 	python3 tests/bench/test_tcp_link.py
 	python3 tests/bench/test_clock.py
 	DLS_PROGRAM=$(TARGET) python3 tests/bench/test_recheck.py
-	bash tests/cli.sh $(TARGET)
+	DLS_NOT_TESTED=$(NOT_TESTED) bash tests/cli.sh $(TARGET)
 	tests/golden/check.sh $(TARGET)
-	tests/golden/live.sh $(TARGET)
+	DLS_NOT_TESTED=$(NOT_TESTED) tests/golden/live.sh $(TARGET)
+	@echo "test: PASS"
+	@if [ -s $(NOT_TESTED) ]; then echo "test: this computer does not permit these parts, the CI runs them:"; cat $(NOT_TESTED); fi
 
 # Build with AddressSanitizer and UndefinedBehaviorSanitizer, then run the tests.
 # A separate folder: objects of the two builds cannot be linked together.
@@ -181,9 +191,11 @@ fuzz: $(FUZZ_DIR)/fuzz_semtech $(FUZZ_DIR)/fuzz_sequence
 	  $(FUZZ_DIR)/seeds_sequence
 
 # The tool is passive (requirement T13): no function that sends a packet, in the
-# source and in the symbols that the program takes from the libraries. The
-# symbol pcap_next_ex must be there: an empty list would hide an error of nm.
-SEND_FUNCTIONS := pcap_inject|pcap_sendpacket|send|sendto|sendmsg|sendmmsg
+# source and in the symbols that the program takes from the libraries. A write to the
+# descriptor of the capture sends a packet too, so no function gives this descriptor. The
+# symbol pcap_next_ex must be there: an empty list would hide an error of nm. tests/cli.sh
+# also counts the frames that leave the interface of a live capture.
+SEND_FUNCTIONS := pcap_inject|pcap_sendpacket|pcap_sendqueue_transmit|send|sendto|sendmsg|sendmmsg|sendfile|splice|write|writev|pwrite|pcap_fileno|pcap_file|pcap_get_selectable_fd
 
 # In French, awk writes and reads a decimal comma: each script chooses the language C.
 LANGUAGE_SRC := $(wildcard bench/*.sh tests/*.sh tests/golden/*.sh)
@@ -197,6 +209,7 @@ lint: $(TARGET) check-data
 	shellcheck bench/*.sh tests/*.sh tests/golden/*.sh
 	PYTHONPYCACHEPREFIX=$(BUILD)/pycache python3 -m py_compile bench/*.py bench/elora/*.py bench/tts/*.py tests/*.py tests/bench/*.py tests/fuzz/*.py tests/golden/*.py
 	! grep -nE '\<($(SEND_FUNCTIONS))[[:space:]]*\(' src/*.c include/dls/*.h
+	! grep -n 'syscall(' src/*.c include/dls/*.h | grep -vE 'SYS_cap(get|set),'
 	nm -D --undefined-only $(TARGET) >$(BUILD)/symbols.txt
 	grep -q 'pcap_next_ex' $(BUILD)/symbols.txt
 	! grep -E '[[:space:]]($(SEND_FUNCTIONS))(@|$$)' $(BUILD)/symbols.txt
