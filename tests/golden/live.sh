@@ -12,6 +12,9 @@
 #   1. exit code 0, and "0 dropped by the kernel" in the last line
 #   2. the file of -w, read with -r, gives the same output
 #   3. without the times and the addresses, the output is the reference text
+#
+# Then raw_replay.py sends all the reference captures, byte for byte, with a RAW socket: also the malformed frames, which
+# an ordinary socket cannot send. Without the times, the live output is the same text as for the files.
 
 set -euo pipefail
 export LC_ALL=C
@@ -80,7 +83,24 @@ check() { # stop signal
         die "$1: the live capture is not the reference text ($(wc -l <"${work}/live.txt") lines, expected $(wc -l <"${work}/reference.txt"))"
 }
 
+# The frames of a file that are cut are not sent, so the lines with TRUNCATED are not in the reference.
+check_raw() { # names of reference captures
+    local name pid state=0 files=("${@/%/.pcap}")
+    for name in "$@"; do head -n -1 "${here}/${name}.verbose.txt"; done | grep -v "error=TRUNCATED" | sed -E 's/^ *-?[0-9]+\.[0-9]+ //' >"${work}/reference.txt"
+    "${program}" -i lo -v >"${work}/live.txt" 2>"${work}/live.last" &
+    pid=$!
+    is_ready "${pid}" || die "the program opens no capture: $(cat "${work}/live.last")"
+    python3 "${here}/raw_replay.py" lo "${files[@]/#/${here}/}"
+    kill -s INT "${pid}"
+    wait "${pid}" || state=$?
+    [[ ${state} -eq 0 ]] || die "RAW socket: exit code ${state}: $(cat "${work}/live.last")"
+    sed -E 's/^ *-?[0-9]+\.[0-9]+ //' "${work}/live.txt" >"${work}/content.txt"
+    diff "${work}/reference.txt" "${work}/content.txt" >"${work}/diff" || die "RAW socket: the live capture is not the reference text: $(head -n 6 "${work}/diff")"
+    echo "live: $(wc -l <"${work}/reference.txt") lines, from frames sent byte for byte with a RAW socket: PASS"
+}
+
 ip link set lo up
 check INT
 check TERM
 echo "live: 66 datagrams captured two times, stop directly after the last one: PASS"
+check_raw malformed link-raw link-sll link-sll2 link-ipv6 orders rare gateways status alarms

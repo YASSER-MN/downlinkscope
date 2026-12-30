@@ -32,7 +32,7 @@ must write for each of them (`docs/spec/SPEC.md`, sections 8 and 10 to 13).
 | `traffic.py`, `compare_links.py` | simulation of devices, one to three gateways and a server behind a network that delays, loses and doubles packets. The simulation knows what really happened to each uplink, which uplinks are copies of one transmission, and which orders the antenna never sent. The C program must find it from the capture alone |
 | `compare_alarms.py` | random traffic for the alarms: devices that repeat frames, many join requests, full lists, and three gateways during two hours. The generator knows which older frames come again |
 | `check.sh` | compares the C program with the reference files, then calls the three programs `compare*.py` |
-| `live.sh`, `replay.py` | test of the live capture in a private network namespace |
+| `live.sh`, `replay.py`, `raw_replay.py` | test of the live capture in a private network namespace. The first program sends the datagrams with an ordinary UDP socket. The second one sends complete frames, byte for byte, with a RAW socket (`AF_PACKET`): also a fragment, a wrong length or an unknown version, which an ordinary socket cannot send |
 
 Checks of these files, with programs that other people wrote:
 
