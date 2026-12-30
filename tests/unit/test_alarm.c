@@ -237,10 +237,20 @@ static void test_alarm_burst_gateways(void)
     TEST_ASSERT_TRUE(join(19));
 }
 
-/* A negative time between the first one and the last one is less than 10 s. */
+/* The smallest and the largest of the 10 times decide, and not the first one and the last one. */
 static void test_alarm_burst_clock_goes_back(void)
 {
-    TEST_ASSERT_TRUE(tenth_join(-100 * S));
+    TEST_ASSERT_FALSE(tenth_join(-2 * S)); /* from -2 s to 8 s */
+    tearDown();
+    setUp();
+    TEST_ASSERT_TRUE(tenth_join(-2 * S + 1));
+    tearDown();
+    setUp();
+    TEST_ASSERT_FALSE(tenth_join(-100 * S));
+    for (int64_t i = 1; i < 9; i++) {
+        TEST_ASSERT_FALSE(join(-100 * S + i));
+    }
+    TEST_ASSERT_TRUE(join(-100 * S + 9)); /* 10 join requests with the new time */
 }
 
 static void test_alarm_257_gateways(void)

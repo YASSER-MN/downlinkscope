@@ -5,7 +5,8 @@
  * skipped, but the search can stop only if all the older elements are too old:
  * the time can go back in a capture, so newest_us and not time_us decides.
  * A datagram with a time far in the future makes the later searches long (they
- * look at each element). The result is the same.
+ * look at each element), and an order without an uplink looks at each uplink of the
+ * last 35.8 minutes. The result is the same.
  */
 #include "dls/link.h"
 
@@ -216,6 +217,7 @@ static void find_uplink(struct dls_linker *linker, const struct dls_packet *pack
         if (window != DLS_WINDOW_COUNT) {
             order->uplink = (uint32_t)i;
             order->window = window;
+            linker->window_orders[window]++;
             return;
         }
         if (other_lead == 0) {
@@ -349,14 +351,17 @@ bool dls_linker_is_full(const struct dls_linker *linker)
            linker->n_reports == DLS_MAX_ELEMENTS || linker->n_pushes == DLS_MAX_ELEMENTS;
 }
 
-unsigned dls_linker_other_lead(const struct dls_linker *linker)
+struct dls_lead dls_linker_other_lead(const struct dls_linker *linker)
 {
-    unsigned best = 0;
-    uint64_t highest = 0;
+    uint64_t second = linker->window_orders[DLS_WINDOW_RX2];
+    if (second > 0 && linker->window_orders[DLS_WINDOW_RX1] == 0) {
+        return (struct dls_lead){.seconds = linker->rx1_delay_us / DLS_US_PER_S + 1,
+                                 .orders = second};
+    }
+    struct dls_lead best = {0};
     for (unsigned seconds = 1; seconds <= DLS_MAX_LEAD_S; seconds++) {
-        if (linker->other_leads[seconds] > highest) {
-            highest = linker->other_leads[seconds];
-            best = seconds;
+        if (linker->other_leads[seconds] > best.orders) {
+            best = (struct dls_lead){.seconds = seconds, .orders = linker->other_leads[seconds]};
         }
     }
     return best;
@@ -518,7 +523,7 @@ static int compare_transmissions(const void *left, const void *right)
 {
     const struct dls_transmission *a = left;
     const struct dls_transmission *b = right;
-    int result = memcmp(a->gateway, b->gateway, sizeof a->gateway);
+    int result = dls_compare_gateway(a->gateway, b->gateway);
     if (result == 0) {
         result = (a->start_us > b->start_us) - (a->start_us < b->start_us);
     }

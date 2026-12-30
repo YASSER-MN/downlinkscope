@@ -19,6 +19,7 @@
 #include <getopt.h>
 #include <grp.h>
 #include <inttypes.h>
+#include <linux/capability.h>
 #include <pcap/pcap.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -28,6 +29,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #define PROGRAM "downlinkscope"
@@ -254,29 +256,61 @@ static void set_stop_handler(void (*handler)(int))
 
 /* --- Rights of root ----------------------------------------------------- */
 
+/* The number of a user or a group in a variable of sudo. The largest number is not one: -1. */
 static bool read_id(const char *name, uint32_t *id)
 {
     const char *text = getenv(name);
-    return text != NULL && dls_text_read_digits(&text, 9, id) && *text == '\0' && *id != 0;
+    uint64_t value = 0;
+    size_t digits = 0;
+    while (text != NULL && digits < 10 && text[digits] >= '0' && text[digits] <= '9') {
+        value = value * 10 + (uint64_t)(text[digits] - '0');
+        digits++;
+    }
+    *id = (uint32_t)value;
+    return digits > 0 && text[digits] == '\0' && value < UINT32_MAX;
+}
+
+/* "sudo setcap cap_net_raw+ep PROGRAM" gives a right to a normal user. It is not necessary now. */
+static bool drop_capabilities(void)
+{
+    struct __user_cap_header_struct header = {.version = _LINUX_CAPABILITY_VERSION_3};
+    struct __user_cap_data_struct sets[_LINUX_CAPABILITY_U32S_3] = {0};
+    if (syscall(SYS_capget, &header, sets) == 0 && (sets[0].permitted | sets[1].permitted) == 0) {
+        return true; /* the usual case: this user has no special right */
+    }
+    memset(sets, 0, sizeof sets);
+    return syscall(SYS_capset, &header, sets) == 0;
+}
+
+static bool become_user(uint32_t user, uint32_t group)
+{
+    return setgroups(0, NULL) == 0 && setgid(group) == 0 && setuid(user) == 0;
 }
 
 /*
- * The capture and the files are open: from here the program needs no right of root. So
- * with sudo, the user who typed the command reads the packets of the network. In a shell of
- * root there is no such user, and nothing changes.
+ * The source is open: from here the program needs no special right. So with sudo, the user who
+ * typed the command reads the packets of the network, and the new files belong to this user.
+ * In a shell of root there is no such user, and nothing changes. A value of sudo that is not a
+ * number is an error: the program must not stay root without a word.
  */
-static bool leave_root(void)
+static bool give_up_rights(void)
 {
     uint32_t user = 0;
     uint32_t group = 0;
-    if (geteuid() != 0 || !read_id("SUDO_UID", &user) || !read_id("SUDO_GID", &group)) {
+    const char *reason = NULL;
+    if (geteuid() != 0) {
+        reason = drop_capabilities() ? NULL : strerror(errno);
+    } else if (getenv("SUDO_UID") == NULL) {
         return true;
+    } else if (!read_id("SUDO_UID", &user) || (user != 0 && !read_id("SUDO_GID", &group))) {
+        reason = "SUDO_UID or SUDO_GID is wrong";
+    } else if (user != 0 && !become_user(user, group)) {
+        reason = strerror(errno);
     }
-    if (setgroups(0, NULL) == 0 && setgid(group) == 0 && setuid(user) == 0) {
-        return true;
+    if (reason != NULL) {
+        fprintf(stderr, PROGRAM ": cannot give up the rights of root: %s\n", reason);
     }
-    fprintf(stderr, PROGRAM ": cannot give up the rights of root: %s\n", strerror(errno));
-    return false;
+    return reason == NULL;
 }
 
 /* --- Packets ------------------------------------------------------------ */
@@ -295,6 +329,7 @@ static bool flush_output(void)
 /* Where the packets go. linker is NULL if no option needs it: it keeps all the uplinks. */
 struct outputs {
     struct dls_display display;
+    bool shows; /* the display writes something during the reading: -v or -a */
     struct dls_linker *linker;
 };
 
@@ -327,37 +362,46 @@ static bool use_packet(struct outputs *outputs, enum dls_link link,
 static void write_linker_error(const struct dls_linker *linker)
 {
     if (dls_linker_is_full(linker)) {
-        fprintf(stderr, PROGRAM ": more than %u messages: the results end here\n",
+        fprintf(stderr,
+                PROGRAM ": %u uplinks, orders, PUSH_DATA or reports are the maximum: the results "
+                        "end here\n",
                 DLS_MAX_ELEMENTS);
     } else {
         fputs(NO_MEMORY, stderr);
     }
 }
 
-/* Read until the end, a stop signal or an error. false: the source or the memory failed. */
+/*
+ * Read until the end, a stop signal or an error. false: the source or the memory failed, or a
+ * signal stopped the reading of a file. A full linker ends the results, but not -v and the
+ * alarms of -a, which need no list: who sends many messages must not stop them.
+ */
 static bool read_packets(struct dls_capture *capture, struct outputs *outputs)
 {
     enum dls_capture_status status = DLS_CAPTURE_PACKET;
-    bool has_memory = true;
-    while (status == DLS_CAPTURE_PACKET && has_memory && ferror(stdout) == 0) {
+    bool linked = true;
+    while (status == DLS_CAPTURE_PACKET && (linked || outputs->shows) && ferror(stdout) == 0) {
         struct dls_captured packet;
         status = dls_capture_next(capture, &packet);
-        if (status == DLS_CAPTURE_PACKET) {
-            has_memory = use_packet(outputs, dls_capture_link(capture), &packet);
+        if (status == DLS_CAPTURE_PACKET &&
+            !use_packet(outputs, dls_capture_link(capture), &packet)) {
+            write_linker_error(outputs->linker);
+            outputs->linker = NULL;
+            linked = false;
         }
-    }
-    if (!has_memory) {
-        write_linker_error(outputs->linker);
     }
     if (status == DLS_CAPTURE_ERROR) {
         fprintf(stderr, PROGRAM ": %s\n", dls_capture_error(capture));
     }
-    return has_memory && status != DLS_CAPTURE_ERROR;
+    if (status == DLS_CAPTURE_STOPPED) {
+        fputs(PROGRAM ": a signal came before the end of the file: the results end here\n", stderr);
+    }
+    return linked && status != DLS_CAPTURE_ERROR && status != DLS_CAPTURE_STOPPED;
 }
 
 /* --- Files -------------------------------------------------------------- */
 
-/* The two are one file on a disk. Two times the same device is correct. */
+/* The two are one file on a disk. Two times the same device or pipe is correct. */
 static bool same_file(const struct stat *a, const struct stat *b)
 {
     return S_ISREG(a->st_mode) && a->st_dev == b->st_dev && a->st_ino == b->st_ino;
@@ -498,9 +542,9 @@ static bool open_results(const struct options *options, struct dls_capture *capt
 }
 
 /*
- * Open the source, then the file of -o, then the file of -w: a wrong option must
- * not empty the file of another one. Then give up the rights of root. NULL: the reason is on
- * the standard error output.
+ * Open the source, and give up the rights that only this step needs. Then open the file of -o
+ * and the file of -w: a wrong option must not empty the file of another one. NULL: the reason
+ * is on the standard error output.
  */
 static struct dls_capture *open_all(const struct options *options, FILE **csv)
 {
@@ -514,34 +558,36 @@ static struct dls_capture *open_all(const struct options *options, FILE **csv)
     if (capture == NULL) {
         return NULL;
     }
-    if (options->csv_file != NULL) {
+    bool success = give_up_rights();
+    if (success && options->csv_file != NULL) {
         *csv = open_csv(options);
-        if (*csv == NULL) {
-            dls_capture_close(capture);
-            return NULL;
-        }
+        success = *csv != NULL;
     }
-    if (!open_results(options, capture, *csv) || !leave_root()) {
-        if (*csv != NULL) {
-            fclose(*csv);
-        }
-        dls_capture_close(capture);
-        return NULL;
+    if (success && open_results(options, capture, *csv)) {
+        return capture;
     }
-    return capture;
+    if (*csv != NULL) {
+        fclose(*csv);
+    }
+    dls_capture_close(capture);
+    return NULL;
 }
 
-/* Orders come 5 s after an uplink, and R is 1 s: the classes are wrong, and nothing else shows it.
+/*
+ * Orders come 5 s after an uplink, and R is 1 s: the classes are wrong, and nothing else shows it.
+ * If all of them come R + 1 s after it, R is one second too short, or RX1 is not in use.
  */
 static void check_rx1_delay(const struct dls_linker *linker)
 {
-    unsigned lead = dls_linker_other_lead(linker);
-    if (lead > 0) {
+    struct dls_lead lead = dls_linker_other_lead(linker);
+    uint32_t delay_s = linker->rx1_delay_us / DLS_US_PER_S;
+    if (lead.orders > 0) {
         fprintf(stderr,
                 PROGRAM ": %" PRIu64
                         " orders come %u s after an uplink of their device, and R is %" PRIu32
-                        " s: check -R\n",
-                linker->other_leads[lead], lead, linker->rx1_delay_us / DLS_US_PER_S);
+                        " s: check -R%s\n",
+                lead.orders, lead.seconds, delay_s,
+                lead.seconds == delay_s + 1 ? ", or the server uses only RX2" : "");
     }
 }
 
@@ -566,17 +612,20 @@ static int run(const struct options *options, struct dls_alarms *alarms)
     struct outputs outputs = {.display = {.out = options->verbose ? stdout : NULL,
                                           .alarms = options->alarms ? alarms : NULL,
                                           .alarm_out = stdout},
+                              .shows = options->verbose || options->alarms,
                               .linker = needs_linker ? &linker : NULL};
     bool success = read_packets(capture, &outputs);
     uint64_t dropped = 0;
     bool has_dropped = dls_capture_dropped(capture, &dropped);
 
-    set_stop_handler(SIG_IGN); /* the handler must not use the capture after its end */
+    /* The handler must not use the capture after its end, and a second Ctrl-C must not cut the
+     * results. */
+    set_stop_handler(SIG_IGN);
     if (!dls_capture_close(capture)) {
         fprintf(stderr, PROGRAM ": cannot write %s\n", options->write_file);
         success = false;
     }
-    if (outputs.linker != NULL) {
+    if (needs_linker) {
         success = write_reports(&linker, options, &outputs.display, csv) && success;
         check_rx1_delay(&linker);
         dls_linker_free(&linker);

@@ -4,6 +4,7 @@
 # correct, exit codes, and an output that fails.
 #
 # Usage: tests/cli.sh PROGRAM
+# "make test" also builds the same program with very short lists, in the folder tests beside PROGRAM.
 
 set -euo pipefail
 export LC_ALL=C
@@ -31,11 +32,12 @@ die() {
     exit 1
 }
 
-# run CODE ARGUMENTS: start the program and check its exit code. The outputs go to out and err.
+# run CODE ARGUMENTS: start the program and check its exit code. The outputs go to out and err. With an error of the
+# program, a capture can start and never end: so there is a limit of 60 s, and the exit code is then 124.
 run() {
     local expected="$1" state=0
     shift
-    "${program}" "$@" >"${work}/out" 2>"${work}/err" || state=$?
+    timeout 60 "${program}" "$@" >"${work}/out" 2>"${work}/err" || state=$?
     [[ ${state} -eq ${expected} ]] || die "'$*': exit code ${state}, expected ${expected}: $(cat "${work}/err")"
     count=$((count + 1))
 }
@@ -60,15 +62,13 @@ header() {
     printf '%b' "\\x$(printf '%02x' "$1")\\x00\\x00\\x00"
 }
 
-# --- Live capture, in a private network namespace (see the end) ----------
-
-# start ARGUMENTS: start a capture on "lo". The program installs the handler of
+# launch COMMAND: start the program in the background. It installs the handler of
 # SIGTERM (bit 14 of SigCgt) after the opening, so it is ready when the bit is set.
 # Before the shell becomes the program, the shell catches SIGTERM itself, because
 # of its trap. So read the name of the process and the bit at the same time.
-start() {
+launch() {
     local status
-    "${program}" -i lo "$@" 2>"${work}/err" &
+    "$@" 2>"${work}/err" &
     pid=$!
     for _ in {1..100}; do
         status="$(cat "/proc/${pid}/status" 2>/dev/null || true)"
@@ -78,6 +78,11 @@ start() {
         sleep 0.05
     done
     die "the program is not ready: $(cat "${work}/err")"
+}
+
+# start ARGUMENTS: start a capture on "lo".
+start() {
+    launch "${program}" -i lo "$@"
 }
 
 # finish CODE NAME [SECONDS]: wait for the end of the program, 20 seconds at most.
@@ -93,6 +98,8 @@ finish() {
     [[ ${state} -eq $1 ]] || die "$2: exit code ${state}, expected $1: $(cat "${work}/err")"
     count=$((count + 1))
 }
+
+# --- Live capture, in a private network namespace (see the end) ----------
 
 replay() { # the 66 datagrams of this capture
     python3 "${golden}/replay.py" "${golden}/smoke-d380.pcap"
@@ -190,25 +197,59 @@ live_tests() {
     kill -s INT "${pid}" || die "-a: the program stopped too early"
     finish 0 "alarm before the stop"
 
-    # With sudo, the program gives up the rights of root before it reads a packet. In a namespace of
-    # a normal user this is not possible: then it stops, and it does not continue as root.
+    # A value of sudo that is not the number of a user is an error, and the program does not continue as root.
+    local value
+    for value in "" x -1 +1 " 1" 1000x 4294967295 4294967296 10000000000; do
+        SUDO_UID="${value}" SUDO_GID=1234 refuse 1 "cannot give up the rights of root: SUDO_UID or SUDO_GID is wrong" -i lo -o "${work}/keep"
+        SUDO_UID=1234 SUDO_GID="${value}" refuse 1 "cannot give up the rights of root: SUDO_UID or SUDO_GID is wrong" -i lo -o "${work}/keep"
+    done
+    SUDO_UID=1234 refuse 1 "cannot give up the rights of root: SUDO_UID or SUDO_GID is wrong" -i lo -w "${work}/keep"
+    [[ $(cat "${work}/keep") == "old" ]] || die "a wrong value of sudo empties the file of -o or -w"
+    SUDO_UID=0 SUDO_GID=x start # "sudo" of root itself: nothing changes
+    grep -q "^Uid:[[:space:]]0[[:space:]]" "/proc/${pid}/status" || die "sudo of root: $(grep Uid "/proc/${pid}/status")"
+    kill -s INT "${pid}"
+    finish 0 "sudo of root"
+
+    # With sudo, the program gives up the rights of root before it opens its files and reads a packet, also for the
+    # large numbers of a directory. In a namespace of a normal user this is not possible: then it stops.
     if [[ ${sudo_user} -ne 0 ]]; then
+        chmod 711 "${work}"
+        mkdir "${work}/user"
+        chown "${sudo_user}:${sudo_group}" "${work}/user"
         SUDO_UID="${sudo_user}" SUDO_GID="${sudo_group}" ASAN_OPTIONS=detect_leaks=0 \
-            start -v -w "${work}/rights.pcap" -o "${work}/rights.csv" >"${work}/out"
+            start -v -w "${work}/user/a.pcap" -o "${work}/user/a.csv" >"${work}/out"
         [[ $(grep -c "^[UG]id:[[:space:]]\(${sudo_user}\|${sudo_group}\)[[:space:]]" "/proc/${pid}/status") -eq 2 ]] || die "sudo: $(grep "id:" "/proc/${pid}/status")"
         grep -q "^CapEff:[[:space:]]0*$" "/proc/${pid}/status" || die "sudo: $(grep Cap "/proc/${pid}/status")"
         replay
         kill -s INT "${pid}"
         finish 0 "without the rights of root"
         [[ $(wc -l <"${work}/out") -eq 66 ]] || die "without the rights of root: $(wc -l <"${work}/out") lines"
-        # The two files were opened before this step, so they are complete too.
         mv "${work}/out" "${work}/rights.txt"
-        run 0 -r "${work}/rights.pcap" -v -o "${work}/file.csv"
+        run 0 -r "${work}/user/a.pcap" -v -o "${work}/file.csv"
         cmp "${work}/rights.txt" "${work}/out" || die "without the rights of root: the file of -w gives another output"
-        cmp "${work}/rights.csv" "${work}/file.csv" || die "without the rights of root: the file of -o is different"
+        cmp "${work}/user/a.csv" "${work}/file.csv" || die "without the rights of root: the file of -o is different"
+        [[ $(stat -c %u:%g "${work}/user/a.pcap" "${work}/user/a.csv" | sort -u) == "${sudo_user}:${sudo_group}" ]] || die "sudo: the files belong to $(stat -c %u:%g "${work}/user/a.pcap" "${work}/user/a.csv")"
+        SUDO_UID="${sudo_user}" SUDO_GID="${sudo_group}" ASAN_OPTIONS=detect_leaks=0 \
+            refuse 1 "${work}/keep: Permission denied" -i lo -o "${work}/keep"
+
+        SUDO_UID=4294967294 SUDO_GID=2147483648 ASAN_OPTIONS=detect_leaks=0 start -v >"${work}/out"
+        grep -q "^Uid:[[:space:]]4294967294[[:space:]]" "/proc/${pid}/status" || die "large number: $(grep Uid "/proc/${pid}/status")"
+        kill -s INT "${pid}"
+        finish 0 "the user has a large number"
+
+        # The right of "setcap" goes away too, when the capture is open.
+        ASAN_OPTIONS=detect_leaks=0 launch setpriv --reuid="${sudo_user}" --regid="${sudo_group}" --clear-groups \
+            --inh-caps=-all,+net_raw --ambient-caps=-all,+net_raw --bounding-set=-all,+net_raw "${program}" -i lo -v >"${work}/out"
+        [[ $(grep -c "^Cap\(Prm\|Eff\|Inh\|Amb\):[[:space:]]0*$" "/proc/${pid}/status") -eq 4 ]] || die "setcap: $(grep Cap "/proc/${pid}/status")"
+        replay
+        kill -s INT "${pid}"
+        finish 0 "without the right to capture"
+        [[ $(wc -l <"${work}/out") -eq 66 ]] || die "without the right to capture: $(wc -l <"${work}/out") lines"
     else
-        SUDO_UID=1234 SUDO_GID=1234 refuse 1 "cannot give up the rights of root" -i lo
-        SUDO_UID=x SUDO_GID=1234 refuse 1 "absent0" -i absent0 # not a number: nothing changes
+        for value in 1234 4294967294; do
+            SUDO_UID="${value}" SUDO_GID="${value}" refuse 1 "cannot give up the rights of root: Operation not permitted" -i lo -o "${work}/keep"
+        done
+        [[ $(cat "${work}/keep") == "old" ]] || die "the file of -o is empty although the program stops"
     fi
 
     # More signals during the wait after the stop: no packet is lost.
@@ -646,6 +687,65 @@ run 1 -r "${work}/cut" -o "${work}/cut.csv" -s
 [[ $(wc -l <"${work}/cut.csv") -eq 11 ]] || die "a file that is cut: $(wc -l <"${work}/cut.csv") lines of CSV"
 grep -q "^Uplinks: 10, " "${work}/out" || die "a file that is cut: $(cat "${work}/out")"
 
+# A stop signal during the reading of a file: the program shows the packets that it has, and says that the
+# results are not complete. The output is a pipe that nobody reads, so the program cannot reach the end first.
+{
+    cat "${good}"
+    for _ in {1..40}; do tail -c +25 "${good}"; done
+} >"${work}/long"
+mkfifo "${work}/stopped"
+exec 4<>"${work}/stopped"
+launch "${program}" -r "${work}/long" -v -o "${work}/stopped.csv" >"${work}/stopped"
+sleep 0.3
+kill -s INT "${pid}"
+cat "${work}/stopped" >"${work}/out" 4>&- &
+reader=$!
+exec 4>&-
+finish 1 "a stop during the reading of a file"
+wait "${reader}"
+lines=$(wc -l <"${work}/out")
+[[ ${lines} -gt 0 && ${lines} -lt 1804 ]] || die "a stop during the reading of a file: ${lines} lines"
+[[ $(head -n 1 "${work}/err") == "downlinkscope: a signal came before the end of the file: the results end here" ]] || die "a stop during the reading of a file: $(cat "${work}/err")"
+[[ $(tail -n 1 "${work}/err") == "downlinkscope: ${lines} datagrams, "* ]] || die "a stop during the reading of a file: ${lines} lines: $(cat "${work}/err")"
+[[ $(wc -l <"${work}/stopped.csv") -gt 10 ]] || die "a stop during the reading of a file: $(wc -l <"${work}/stopped.csv") lines of CSV"
+
+# A list is full: one text, and the results end there. The program of this test has lists of 256 elements. -v and
+# the alarms go on: who sends many messages must not stop them. 300 uplinks, then the frame 290 again.
+short="$(dirname "${program}")/tests/downlinkscope"
+readonly short
+[[ -x ${short} ]] || die "${short} is missing: start this test with 'make test'"
+python3 -B - "${golden}" >"${work}/many" <<'END'
+import struct
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import make_samples as samples
+
+data = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 262144, samples.RAW)
+for second, counter in enumerate([*range(300), 290]):
+    packet = samples.changed(samples.UPLINK, **samples.payload(f"80 0050d100 00 {counter % 256:02x}{counter // 256:02x} 01 a1b2c3d4"))
+    frame = samples.ipv4(samples.semtech(samples.PUSH_DATA, {"rxpk": [packet]}))
+    data += struct.pack("<IIII", samples.START + second, 0, len(frame), len(frame)) + frame
+sys.stdout.buffer.write(data)
+END
+run 0 -r "${work}/many" -v -a -o "${work}/all.csv"
+mv "${work}/out" "${work}/many.txt"
+grep -q "^ 300.000000 ALARM REPLAY " "${work}/many.txt" || die "many uplinks: $(tail -n 2 "${work}/many.txt")"
+full() { # DATAGRAMS ARGUMENTS
+    local state=0 datagrams="$1"
+    shift
+    "${short}" -r "${work}/many" "$@" -o "${work}/full.csv" >"${work}/out" 2>"${work}/err" || state=$?
+    [[ ${state} -eq 1 ]] || die "a full list, $*: exit code ${state}"
+    [[ $(cat "${work}/err") == "downlinkscope: 256 uplinks, orders, PUSH_DATA or reports are the maximum: the results end here
+downlinkscope: ${datagrams} datagrams, 0 malformed; ${datagrams} packets, 0 malformed" ]] || die "a full list, $*: $(cat "${work}/err")"
+    head -n 257 "${work}/all.csv" | cut -d , -f 1-9 | cmp - <(cut -d , -f 1-9 "${work}/full.csv") || die "a full list, $*: the CSV file does not have the first 256 uplinks"
+    count=$((count + 1))
+}
+full 257 -s
+grep -q "^Uplinks: 256, " "${work}/out" || die "a full list: $(head -n 1 "${work}/out")"
+full 301 -v -a
+cmp "${work}/many.txt" "${work}/out" || die "a full list stops the output of -v or -a"
+
 # The file of -o cannot be written: at the start, or at the end.
 refuse 1 "${work}/absent/file: No such file" -r "${good}" -v -o "${work}/absent/file"
 run 1 -r "${good}" -o /dev/full
@@ -679,6 +779,10 @@ cmp "${work}/older" "${work}/newer" || die "the older content of the file of -o 
 run 0 -r "${good}" -s -R 5
 [[ $(head -n 1 "${work}/err") == "downlinkscope: 10 orders come 1 s after an uplink of their device, and R is 5 s: check -R" ]] || die "-R 5: $(cat "${work}/err")"
 last_line_is "44 datagrams, 0 malformed; 20 packets, 0 malformed"
+
+# R is one second too short: each order for RX1 comes 2 s after its uplink, so all of them are for RX2.
+run 0 -r "${golden}/orders-r5.pcap" -s -R 4
+[[ $(head -n 1 "${work}/err") =~ ^"downlinkscope: "[0-9]+" orders come 5 s after an uplink of their device, and R is 4 s: check -R" ]] || die "-R 4: $(cat "${work}/err")"
 for options in "-s -R 1" "-v -R 5"; do
     read -r -a arguments <<<"${options}"
     run 0 -r "${good}" "${arguments[@]}"

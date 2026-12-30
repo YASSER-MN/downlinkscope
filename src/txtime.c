@@ -97,7 +97,7 @@ static int compare_alarms(const void *left, const void *right)
     if (a->time_us != b->time_us) {
         return a->time_us > b->time_us ? 1 : -1;
     }
-    int result = memcmp(a->gateway, b->gateway, sizeof a->gateway);
+    int result = dls_compare_gateway(a->gateway, b->gateway);
     return result != 0 ? result : (a->band > b->band) - (a->band < b->band);
 }
 
@@ -120,7 +120,7 @@ bool dls_txtime_calculate(const struct dls_linker *linker, struct dls_txtime *tx
     }
     struct window windows[DLS_BAND_COUNT] = {0};
     for (size_t i = 0; i < count; i++) {
-        if (i > 0 && memcmp(list[i].gateway, list[i - 1].gateway, sizeof list[i].gateway) != 0) {
+        if (i > 0 && !dls_same_gateway(list[i].gateway, list[i - 1].gateway)) {
             for (size_t band = 0; band < DLS_BAND_COUNT; band++) {
                 windows[band] = (struct window){.oldest = i};
             }

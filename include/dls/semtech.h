@@ -7,6 +7,8 @@
 #ifndef DLS_SEMTECH_H
 #define DLS_SEMTECH_H
 
+#include "dls/group.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -83,8 +85,8 @@ struct dls_packet {
 /* About 70 kilobytes: use one structure again, do not make one for each datagram. */
 struct dls_semtech_msg {
     enum dls_semtech_type type;
-    uint8_t token[2]; /* as received */
-    uint8_t eui[8];   /* PUSH_DATA, PULL_DATA and TX_ACK. Zero for the other types */
+    uint8_t token[2];              /* as received */
+    uint8_t eui[DLS_GATEWAY_SIZE]; /* PUSH_DATA, PULL_DATA and TX_ACK. Zero for the other types */
 
     /*
      * TX_ACK only. "Accepted" means "in the queue of the gateway", not

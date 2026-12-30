@@ -98,7 +98,7 @@ F29 are about the emulator ELoRa 0.3.0 (commit f4c19837), on ns-3.49.
 | F21 | A confirmed uplink with the last counter that the server already saw is a "retransmission". The server writes a warning and stops: there is no second answer. So if the answer is lost, the repetitions of the device cannot help. Exception: a device with `skip_fcnt_check`, as all the devices of the bench, gets a new answer | `uplink/data.rs`, `handle_retransmission_reset`, lines 487 to 543, before `start_downlink_data_flow`; `storage/device.rs`, lines 479 to 487 |
 | F22 | ChirpStack asks for a radio CRC on the answers (`no_crc: false`), and the bridge never sends `ncrc`. LoRaWAN puts no CRC on a downlink. An ACK at SF12 lasts 1155 ms with it, and 991 ms without it | `downlink/helpers.rs`, `set_tx_info_data_rate`, line 175; `packets/pull_resp.go`, `GetPullRespPacket`, lines 83 to 157; times: calculation of section 9 |
 | F23 | The Things Stack: the server knows the time of the gateway from the uplink: `tmst` = the time when the `PUSH_DATA` arrived. So its estimate is late by the delay `d` of the uplink. It is not corrected with the round trip | `scheduling/clock.go`, `Sync`, `FromServerTime`; `io/io.go`, `HandleUp` (the correction exists there, but only for the text of the metadata) |
-| F24 | The Things Stack: the server refuses a window if less than `RTT/2 + 32.5 ms` remains, with the 90th percentile of the last 20 round trips (before 5 round trips: 132.5 ms). RX1 first, then RX2, on one gateway. It sends one order, and it does not try again after a refusal. The captured traffic of E17 alone gives the same rule: a factor from 0.498 to 0.508, and for one half a constant from 32.55 to 32.74 ms (`data/rule.csv`, added after the measurement) | `scheduling/scheduler.go`, `ScheduleAt`; `io/io.go`, `ScheduleDown` |
+| F24 | The Things Stack: the server refuses a window if less than `RTT/2 + 32.5 ms` remains, with the 90th percentile of the last 20 round trips of the last 30 minutes (before 5 round trips: 132.5 ms). RX1 first, then RX2, on one gateway. It sends one order, and it does not try again after a refusal. The captured traffic of E17 alone gives the same rule: a factor from 0.498 to 0.508, and for one half a constant from 32.55 to 32.74 ms (`data/rule.csv`, added after the measurement) | `scheduling/scheduler.go`, `ScheduleAt`; `io/io.go`, `ScheduleDown` |
 | F25 | The Things Stack: the right test with the estimate of F23 is `RTT + m`: one `d` for the late estimate, one `d` for the order. Until v3.8 the line was `np + QueueDelay`. A change of 4 August 2020 made it `np/2 + QueueDelay`, in all versions since v3.9.0, also in the branch `v3.38` on 27 December 2026 | `scheduling/scheduler.go`, commits dea69047 and b9295565; `CHANGELOG.md`, version 3.9.0 (6 August 2020), list "Fixed": "RTT usage for calculating downlink delta"; issue 3014 and pull request 3019 |
 | F26 | The Things Stack: an order leaves the server 200 ms (deduplication) + 200 ms (`nsScheduleWindow`) after the first copy of the uplink, and then waits for the task queue. The queue is a blocking read of Redis, and an idle Redis (`hz` 10) looks at its timers each 100 ms. So `p` is not constant: 408 to 509 ms, equally distributed. One exception: until the first `TX_ACK` of a gateway, the server keeps each order and sends it 800 ms before its transmission | `networkserver/config.go`, `utils.go`, `downlink.go`; `pkg/redis/redis.go`, `dispatchTask`; `gatewayserver/io/udp/udp.go`, `receivedTxAck`; `udp/config.go`, `ScheduleLateTime`; `p`: observed on 25 December 2026 with this version on another computer. On the bench, 404 to 506 ms (`data/e0-tts`, 27 December) |
 | F27 | After each `PUSH_DATA`, the gateway waits for the `PUSH_ACK`, two times 50 ms at the most, before it reads its radio again. So with a round trip above 100 ms, its status has `ackr` = 0 %, although no datagram is lost. A frame that the radio receives during this wait goes to the server up to 100 ms later. Its orders then have a smaller margin than the capture shows, because the tool does not see this wait | `lora_pkt_fwd.c`, `thread_up`, lines 2013 and 2457 to 2485; the time: lines 81, 165 and 1997; `ackr`: lines 1760 to 1764 |
@@ -362,7 +362,9 @@ line for each message without a radio packet. One space separates the parts.
 
 The LoRaWAN types are `JOIN_REQUEST`, `JOIN_ACCEPT`, `UNCONFIRMED_UP`,
 `UNCONFIRMED_DOWN`, `CONFIRMED_UP`, `CONFIRMED_DOWN`, `REJOIN_REQUEST` and
-`PROPRIETARY`. An FSK packet can also carry LoRaWAN (EU868 data rate 7).
+`PROPRIETARY`. An FSK packet can also carry LoRaWAN (EU868 data rate 7). The type is in the three
+highest bits of the first byte. The two lowest bits are the version (`Major`), which is 0 in all the
+versions of LoRaWAN until now: the program does not check them.
 
 ### Malformed datagrams
 
@@ -401,22 +403,28 @@ follows.
 
 | Exit code | Meaning |
 |---|---|
-| 0 | end of the file, or a stop signal after the start of the capture |
-| 1 | the source or the output failed. The packets before the failure are in the output |
+| 0 | end of the file, or a stop signal after the start of a live capture |
+| 1 | the source or the output failed, a stop signal came before the end of a file, or a list is full (section 9). The packets before it are in the output, and one line of the standard error output gives the reason |
 | 2 | wrong options |
 
 The stop signals are `SIGINT`, `SIGTERM` and `SIGHUP`, which comes at the end of a terminal. If the
-caller ignores `SIGHUP` (`nohup`), the program continues.
+caller ignores `SIGHUP` (`nohup`), the program continues. After the last packet, these signals have no
+effect any more: a second Ctrl-C must not cut the results.
 
 ### Files, and the rights of root
 
-The program opens the source, then the file of `-o`, then the file of `-w`. If one of them
-fails, an older file of `-o` keeps its content. The file of `-o` or `-w` cannot be the
-standard output too.
+The program opens the source, gives up its special rights, then opens the file of `-o`, then the
+file of `-w`. If one of these steps fails, an older file of `-o` keeps its content. The file of `-o` or
+`-w` cannot be the standard output too, if this is a normal file. In a pipe or a terminal, the texts
+of the two are mixed.
 
-Only the opening of a live capture needs the right `CAP_NET_RAW`. If the program was started with
-`sudo`, it takes the user and the group of `SUDO_UID` and `SUDO_GID` when all is open, before it
-reads the first packet. If this is not possible, it stops. In a shell of root it stays root.
+Only the opening of a live capture needs the right `CAP_NET_RAW`:
+
+- After `setcap`, a normal user has this right. The program gives it up, with `capset`.
+- With `sudo`, the program takes the user and the group of `SUDO_UID` and `SUDO_GID`. If this is not
+  possible, or if one of them is not a number of a user, it stops. The files of `-o` and `-w` then belong to
+  this user, and it can write them only where this user can.
+- In a shell of root, without `SUDO_UID`, it stays root.
 
 ## 9. Linking and classes
 
@@ -429,8 +437,9 @@ only counted.
 
 ### Orders
 
-Each `txpk` is an order, also one with a payload that is not correct. It belongs
-to an uplink if the four conditions are true:
+Each `txpk` is an order, also one with a payload that is not correct. But a malformed `PULL_RESP`
+(section 8), for example with the data rate `SF13BW125`, is not an order: it counts only as malformed.
+An order belongs to an uplink if the four conditions are true:
 
 1. its frame is a data frame that goes down, with the same device address, and
    it is not immediate: the gateway ignores the `tmst` of an order with `imme`;
@@ -488,17 +497,31 @@ does not have the largest time: so each later datagram counts, and not only the 
 ### A wrong value of `R`
 
 If `-R` is not the value of the network, the orders belong to no uplink or to the wrong window. So the
-program counts the orders without an uplink that come 1 to 16 whole seconds after the last uplink of
-their device. If there is one, it writes the most frequent number on the standard error output:
+program looks for two signs, and writes the first one that it finds on the standard error output.
 
-    downlinkscope: 50 orders come 5 s after an uplink of their device, and R is 1 s: check -R
+1. There are orders for RX2, and none for RX1. Then `R` is one second too short, or the server uses only
+   RX2. The number is that of the orders for RX2:
+
+       downlinkscope: 50 orders come 2 s after an uplink of their device, and R is 1 s: check -R, or the server uses only RX2
+
+2. Orders without an uplink come 1 to 16 whole seconds after an uplink of their device (the last uplink
+   that gives a whole number: with two gateways, it is often not the last one). The text has the most
+   frequent number of seconds:
+
+       downlinkscope: 50 orders come 5 s after an uplink of their device, and R is 1 s: check -R
 
 ### Longest capture
 
 The linking keeps each uplink, each order, each `PUSH_DATA` and each report of a gateway until the end: about
 0.3 kilobytes for each uplink with its order. Each of these four lists has 2,097,152 elements at the most. If one
-of them is full, the program stops, writes the results that it has, and gives the exit code 1. All the lists together
-need 0.7 gigabytes at the most, also if a hostile sender invents uplinks.
+of them is full, the results end there, and the exit code is 1. The lines of `-v` and the first two alarms of `-a`
+go on, because they do not need the lists: who sends many messages must not stop the alarms. All the lists together
+need 0.7 gigabytes at the most, also if a hostile sender invents uplinks. With the calculation of the results, the
+program needed 0.81 gigabytes for an artificial capture that fills the four lists (8.4 million datagrams).
+
+The time has no such limit. An order without an uplink makes the program look at each uplink of the last 35.8
+minutes: with 100,000 uplinks, this needs about 0.4 ms. So a hostile sender of many uplinks and many orders can make
+a live capture lose packets, and the last line then has their number.
 
 ### Busy radio (T9)
 
@@ -698,7 +721,8 @@ last 64 frames of its device looks new, and gives no alarm.
 ### Bursts of join requests
 
 The rule counts the frames `JOIN_REQUEST` of each gateway. A burst is present if the
-last 10 of them, with the present one, came in less than 10 s. The first join request
+last 10 of them, with the present one, came in less than 10 s: the largest of the 10 times minus the
+smallest one, because the clock of the capture can go back. The first join request
 of a burst that fulfils this gives one alarm. The next alarm of this gateway is
 possible after a join request that does not fulfil it.
 
@@ -752,7 +776,7 @@ uplink, for example a join accept, is not in the sum: the line "Not used" of `-s
 
 A hostile sender can invent addresses, so the lists of the alarms have a limit: 4096 device
 addresses and 256 gateways. A new one replaces the one whose last frame is the
-oldest. The option `-a` also needs the lists of the linking (section 9).
+oldest. `TX_TIME` also needs the lists of the linking (section 9).
 
 ## 13. Several gateways, and where the time goes
 

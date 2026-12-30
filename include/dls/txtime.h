@@ -19,7 +19,7 @@ enum dls_band { DLS_BAND_865 = 0, DLS_BAND_868, DLS_BAND_869, DLS_BAND_COUNT };
 
 struct dls_tx_alarm {
     int64_t time_us; /* end of the transmission */
-    uint8_t gateway[8];
+    uint8_t gateway[DLS_GATEWAY_SIZE];
     enum dls_band band;
     int64_t used_us; /* above the limit of the band */
 };

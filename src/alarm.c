@@ -6,6 +6,9 @@
  */
 #include "dls/alarm.h"
 
+#include "dls/group.h"
+#include "dls/tmst.h"
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -26,7 +29,7 @@ struct device {
 };
 
 struct gateway {
-    uint8_t eui[8];
+    uint8_t eui[DLS_GATEWAY_SIZE];
     uint64_t last;    /* position of its last join request */
     uint64_t n_joins; /* until now. The list has the last DLS_BURST_JOINS */
     int64_t joins_us[DLS_BURST_JOINS];
@@ -116,7 +119,7 @@ static struct gateway *find_gateway(struct dls_alarm_tables *tables, const uint8
     struct gateway *oldest = &tables->gateways[0];
     for (size_t i = 0; i < tables->n_gateways; i++) {
         struct gateway *gateway = &tables->gateways[i];
-        if (memcmp(gateway->eui, eui, sizeof gateway->eui) == 0) {
+        if (dls_same_gateway(gateway->eui, eui)) {
             return gateway;
         }
         if (gateway->last < oldest->last) {
@@ -130,15 +133,27 @@ static struct gateway *find_gateway(struct dls_alarm_tables *tables, const uint8
     return place;
 }
 
+/* The last DLS_BURST_JOINS join requests came in less than DLS_BURST_US, also if the time goes
+ * back. */
+static bool is_burst(const struct gateway *gateway)
+{
+    int64_t first_us = gateway->joins_us[0];
+    int64_t last_us = first_us;
+    for (size_t i = 1; i < DLS_BURST_JOINS; i++) {
+        int64_t time_us = gateway->joins_us[i];
+        first_us = time_us < first_us ? time_us : first_us;
+        last_us = dls_larger(last_us, time_us);
+    }
+    return gateway->n_joins >= DLS_BURST_JOINS && last_us - first_us < DLS_BURST_US;
+}
+
 static struct dls_alarm check_join(struct dls_alarms *alarms, int64_t time_us, const uint8_t *eui)
 {
     struct gateway *gateway = find_gateway(alarms->tables, eui);
     gateway->last = alarms->frames;
     gateway->joins_us[gateway->n_joins % DLS_BURST_JOINS] = time_us;
     gateway->n_joins++;
-    /* The next place has the oldest one of the last DLS_BURST_JOINS join requests. */
-    bool burst = gateway->n_joins >= DLS_BURST_JOINS &&
-                 time_us - gateway->joins_us[gateway->n_joins % DLS_BURST_JOINS] < DLS_BURST_US;
+    bool burst = is_burst(gateway);
     bool is_first = burst && !gateway->in_burst;
     gateway->in_burst = burst;
     alarms->bursts += is_first ? 1 : 0;

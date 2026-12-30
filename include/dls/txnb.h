@@ -14,7 +14,7 @@
 
 /* The reports of one gateway. The two sums are for the time after the first report. */
 struct dls_transmitted {
-    uint8_t gateway[8]; /* the first field: it is the key of a search */
+    uint8_t gateway[DLS_GATEWAY_SIZE]; /* the first field: it is the key of a search */
     size_t reports;
     int64_t first_us;
     int64_t last_us;

@@ -9,6 +9,7 @@
 
 #include <errno.h>
 #include <pcap/pcap.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,10 +25,11 @@ struct dls_capture {
     pcap_t *pcap;
     enum dls_link link;
     bool live;
-    bool draining;         /* a stop or an error came: read what the kernel still holds */
-    int64_t drain_end_us;  /* time of the stop or of the error */
-    bool failed;           /* libpcap gave an error, and its text is in error */
-    pcap_dumper_t *dumper; /* file of dls_capture_write_to(), or NULL */
+    volatile sig_atomic_t stopped; /* dls_capture_stop() was called */
+    bool draining;                 /* a stop or an error came: read what the kernel still holds */
+    int64_t drain_end_us;          /* time of the stop or of the error */
+    bool failed;                   /* libpcap gave an error, and its text is in error */
+    pcap_dumper_t *dumper;         /* file of dls_capture_write_to(), or NULL */
     char error[PCAP_ERRBUF_SIZE];
 };
 
@@ -194,11 +196,13 @@ static bool start_drain(struct dls_capture *capture)
     }
     capture->draining = true;
     char reason[PCAP_ERRBUF_SIZE] = "";
-    if (pcap_setnonblock(capture->pcap, 1, reason) != 0) {
-        keep_error(capture, reason);
-        return false;
+    if (pcap_setnonblock(capture->pcap, 1, reason) == 0) {
+        return true;
     }
-    return true;
+    if (!capture->failed) { /* the first error is the cause */
+        keep_error(capture, reason);
+    }
+    return false;
 }
 
 /* A result of pcap_next_ex() without a packet. PACKET means: read again. */
@@ -207,6 +211,9 @@ static enum dls_capture_status after_no_packet(struct dls_capture *capture, int 
     if (result != 0 && result != PCAP_ERROR_BREAK && !capture->failed) {
         keep_error(capture, pcap_geterr(capture->pcap)); /* the first error is the cause */
         capture->failed = true;
+    }
+    if (!capture->live && !capture->failed && capture->stopped) {
+        return DLS_CAPTURE_STOPPED;
     }
     if (!capture->live || (capture->draining && result != PCAP_ERROR_BREAK)) {
         return capture->failed ? DLS_CAPTURE_ERROR : DLS_CAPTURE_END;
@@ -253,6 +260,7 @@ enum dls_capture_status dls_capture_next(struct dls_capture *capture, struct dls
 
 void dls_capture_stop(struct dls_capture *capture)
 {
+    capture->stopped = 1;
     pcap_breakloop(capture->pcap);
 }
 

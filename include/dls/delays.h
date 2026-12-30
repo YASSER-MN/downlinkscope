@@ -25,7 +25,7 @@ struct dls_spread {
 struct dls_spread dls_spread_of(int64_t *values_us, size_t count);
 
 struct dls_gateway_delays {
-    uint8_t gateway[8]; /* the first field: it is the key of a search */
+    uint8_t gateway[DLS_GATEWAY_SIZE]; /* the first field: it is the key of a search */
     size_t uplinks;
     size_t with_order;
     struct dls_spread round_trip;

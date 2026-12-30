@@ -10,6 +10,7 @@
 #define DLS_LINK_H
 
 #include "dls/datagram.h"
+#include "dls/group.h"
 #include "dls/semtech.h"
 
 #include <stdbool.h>
@@ -18,8 +19,13 @@
 
 #define DLS_NO_INDEX UINT32_MAX
 
-/* The longest list: 2 million uplinks, orders, reports or PUSH_DATA. They stay until the end. */
+/*
+ * The longest list: 2 million uplinks, orders, reports or PUSH_DATA. They stay until the end.
+ * The Makefile gives a smaller number for one test.
+ */
+#ifndef DLS_MAX_ELEMENTS
 #define DLS_MAX_ELEMENTS (UINT32_C(1) << 21)
+#endif
 
 /* The largest R + 1 s. */
 #define DLS_MAX_LEAD_S 16
@@ -61,7 +67,7 @@ struct dls_push {
 /* A report of a gateway: the "stat" of a PUSH_DATA. */
 struct dls_report {
     int64_t time_us;
-    uint8_t gateway[8];
+    uint8_t gateway[DLS_GATEWAY_SIZE];
     bool has_txnb;
     uint32_t txnb; /* packets that the gateway transmitted since its last report */
 };
@@ -69,7 +75,7 @@ struct dls_report {
 struct dls_uplink {
     int64_t time_us;
     int64_t newest_us; /* the largest time of this uplink and of those before it */
-    uint8_t gateway[8];
+    uint8_t gateway[DLS_GATEWAY_SIZE];
     uint32_t dev_addr;
     uint32_t tmst;
     uint32_t freq_hz;
@@ -109,14 +115,14 @@ struct dls_order {
     /* The next fields are valid if the order is answered, see struct dls_semtech_msg. */
     enum dls_tx_result result;
     enum dls_tx_result warning;
-    char text[DLS_SEMTECH_ERROR_TEXT]; /* of the refusal, or of the warning */
-    int64_t answer_us;                 /* time of the TX_ACK */
-    uint8_t answer_gateway[8];         /* identifier in the TX_ACK */
+    char text[DLS_SEMTECH_ERROR_TEXT];        /* of the refusal, or of the warning */
+    int64_t answer_us;                        /* time of the TX_ACK */
+    uint8_t answer_gateway[DLS_GATEWAY_SIZE]; /* identifier in the TX_ACK */
 };
 
 /* An accepted order that counts, at the radio of the gateway of its uplink. */
 struct dls_transmission {
-    uint8_t gateway[8];
+    uint8_t gateway[DLS_GATEWAY_SIZE];
     int64_t start_us;
     uint32_t order; /* index */
 };
@@ -141,6 +147,7 @@ struct dls_linker {
     struct dls_order *orders;
     size_t n_orders;
     size_t max_orders;
+    uint64_t window_orders[DLS_WINDOW_COUNT]; /* orders with an uplink, for each window */
 
     /* What is not used. */
     uint64_t bad_crc;
@@ -161,8 +168,18 @@ bool dls_linker_message(struct dls_linker *linker, int64_t time_us,
 /* One list has DLS_MAX_ELEMENTS elements. */
 bool dls_linker_is_full(const struct dls_linker *linker);
 
-/* The most frequent value of other_leads in seconds, or 0. */
-unsigned dls_linker_other_lead(const struct dls_linker *linker);
+/* The time from the uplinks to many orders, in whole seconds. */
+struct dls_lead {
+    unsigned seconds;
+    uint64_t orders;
+};
+
+/*
+ * Do the orders show another value of R? {R + 1 s, their number} if there are orders for RX2 and
+ * none for RX1: R is one second too short, or the server uses only RX2. Else the most frequent
+ * value of other_leads. {0, 0} if nothing shows another value.
+ */
+struct dls_lead dls_linker_other_lead(const struct dls_linker *linker);
 
 /*
  * The end of the capture: choose the orders that count, give the classes, and

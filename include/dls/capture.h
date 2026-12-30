@@ -24,7 +24,12 @@ struct dls_captured {
     size_t wire;          /* length of the frame on the network */
 };
 
-enum dls_capture_status { DLS_CAPTURE_PACKET = 0, DLS_CAPTURE_END, DLS_CAPTURE_ERROR };
+enum dls_capture_status {
+    DLS_CAPTURE_PACKET = 0,
+    DLS_CAPTURE_END,
+    DLS_CAPTURE_STOPPED, /* a file: the stop came before its end */
+    DLS_CAPTURE_ERROR
+};
 
 /*
  * Open a capture file. If it is not possible, the result is NULL and error has
@@ -49,7 +54,7 @@ bool dls_capture_write_to(struct dls_capture *capture, const char *path);
 enum dls_link dls_capture_link(const struct dls_capture *capture);
 
 /*
- * Wait for the next packet and give it. After END or ERROR, there are no more
+ * Wait for the next packet and give it. After another result than PACKET, there are no more
  * packets. After a stop, a live capture gives all the packets that the kernel
  * received before, then END. It does not give a later packet. If the interface
  * disappears, it does the same, then gives ERROR. A failed write to the file of

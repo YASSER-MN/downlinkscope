@@ -29,6 +29,10 @@ LIB_OBJ := $(LIB_SRC:src/%.c=$(BUILD)/obj/%.o)
 TEST_SRC := $(wildcard tests/unit/test_*.c)
 TEST_BIN := $(TEST_SRC:tests/unit/%.c=$(BUILD)/tests/%)
 
+# The same program with at most 256 elements in each list: tests/cli.sh fills one of them.
+SHORT     := $(BUILD)/tests/downlinkscope
+SHORT_OBJ := $(BUILD)/obj/short-main.o $(BUILD)/obj/short-link.o
+
 UNITY_DIR := third_party/unity
 UNITY_OBJ := $(BUILD)/obj/unity.o
 # Third-party code: warnings shown, but never treated as errors.
@@ -69,6 +73,12 @@ $(TARGET): $(BUILD)/obj/main.o $(LIB_OBJ) $(CJSON_OBJ)
 
 $(BUILD)/obj/%.o: src/%.c | $(BUILD)/obj
 	$(CC) $(CPPFLAGS) -isystem $(CJSON_DIR) $(HARDEN) $(ALL_CFLAGS) -MMD -MP -c -o $@ $<
+
+$(BUILD)/obj/short-%.o: src/%.c | $(BUILD)/obj
+	$(CC) $(CPPFLAGS) -DDLS_MAX_ELEMENTS=256 -isystem $(CJSON_DIR) $(HARDEN) $(ALL_CFLAGS) -MMD -MP -c -o $@ $<
+
+$(SHORT): $(SHORT_OBJ) $(filter-out %/link.o,$(LIB_OBJ)) $(CJSON_OBJ) | $(BUILD)/tests
+	$(CC) $(ALL_CFLAGS) $(LDFLAGS) -o $@ $^ $(PCAP_LIBS)
 
 $(UNITY_OBJ): $(UNITY_DIR)/unity.c | $(BUILD)/obj
 	$(CC) $(UNITY_CFLAGS) -c -o $@ $<
@@ -122,7 +132,7 @@ check-data:
 
 # Unit tests, then the Python tools of the bench, then the program of the same
 # build from outside.
-test: $(TEST_BIN) $(TARGET) $(GATEWAY_LIB)
+test: $(TEST_BIN) $(TARGET) $(SHORT) $(GATEWAY_LIB)
 	@for p in python3 jq; do command -v $$p >/dev/null || { echo "make test needs the program $$p"; exit 1; }; done
 	@set -e; for t in $(TEST_BIN); do echo "== $$t"; $$t; done
 	DLS_PROGRAM=$(TARGET) python3 tests/bench/test_bench.py

@@ -78,7 +78,7 @@ class Signs:
         state = self.entry(self.gateways, gateway, GATEWAYS, [collections.deque(maxlen=JOINS), False])
         times, was_burst = state
         times.append(now_us)
-        state[1] = len(times) == JOINS and now_us - times[0] < WINDOW_US
+        state[1] = len(times) == JOINS and max(times) - min(times) < WINDOW_US  # the clock can go back
         if was_burst or not state[1]:
             return None
         self.counts["JOIN_BURST"] += 1

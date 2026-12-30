@@ -626,11 +626,18 @@ static void test_link_position_not_time(void)
 
 /* --- A wrong value of R ------------------------------------------------- */
 
+static void expect_other_lead(unsigned seconds, uint64_t orders)
+{
+    struct dls_lead lead = dls_linker_other_lead(&linker);
+    TEST_ASSERT_EQUAL_UINT(seconds, lead.seconds);
+    TEST_ASSERT_EQUAL_UINT64(orders, lead.orders);
+}
+
 /* An order that comes 5 s after an uplink, and R is 1 s: the count shows it. */
 static void test_other_lead(void)
 {
     uplink(0, DEVICE, UINT32_MAX);
-    TEST_ASSERT_EQUAL_UINT(0, dls_linker_other_lead(&linker));
+    expect_other_lead(0, 0);
     order(10, DEVICE, 5 * S - 1, 1);
     order(20, DEVICE, 5 * S - 1, 1);
     order(30, DEVICE, 6 * S - 1, 1);
@@ -638,8 +645,25 @@ static void test_other_lead(void)
     TEST_ASSERT_EQUAL_UINT64(2, linker.other_leads[5]);
     TEST_ASSERT_EQUAL_UINT64(1, linker.other_leads[6]);
     TEST_ASSERT_EQUAL_UINT64(1, linker.other_leads[16]);
-    TEST_ASSERT_EQUAL_UINT(5, dls_linker_other_lead(&linker));
+    expect_other_lead(5, 2);
     TEST_ASSERT_EQUAL_UINT64(4, linker.orders_without_uplink);
+}
+
+/* All the orders come R + 1 s after an uplink: R is one second too short, or RX1 is not in use. The
+ * orders of the window after them are then the other lead of the first rule. One order for RX1 is
+ * enough: R is correct. */
+static void test_other_lead_one_second(void)
+{
+    restart(4 * S);
+    uplink(0, DEVICE, 100);
+    order(10, DEVICE, 100 + 5 * S, 1);
+    order(20, DEVICE, 100 + 6 * S, 1);
+    order(30, DEVICE, 100 + 6 * S, 1);
+    expect_other_lead(5, 1);
+    order(40, DEVICE, 100 + 5 * S, 1);
+    expect_other_lead(5, 2);
+    order(50, DEVICE, 100 + 4 * S, 1);
+    expect_other_lead(6, 2);
 }
 
 /* Not a sign of a wrong R: the correct lead, another device, 17 s, 0 s, before the uplink, one
@@ -654,7 +678,7 @@ static void test_other_lead_nothing(void)
     order(20, DEVICE, 100, 1);
     order(20, DEVICE, (uint32_t)(100 - 5 * S), 1);
     order(20, DEVICE, 101 + 5 * S, 1);
-    TEST_ASSERT_EQUAL_UINT(0, dls_linker_other_lead(&linker));
+    expect_other_lead(0, 0);
     TEST_ASSERT_EQUAL_UINT64(5, linker.other_leads[0]);
 }
 
@@ -664,7 +688,7 @@ static void test_other_lead_last_uplink(void)
     uplink(0, DEVICE, 100);
     uplink(4 * S, DEVICE, 100 + 4 * S);
     order(5 * S, DEVICE, 100 + 9 * S, 1);
-    TEST_ASSERT_EQUAL_UINT(5, dls_linker_other_lead(&linker));
+    expect_other_lead(5, 1);
     order(5 * S, DEVICE, 100 + S, 1);
     expect_uplink_of(1, 0);
     TEST_ASSERT_EQUAL_UINT64(1, linker.other_leads[5]);
@@ -1478,6 +1502,7 @@ int main(void)
     RUN_TEST(test_link_position_not_time);
     RUN_TEST(test_margin_other_parameters);
     RUN_TEST(test_other_lead);
+    RUN_TEST(test_other_lead_one_second);
     RUN_TEST(test_other_lead_nothing);
     RUN_TEST(test_other_lead_last_uplink);
     RUN_TEST(test_limit_of_the_lists);
